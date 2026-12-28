@@ -1,0 +1,124 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for vehicles (app/docs/15-vehicles.md: "Tests" 1-7, plus effects, trips, used quirks, ship wiring and a UI pass)
+import * as store from '../js/store.js';
+import * as V from '../js/vehicles.js';
+import * as SHIP from '../js/ship.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+// forced dice: a queue of totals; '1Dn' picks are clamped to n; when empty, `def`
+const force = (q, def = 7) => V.setRoller(e => { const m = /^1D(\d+)$/.exec(e); const v = q.length ? q.shift() : def; return m ? Math.max(1, Math.min(+m[1], v)) : v; });
+const real = () => V.setRoller(null);
+try {
+  await store.init({ local: true });
+  store.put('meta', { id: 'travel', year: 1105, day: 10, hour: 0 }, 0);
+  // 1. Presets
+  { const a = V.fromPreset('airraft'); eq('1 air/raft hull, armour, shipping', [a.hull.max, a.armour, a.shipping], [16, { front: 10, rear: 10, sides: 10 }, 4]);
+    const t = V.fromPreset('atv'); eq('1 ATV hull, armour', [t.hull.max, t.armour.front, t.armour.sides], [60, 6, 6]);
+    const g = V.fromPreset('gcarrier'); eq('1 g/carrier armour', g.armour, { front: 120, rear: 100, sides: 80 }); eq('1 g/carrier roof, floor', [V.armourBase(g, 'roof'), V.armourBase(g, 'floor')], [40, 50]);
+    eq('1 every preset loads', Object.keys(V.VEHICLE_PRESETS).every(k => V.fromPreset(k).hull.max > 0), true);
+    eq('1 land yacht has no fuel', [V.rangeLeftOf(V.fromPreset('landyacht')), V.hasLocation(V.fromPreset('landyacht'), 'Fuel')], [null, false]); }
+  // 2. Extra armour against small weapons
+  { const a = V.fromPreset('airraft');
+    eq('2 3D vs air/raft: 18', V.armourVs(a, 'front', { dice: 3 }).total, 18); eq('2 4D vs air/raft: 10', V.armourVs(a, 'front', { dice: 4 }).total, 10);
+    eq('2 Stun 6D: 18', V.armourVs(a, 'front', { dice: 6, stun: true }).total, 18);
+    eq('2 damage dice', [V.damageDice('3D+2'), V.damageDice('1DD'), V.damageDice('3DD'), V.damageDice('6D+6')], [3, 10, 30, 6]); }
+  // 3. Size DM
+  eq('3 40 tons +5', V.sizeDM(40), 5); eq('3 70 tons +6', V.sizeDM(70), 6); eq('3 4 tons +1', V.sizeDM(4), 1);
+  // 4. Severity and stacking
+  eq('4 Effect 8 → 3', V.severityFor(8), 3); eq('4 2 on 3 → 4', V.stackSeverity(3, 2).sev, 4);
+  { const v = V.fromPreset('atv'); force([], 1); V.hitLocation(v, 'Systems', 3, 'combat', []); V.hitLocation(v, 'Systems', 2, 'combat', []); real();
+    eq('4 via hitLocation', V.hitAt(v, 'Systems').sev, 4); eq('4 one record', V.hits(v).length, 1); }
+  // 5. Sustained damage and repair reset
+  { const v = V.fromPreset('atv'); // Hull 60: thresholds at 6 and 12 points lost
+    force([7, 1], 1); let r = V.applyAttack(v, { damage: 7, afterArmour: true }); eq('5 7 damage → one sustained', v.sustained, 1);
+    force([7, 1], 1); r = V.applyAttack(v, { damage: 6, afterArmour: true }); real();
+    eq('5 13 lost → two sustained', v.sustained, 2); ok('5 sustained hits recorded', V.hits(v).every(h => h.source === 'sustained'));
+    force([1], 1); const hr = V.hullRepair(v, { success: true }, 10); real();
+    eq('5 repair to 57 (3 lost) resets', [hr.done, v.hull.cur, v.sustained, hr.cost], [true, 55, 0, 5000]); }
+  // 6. Collision
+  eq('6 head-on 4 + 5 = 9D', V.collisionDice(4, 5, true), 9); eq('6 not head-on 4', V.collisionDice(4, 5, false), 4); eq('6 secured a quarter', V.securedDamage(31), 7);
+  { const v = V.fromPreset('groundcar'); force([20]); const c = V.collide(v, { band: 3 }); real(); eq('6 collision damage through armour 2', [c.dmg, c.net, v.hull.cur], [20, 18, 0]); ok('6 wrecked', V.wrecked(v)); }
+  // 7. Cruise range and trip fuel
+  { const v = V.BLANK(); v.range = 400; v.cruiseRange = null; v.rangeLeft = null; eq('7 cruise range 1.5×', V.cruiseRangeOf(v), 600);
+    const a = V.fromPreset('airraft'); let t = V.trip(a, { km: 300, band: 4 }); eq('7 300 km at cruise uses 300', [t.fuelKm, t.cruising, t.hours], [300, true, 2]);
+    t = V.trip(a, { km: 300, band: 5 }); eq('7 above cruise uses 450', [t.fuelKm, t.cruising, t.hours], [450, false, 1.2]); }
+  // Effects of hits
+  { const v = V.fromPreset('atv');
+    force([2]); V.hitLocation(v, 'Power Plant', 2, 'combat', []); real(); eq('E power −D3', V.effects(v).speed, 3);
+    force([]); V.hitLocation(v, 'Drive System', 2, 'combat', []); real(); eq('E drive −1 band, DM−2', [V.effects(v).speed, V.effects(v).controlDM], [2, -2]);
+    eq('E control DMs', V.controlDMs(v), [['Agility', -2], ['Drive System critical hit', -2]]);
+    force([4]); V.hitLocation(v, 'Armour', 2, 'combat', [], { facing: 'rear' }); real(); eq('E armour rear −4 → 2', [V.effects(v).armour.rear, V.effects(v).armour.front], [2, 6]);
+    eq('E armourVs rear 4D', V.armourVs(v, 'rear', { dice: 4 }).total, 2);
+    force([5]); const log = []; V.hitLocation(v, 'Systems', 2, 'combat', log); real(); eq('E systems lost computer', V.effects(v).lost, ['computer']);
+    const w = V.fromPreset('gecko'); V.hitLocation(w, 'Weapon', 2, 'combat', []); eq('E weapon disabled', V.weaponState(w, 0), 'disabled');
+    force([3]); V.hitLocation(w, 'Fuel', 1, 'combat', []); real(); ok('E fuel leak note', V.effects(w).notes.some(n => /leak: dry at 1105-010 03:00/.test(n)), JSON.stringify(V.effects(w).notes));
+    store.put('meta', { id: 'travel', year: 1105, day: 10, hour: 5 }, 0); eq('E fuel dry after the leak', [V.effects(w).fuelDry, V.effects(w).speed], [true, 0]);
+    store.put('meta', { id: 'travel', year: 1105, day: 10, hour: 0 }, 0);
+    const p = V.fromPreset('airraft'); force([], 3); const l2 = []; V.hitLocation(p, 'Fuel', 5, 'combat', l2); real(); ok('E fuel explodes bumps Hull', V.hitAt(p, 'Hull')?.sev === 1 && p.hull.cur === 13, JSON.stringify([V.hits(p), p.hull]));
+    const s6 = V.fromPreset('atv'); s6.critHits = [{ id: 'x', loc: 'Cargo', sev: 6, destroyed: [] }]; force([10]); V.hitLocation(s6, 'Cargo', 1, 'combat', []); real(); eq('E at Severity 6: 6D extra', s6.hull.cur, 50); }
+  // Repair, jury
+  { const v = V.fromPreset('atv'); const h = V.hitLocation(v, 'Systems', 1, 'combat', []);
+    force([3]); let r = V.critRepair(v, h, { success: false }); eq('R failure keeps hit', [r.done, r.hours, V.hits(v).length], [false, 3, 1]);
+    eq('R jury possible', V.canJury(h), true); force([4]); V.juryResult(v, h, { success: true }); real(); eq('R jury suspends', [V.juryOn(h), V.effects(v).systemsDM], [true, 0]);
+    r = V.critRepair(v, h, { success: true }); eq('R success clears', V.hits(v).length, 0);
+    const f = V.fromPreset('atv'); force([1]); const hr = V.hullRepair(f, { success: false }, 0); real(); eq('R failed hull repair costs nothing', hr.cost, 0); }
+  // Trips and terrain
+  { const car = V.fromPreset('groundcar'); let t = V.trip(car, { km: 50, band: 3, terrain: 'rough' }); ok('T rough impassable to a car', !!t.impassable);
+    t = V.trip(car, { km: 50, band: 4, terrain: 'offroad' }); eq('T off-road car: −2 bands, DM−2', [t.max, t.band, t.dm[0]], [2, 2, ['Off-road', -2]]);
+    const atv = V.fromPreset('atv'); t = V.trip(atv, { km: 50, band: 4, terrain: 'offroad' }); eq('T ATV off-road unhindered', [t.max, t.dm.map(x => x[0])], [5, ['Agility']]);
+    t = V.trip(atv, { km: 50, band: 5, terrain: 'rough' }); eq('T ATV rough: −2 bands, DM−2, ATV +2', [t.max, t.dm.slice(0, 2)], [3, [['Off-road', -2], ['Terrain trait (VH p.4)', 2]]]);
+    eq('T tracked best trait +4', V.terrainTraitDM(V.fromPreset('atvTracked')), 4);
+    t = V.trip(car, { km: 10, band: 3, towPct: 30 }); eq('T towing 30% −2 bands', [t.max, t.dm[0]], [2, ['Towing (VH p.4)', -2]]);
+    const plane = { ...V.BLANK(), skill: 'Flyer (wing)', homeSA: { size: 8, atm: 6 } };
+    eq('T aircraft same world', V.aircraftOK(plane, 'A867A69-F').dm, 0); eq('T aircraft near world', V.aircraftOK(plane, 'A957A69-F').dm, -1);
+    eq('T aircraft far world', V.aircraftOK(plane, 'A5A7A69-F').ok, false); eq('T aircraft vacuum', V.aircraftOK(plane, 'A800A69-F').ok, false);
+    eq('T grav ignores', V.aircraftOK(V.fromPreset('airraft'), 'A800A69-F').ok, true); }
+  // Used vehicles
+  { const v = V.fromPreset('groundcar'); force([3, 7]); V.buyUsed(v); real(); eq('U price −30%, no quirk', [v.cost, (v.quirks || []).length], [4550, 0]);
+    const g = V.fromPreset('airraft'); force([1, 9, 5]); V.buyUsed(g); real(); eq('U gutless', [g.speed, g.cruise, g.quirks.length], [4, 3, 1]);
+    const j = V.fromPreset('atv'); force([1, 8, 12, 5]); V.buyUsed(j); real(); eq('U jalopy −50%', [j.hull.max, j.hull.cur], [30, 30]);
+    const e = V.fromPreset('atv'); force([1, 8, 7]); V.buyUsed(e); real(); eq('U economy', [e.range, e.cruiseRange, e.rangeLeft], [540, 810, 810]); }
+  // Detection
+  { const a = V.fromPreset('atv'); let d = V.detectDMs(a, { km: 1 }); eq('D improved sensors 5 km, quarter range', [d.range, d.dms], [5, [['Sensors', 1], ['Within a quarter of range', 4]]]);
+    d = V.detectDMs(a, { km: 6, targetSpaces: 60, hidden: true }); eq('D out of range, size, hidden', [d.inRange, d.dms.map(x => x[1])], [false, [1, 2, -2]]);
+    eq('D no sensors', V.detectDMs(V.fromPreset('groundcar')).none, true); }
+  // Ship wiring: cargo and maintenance
+  { const s = store.put('ships', { name: 'Beowulf', tons: 200, hull: { max: 80, cur: 80 }, cargo: { cap: 80, lots: [{ good: 'Freight', tons: 10 }] }, finance: { funds: 100000 }, ledger: [], crew: [], weapons: [] }, 0);
+    const a = { ...V.fromPreset('airraft'), location: { shipId: s.id } }; store.put('vehicles', a, 0);
+    const b = { ...V.fromPreset('brutus'), location: { shipId: s.id }, halfShip: true }; store.put('vehicles', b, 0);
+    const c = { ...V.fromPreset('atv'), location: { shipId: s.id }, inBay: true }; store.put('vehicles', c, 0);
+    eq('S shipping: 4 + 30 (40 halved, min 30), bay excluded', V.cargoTons(s.id), 34); eq('S ship cargo used', SHIP.cargoUsed(s), 44);
+    eq('S maintenance', [V.maintMonthly(a), V.carriedMaint(s.id)], [1250, 1250 + 1205 + 775]);
+    // UI pass
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); SHIP.setCurrentShip(s.id); rr();
+    const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const $ = q => document.querySelector(q); const closeAll = () => document.querySelectorAll('.modal-wrap').forEach(m => m.remove());
+    ok('UI vehicles listed under cargo', /Vehicles carried/.test(root.textContent) && /34 t of vehicles/.test(root.textContent));
+    const f0 = store.get('ships', s.id).finance.funds; click(root.querySelector('[data-act=paymonth]'));
+    eq('UI pay month charges vehicle maintenance', store.get('ships', s.id).finance.funds, f0 - 3230);
+    click(root.querySelector(`[data-openveh="${a.id}"]`)); ok('UI vehicles tab', /Attack this vehicle/.test(root.textContent), root.textContent.slice(0, 200));
+    ok('UI shows the air/raft', root.querySelector('#v-name')?.value === 'Air/raft');
+    // attack: 20 damage, 4D, front: armour 10 → 10 through → hull 6; Effect 7 → Severity 2 critical at Systems (forced 11); sustained thresholds
+    force([11, 1, 2], 1); click(root.querySelector('[data-va=attack]')); $('#at-d').value = '4D'; $('#at-n').value = '20'; $('#at-e').value = '7'; $('#at-c').checked = true; click($('#at-go'));
+    const av = store.get('vehicles', a.id); ok('UI attack applied', av.hull.cur <= 6 && V.hitAt(av, 'Systems')?.sev === 2, JSON.stringify([av.hull, V.hits(av)])); closeAll(); real();
+    // trip: 150 km at cruise
+    store.put('vehicles', { ...store.get('vehicles', a.id), critHits: [], hull: { max: 16, cur: 16 }, sustained: 0, rangeLeft: 1500 }, 0); rr();
+    click(root.querySelector('[data-va=trip]')); $('#tp-km').value = '150'; $('#tp-km').dispatchEvent(new Event('input', { bubbles: true })); click($('#tp-go'));
+    eq('UI trip spends fuel and time', [store.get('vehicles', a.id).rangeLeft, store.get('meta', 'travel').hour], [1350, 1]); closeAll(); rr();
+    // new vehicle from a preset, paid by the ship
+    const f1 = store.get('ships', s.id).finance.funds;
+    click(root.querySelector('[data-va=new]')); $('#nv-p').value = 'groundcar'; $('#nv-w').value = s.id; $('#nv-pay').value = 'ship:' + s.id; click($('#nv-go'));
+    eq('UI new ground car paid by the ship', [store.all('vehicles').filter(x => x.model === 'Ground car').length, store.get('ships', s.id).finance.funds], [1, f1 - 6500]); closeAll(); rr();
+    ok('UI no render error', !/Something went wrong/.test(root.textContent)); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+real();
+document.getElementById('o').textContent = `vehicles: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

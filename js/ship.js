@@ -15,9 +15,11 @@ import * as D from './damage.js';
 import * as DU from './damage-ui.js';
 import * as SD from './shipdesign.js';
 import * as CU from './combat-ui.js';
+import * as V from './vehicles.js';
+import * as VU from './vehicles-ui.js';
 
 let wind = 'none';
-let view = 'sheet'; // 'sheet' or 'combat' (the space combat tracker)
+let view = 'sheet'; // 'sheet', 'combat' (the space combat tracker) or 'vehicles'
 
 let current = null;
 let rangeIdx = 3;
@@ -34,8 +36,8 @@ const BLANK = () => ({
   finance: { funds: 0, mortgage: 0, maintenance: 0, crewPay: 0, life: 0, other: 0 }, ledger: [], crits: '', notes: ''
 });
 
-// Spare parts take cargo space (interpretation D8)
-export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0)) * 10) / 10;
+// Spare parts take cargo space (interpretation D8), and so do carried vehicles not in a bay (15 V6)
+export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0) + V.cargoTons(s.id)) * 10) / 10;
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
 const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
 
@@ -48,8 +50,8 @@ export function render(root) {
       <div class="chips" role="tablist" aria-label="Ships">${ships.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('')}</div>
       <button class="primary" data-act="new">New ship</button>
     </div>
-    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button></div>
-    ${view === 'combat' ? CU.html(s?.id) : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
+    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button><button role="tab" class="chip ${view === 'vehicles' ? 'on' : ''}" data-shiptab="vehicles" aria-selected="${view === 'vehicles'}">Vehicles${store.all('vehicles').length ? ` <span class="small">${store.all('vehicles').length}</span>` : ''}</button></div>
+    ${view === 'combat' ? CU.html(s?.id) : view === 'vehicles' ? VU.html() : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
 }
 
 function sheet(s) {
@@ -143,7 +145,7 @@ function sheet(s) {
     ${SD.fittingsHTML(s)}
 
     <section class="card">
-      <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used${+s.spares ? ` (${+s.spares} t of spare parts)` : ''} · ${Math.max(0, Math.round(((s.cargo?.cap || 0) - used) * 10) / 10)} free</span></h3>
+      <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used${+s.spares ? ` (${+s.spares} t of spare parts)` : ''}${V.cargoTons(s.id) ? ` (${V.cargoTons(s.id)} t of vehicles)` : ''} · ${Math.max(0, Math.round(((s.cargo?.cap || 0) - used) * 10) / 10)} free</span></h3>
       <div class="bar cargo"><span style="width:${s.cargo?.cap ? Math.min(100, used / s.cargo.cap * 100) : 0}%"></span></div>
       ${n('cargo.cap', 'Cargo capacity (tons)')}
       <table class="stack"><thead><tr><th>Goods</th><th>Tons</th><th>Paid / ton</th><th>Bought at</th><th></th></tr></thead><tbody>
@@ -153,12 +155,13 @@ function sheet(s) {
         <td><button class="icon" data-del="cargo.lots.${i}" aria-label="Remove lot">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Hold is empty. Buy speculative cargo in Trade, or add freight here.</td></tr>'}
       </tbody></table>
       <button data-act="addlot">Add cargo lot</button>
+      ${V.carried(s.id).length ? `<h4>Vehicles carried</h4><table class="stack"><thead><tr><th>Vehicle</th><th>Shipping</th><th>Where</th><th>Maintenance</th></tr></thead><tbody>${V.carried(s.id).map(x => `<tr><td><button class="link" data-openveh="${esc(x.id)}">${esc(x.name)}</button>${V.wrecked(x) ? ' <span class="tag red">wrecked</span>' : V.hits(x).length ? ' <span class="tag warn">damaged</span>' : ''}</td><td>${V.shipTons(x)} t</td><td>${x.inBay ? 'Hangar or bay' : 'Cargo hold'}</td><td>${cr(V.maintMonthly(x))} / month</td></tr>`).join('')}</tbody></table>` : ''}
     </section>
 
     <section class="card">
       <h3>Finances <span class="hint">Monthly costs ${cr(monthly(s.finance))}${SX.piracyMarkup(s) ? ` · maintenance here +${SX.piracyMarkup(s)}% (piracy): ${cr((+s.finance?.maintenance || 0) * (1 + SX.piracyMarkup(s) / 100))}` : ''}${o.transponder && s.finance?.mortgage ? ' · the mortgage goes into escrow' : ''}</span></h3>
       <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}<button class="ghost" data-dm="setmaint" title="Purchase price ÷ 12,000 (0.1% a year, Core p.154)">Set from cost${+s.cost > 0 ? ` (${cr(D.maintFromCost(s.cost))})` : ''}</button>${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
-      <div class="row wrap"><label class="check"><input type="checkbox" id="s-skipmaint"> Skip maintenance this month</label><button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s))}${B.loansMonthly(s) ? ', loans included' : ''})</button>
+      <div class="row wrap"><label class="check"><input type="checkbox" id="s-skipmaint"> Skip maintenance this month</label><button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s) + V.carriedMaint(s.id))}${[B.loansMonthly(s) ? 'loans' : '', V.carriedMaint(s.id) ? 'vehicles' : ''].filter(Boolean).join(' and ')}${B.loansMonthly(s) || V.carriedMaint(s.id) ? ' included' : ''})</button>
         <input id="led-desc" placeholder="Ledger entry" aria-label="Ledger description"><input id="led-amt" type="number" inputmode="numeric" placeholder="+/- Cr" class="short" aria-label="Amount"><button data-act="ledger">Add entry</button></div>
       <table class="stack"><thead><tr><th>When</th><th>Entry</th><th>Amount</th></tr></thead><tbody>
       ${(s.ledger || []).slice(-12).reverse().map(l => `<tr><td>${esc(new Date(l.at).toLocaleDateString())}</td><td>${esc(l.desc)}</td><td class="${l.amount < 0 ? 'neg' : 'pos'}">${cr(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No entries yet.</td></tr>'}
@@ -184,6 +187,7 @@ export function bind(root, rerender) {
   const sh = () => current && store.get('ships', current);
   const save = (s, d) => store.put('ships', s, d);
   root.addEventListener('input', e => {
+    if (view === 'vehicles') { VU.input(e.target); return; }
     const s0 = sh(); if (s0 && SX.inputAction(e.target, s0, save)) return;
     const k = e.target.dataset.k; const s = sh(); if (!k || !s) return;
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? (e.target.value === '' ? '' : +e.target.value) : e.target.value;
@@ -191,6 +195,7 @@ export function bind(root, rerender) {
   });
   root.addEventListener('change', e => {
     if (e.target.dataset.ck) { if (CU.change(e.target)) rerender(); return; }
+    if (view === 'vehicles') { if (VU.change(e.target)) rerender(); return; }
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
@@ -211,6 +216,8 @@ export function bind(root, rerender) {
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
     if (b.dataset.shiptab) { view = b.dataset.shiptab; if (b.dataset.startcombat && !CU.hasActive() && sh()) CU.startWith(sh().id); rerender(); window.scrollTo({ top: 0 }); return; }
     if (b.dataset.cb) { await CU.click(b, { rerender, shipId: () => sh()?.id, addLedger, jump: x => SX.jumpDialog(x) }); return; }
+    if (b.dataset.va) { await VU.click(b, { rerender, addLedger }); return; }
+    if (b.dataset.openveh) { VU.select(b.dataset.openveh); view = 'vehicles'; rerender(); window.scrollTo({ top: 0 }); return; }
     const act = b.dataset.act; const s = sh();
     if (act === 'new') { const x = save(BLANK(), 0); current = x.id; rerender(); return; }
     if (!s) return;
@@ -228,7 +235,7 @@ export function bind(root, rerender) {
     if (b.dataset.del) { const parts = b.dataset.del.split('.'); const i = +parts.pop(); const arr = parts.reduce((o, k) => o[k], s); arr.splice(i, 1); save(s, 0); rerender(); }
     if (act === 'burnjump') { const f = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1)); s.fuel.cur = Math.max(0, (+s.fuel.cur || 0) - f); save(s, 0); rerender(); }
     if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -need * (s.unrefined ? 100 : 500) * (1 + mk / 100)); save(s, 0); rerender(); }
-    if (act === 'paymonth') { const skip = !!$('#s-skipmaint', root)?.checked; const mskip = skip ? (+s.finance?.maintenance || 0) : 0; DU.maintenanceStep(s, skip); for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance) - mskip, addLedger, { skipMaint: skip }); else { const pm = skip ? 0 : SX.piracyMarkup(s); addLedger(s, `Monthly costs${skip ? ', maintenance skipped' : ''}${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) - mskip + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
+    if (act === 'paymonth') { const skip = !!$('#s-skipmaint', root)?.checked; const mskip = skip ? (+s.finance?.maintenance || 0) : 0; DU.maintenanceStep(s, skip); for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance) - mskip, addLedger, { skipMaint: skip }); else { const pm = skip ? 0 : SX.piracyMarkup(s); addLedger(s, `Monthly costs${skip ? ', maintenance skipped' : ''}${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) - mskip + (+s.finance?.maintenance || 0) * pm / 100)); } for (const x of V.carried(s.id)) if (V.maintMonthly(x)) addLedger(s, `Vehicle maintenance: ${x.name} (VH p.3)`, -V.maintMonthly(x)); save(s, 0); rerender(); }
     if (act === 'ledger') { const d = $('#led-desc', root).value || 'Entry', a = +$('#led-amt', root).value || 0; if (a) { addLedger(s, d, a); save(s, 0); rerender(); } }
     if (b.dataset.roll) shipRoll(s, b.dataset.roll);
     if (b.dataset.fire) {

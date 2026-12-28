@@ -7,7 +7,7 @@ The app is a single page with five views. The current view is the URL hash.
 | Hash | View | Module | Purpose |
 |---|---|---|---|
 | `#crew` | Crew | `crew.js` | Character sheets and rolls |
-| `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls; the space combat tracker on its second tab (`combat-ui.js`, [19](19-space-combat.md)) |
+| `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls; the space combat tracker on its second tab (`combat-ui.js`, [19](19-space-combat.md)); vehicles on its third (`vehicles-ui.js`, [15](15-vehicles.md)) |
 | `#map` | Map | `map.js` | Sector hex map, system panel, import, system and world maps |
 | `#create` | Create | `wizard.js` | WBH system wizard |
 | `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers |
@@ -50,6 +50,7 @@ The main collections each hold one document per item, keyed by `id`:
 | `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
 | `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
 | `combats` | Space combats, one document per combat: its ships, ranges, salvoes, timers and log (see [19 The combat record](19-space-combat.md#1-the-combat-record-combats)) |
+| `vehicles` | Vehicles, one document per vehicle (see [15 The vehicle record](15-vehicles.md#1-the-vehicle-record-vehicles)); also `inBay`, `halfShip`, `payer` (`ship:<id>` or `char:<id>`; empty = the carrying ship), `preset`, `used`, `lastWorkshop`, and on critical hits `bands`, `leak`, `lost`, `armourLoss` (by facing), `cargoLost`, `weapons` |
 
 **Back ends** (chosen in this order):
 

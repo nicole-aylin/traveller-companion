@@ -148,12 +148,14 @@ tr.hz td { background: var(--hz); }
 .item-row.weapon { grid-template-columns: 2fr 1.4fr 1.2fr 70px 80px 1.4fr 60px auto; }
 .item-row.armour { grid-template-columns: 1fr 90px 90px auto; }
 .item-row.sweapon { grid-template-columns: 90px 1.5fr 80px 80px 1.5fr auto; }
+.item-row.vweapon { grid-template-columns: 1.5fr 90px 80px 70px 1.2fr 70px 1.2fr auto; }
 .item-row.crew { grid-template-columns: 1fr 1.4fr auto; }
 .item-row.craft { grid-template-columns: 2fr 80px 1.4fr auto auto; align-items: center; }
 .item-row.lowocc { grid-template-columns: 1fr 1.6fr auto; align-items: center; }
 .item-row.pax { grid-template-columns: 1.3fr 100px 130px 1.6fr auto; align-items: center; }
 @media (max-width: 760px) { .item-row.pax { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 760px) { .item-row.craft { grid-template-columns: 1fr 80px; } }
+@media (max-width: 760px) { .item-row.vweapon { grid-template-columns: 1fr 1fr; } .item-row.vweapon > :last-child { grid-column: 1 / -1; } }
 @media (max-width: 760px) { .item-row.weapon, .item-row.sweapon { grid-template-columns: 1fr 1fr; } .item-row.weapon > :first-child, .item-row.sweapon > :nth-child(2) { grid-column: 1 / -1; } }
 .bars { display: grid; gap: 10px; margin-bottom: 12px; }
 .barlabel { font: 600 .85rem var(--body); margin-bottom: 3px; }

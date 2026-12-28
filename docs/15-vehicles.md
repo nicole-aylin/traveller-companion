@@ -1,11 +1,12 @@
-# 15. Vehicles (specification)
+# 15. Vehicles
 
-**Status: specification, not yet built.** Nothing in this document is in `app/js/` yet. When it is built:
+**Status: built 2026-12-29.** This is now the screen document for vehicles. The rules are in `js/vehicles.js` (no DOM; dice go through `setRoller`, so tests can force them), the screen in `js/vehicles-ui.js`, and the tests in `test/vehicles.html`.
 
-- move its sections into a new screen document (or into [02-crew-ship-dice.md](02-crew-ship-dice.md), next to Ships);
-- add the `vehicles` record to [01-architecture.md](01-architecture.md#records);
-- move its interpretations into that document, marked "interpretation";
-- delete it here.
+**Where it is:** the **Vehicles** tab of the Ship view, after Ship sheet and Space combat. It lists every vehicle as chips, with **New vehicle** (blank or a Core preset, carried by a ship or on a world, optionally bought used, optionally paid for by a ship or a character). Each vehicle has a sheet with these cards: the stats (skill, Agility, speed and cruise bands, range, crew, cargo, shipping, cost, traits, where it is, driver, who pays); **Status** (Hull and fuel bars, armour per facing, what critical hits are doing, and the Trip, Refuel, Collision and Detect tools); **Driving and vehicle combat** (our band, the target's band, the evasive and dogfight DMs, dogfight enemies and weave score, kept for the session only, and the Control check, Dogfight, Evasive action, Weave, Ram, Stunt and Vehicle mishap buttons); **Weapons** (Fire rolls Heavy Weapons (vehicle) with the band, dogfight, evasive and critical-hit DMs, and spends ammunition by the Auto score); **Damage and repair** (Attack this vehicle, the critical-hit table with Jury-rig, Repair and Replaced, Repair hull, Pay maintenance, the yearly workshop day); **Equipment**; **Quirks and notes**.
+
+On the Ship sheet, carried vehicles are listed under Cargo with their shipping tons and maintenance (the name opens the vehicle), their tons count in the cargo used, and **Pay one month** adds a ledger line for each one's maintenance.
+
+**Not built yet:** the Companion hazard tools don't pick a vehicle (the Vehicle mishap button opens them as they are); a grav vehicle can't join the space combat tracker; fuel leaks of minutes or rounds empty the tank at once.
 
 This adds vehicle records: the ship's air/raft, a rented ground car, a captured g/carrier. Each has a sheet with its stats, damage and critical hits, and tools for driving, vehicle combat, collisions, repair and maintenance. These are the **Mongoose 2e Core rules** (Core p.136-143) with the Vehicle Handbook's general rules (VH p.3-4). Vehicle design from the Vehicle Handbook is not included.
 
@@ -190,7 +191,7 @@ A **Detect** button: Average (8+) Electronics (sensors), 1D seconds, INT, + the 
 
 ## Interpretations
 
-All of these are accepted for now as rulings (`campaign/HOUSE_RULES.md`, R-6, 2026-12-28).
+The app cites these as V1-V9. 1-6 are accepted for now as rulings (`campaign/HOUSE_RULES.md`, R-6, 2026-12-28); 7-9 were added when the feature was built (2026-12-29) and are provisional under R-6 too.
 
 1. Trip time uses the middle of the band's km/h range (§2).
 2. Fuel use away from cruise is scaled by range ÷ cruise range (§2).
@@ -198,6 +199,9 @@ All of these are accepted for now as rulings (`campaign/HOUSE_RULES.md`, R-6, 20
 4. Failed vehicle repairs cost no parts (§6), matching R-3 point 7.
 5. The ship jury-rig rule offered for vehicles in a fight (§6).
 6. Shipping tons count against ship cargo unless the vehicle is marked as in a bay (§1).
+7. An Armour critical hit takes its armour from the facing that was hit (a roof hit from the sides, a floor hit from the rear); the book doesn't say which facing (§4).
+8. Collisions use the facing's plain armour: the extra armour equal to TL is only against weapons of under 4D or with Stun (§5, Core p.139).
+9. Vehicles over 30 shipping tons ship at half (minimum 30) only when the user ticks it ("may", VH p.3) (§1).
 
 ## Open questions
 
