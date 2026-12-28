@@ -104,7 +104,7 @@ Each hook is one `chronicle` call added to existing code. The text column shows 
 | `damage` | `damage-ui.js` Damage dialog | hull or a location takes damage | "Took 7 hull damage (hull 33/40). M-Drive Severity 2 …" | `{ hull, lost }` |
 | `repair` | `damage-ui.js` jury-rig, repair and hull repair dialogs | a repair is tried | "Jury-rigged the M-Drive (lasts 1D hours). Engineer 8." Port bills are part of the line, not `money` entries. | `{ loc, kind, ok }` |
 | `maint` | **Pay month** (`ship.js`, or `shipx.js` with transponders on); the maintenance step | the month's costs paid; a Poor Maintenance roll | "Paid the month's costs, Cr12,500, maintenance included." / "Maintenance missed: …" | `{ amount, skipped }` / `{ result }` |
-| `pax` | the passenger list (`manifest.js`): booking, disembarking, revival, lottery | passengers taken on, set down, revived or lost | "Took on 4 passengers for Jenghe: 1 High, 2 Middle, 1 Low. Fares Cr23,500." / "Revived 6 low passengers: 5 survived, Ana Dorn died on revival." | `{ high, middle, basic, low, dest, fares, ids }` |
+| `pax` | the passenger list (`manifest.js`): booking, disembarking, revival | passengers taken on, set down, revived or lost | "Took on 4 passengers for Jenghe: 1 High, 2 Middle, 1 Low. Fares Cr23,500." / "Revived 6 low passengers: 5 survived, Ana Dorn died on revival." | `{ high, middle, basic, low, dest, fares, ids }` |
 | `freight` | `trade.js` freight contracts and **Deliver** | freight loaded or delivered | "Loaded 30 t of freight for Jenghe, Cr30,000 on delivery." | `{ tons, dest, pay }` |
 | `cargo` | `trade.js` buy and sell dialogs, Far Trader lots, warehouse sales (`cargoMoney`) | speculative goods bought or sold | "Bought 12t Electronics on Regina, paid Cr216,000." | `{ amount }` |
 | `money` | `addLedger` in `ship.js` (all callers) | any ledger line not passed `{ logged: true }` | "Berthing fee, −Cr500." | `{ amount, funds }` |
@@ -189,7 +189,6 @@ manifest: [ { id, name,
               berth: 'stateroom' | 'shared' | 'cargo' | 'low',   // where they sleep (§7.3)
               from, dest,                // hexes; dest '' = not set
               fare, paid: true,          // Cr; paid goes into the ledger (P3)
-              lottery: 0,                // low passengers booked with the lottery: the booking's low count (P11)
               revived: false,            // set when a low passenger is revived
               boarded,                   // campaign stamp
               charId: null,              // a character record, for a passenger who matters
@@ -230,7 +229,7 @@ The **Staterooms, berths and passengers** card (Ship view, after Systems; `shipd
 | Low | a low berth | 10 kg | none |
 | Working | a stateroom (`stateroom` or `shared`) | none | none |
 
-- **Staterooms used** = staterooms with anyone placed in them + everyone not yet placed in a room: each distinct character in a crew role one stateroom (P4); High, Middle, Working and Guest one each; half of everyone `shared`, rounded up. With nobody placed this is the original count. (Built.)
+- **Staterooms used** = staterooms with anyone placed in them + everyone not yet placed in a room: two people placed in a double stateroom share it; each distinct character in a crew role not yet placed one stateroom (P4); High, Middle, Working and Guest one each; half of everyone `shared`, rounded up. With nobody placed this is the original count. (Built.)
 - **Cargo used** (`cargoUsed` in `ship.js`: the Ship view's figure and the Trade view's free space) adds passenger baggage and 2 t for each Basic passenger in `cargo` (`cargoTons` in `manifest.js`). Guests and working passengers have no baggage.
 - **Steward needed** = ⌈High ÷ 10⌉ + ⌈Middle ÷ 100⌉, compared with the **sum** of Steward levels among the crew (P5).
 - **Over a limit** (staterooms, low berths, steward levels), the card shows a warning and the booking dialog shows it, with the fares and the cargo the booking takes, before Book. It never refuses: the referee may allow crowding (P6).
@@ -244,7 +243,7 @@ A **Book passengers…** button on each destination row of the Trade view's Core
 3. **How many** of each class to take, at most the number found (or any number if step 2 was skipped). The dialog shows the space and steward lines of §7.3 as the numbers change.
 4. **Fare** per class from the passage table (`PASSAGE`, Core p.239) for the distance. Each fare can be changed (a discount, a haggle, a Far Trader fare).
 5. **Names**: generated, or numbered.
-6. **Book** (`book` in `manifest.js`) adds the rows (low passengers `state: 'frozen'`), writes **one ledger line** per booking ("Fares to Jenghe: 1 High, 2 Middle, 1 Low", the total), a second for the lottery stake if it is on, and one `pax` log entry for the booking (§4, with `{ logged: true }` so the ledger lines aren't logged twice). A tick box puts Basic passengers in the hold.
+6. **Book** (`book` in `manifest.js`) adds the rows (low passengers `state: 'frozen'`), writes **one ledger line** per booking ("Fares to Jenghe: 1 High, 2 Middle, 1 Low", the total), and one `pax` log entry for the booking (§4, with `{ logged: true }` so the ledger lines aren't logged twice). A tick box puts Basic passengers in the hold.
 
 ### 7.5 During the trip
 
@@ -261,7 +260,7 @@ When the ship arrives at a hex (the `arrive` hook, or the ship's location set by
 
 **Low passengers** are revived first. **Revive…** on a row, or in the Arrived block for all of them, rolls Medic (Core p.158): Routine (6+), 1D × 10 minutes, INT, with the passenger's END DM, DM+1 if the ship is TL12+, DM−2 for a non-human, and DM−1 for an emergency low berth (a tick box). The Medic is picked from the crew (the Medic role by default; Medic skill + INT DM, unskilled −3). The dialog lets the user set each passenger's species and END DM first. On a failure the passenger dies: the row is removed and the log says "died on revival". Each roll goes in the roll log as usual. A revived passenger stays aboard, awake, until set down.
 
-**The low lottery** (Core p.158) is a tick box on the booking dialog for low passengers. When it is on, the captain's Cr10 a passenger goes in the ledger at booking. At revival, if any lottery passenger died, the dialog asks whether the winner survived. If not, it adds the prize (Cr10 × low passengers booked, interpretation P11) to the ledger as "Low lottery: no surviving winner" and logs it. If everyone survived, nobody asks.
+**No low lottery.** Core p.158's low lottery is not used (the player's decision, 2026-12-29: P11 dropped). It was built and then removed the same day.
 
 ### 7.7 What a rebuild must keep
 
@@ -284,7 +283,7 @@ The manifest is plain data on the ship record, so it syncs and backs up with the
 |---|---|
 | `js/log.js` | `KINDS`, `dayId`, `parseDayId`, `days`, `prevDay`, `nextDay`, `sorted`, `settings`/`setSetting` (`meta/log`), `addEntry`, `addNote`, `chronicle`, `findEntry`, `editEntry`, `deleteEntry`, `setTitle`, `summaryBasis`, `outOfDate`, `setSummary`, `STYLES`, `summaryPrompt(day, style, ctx)`, `exportMarkdown`, `importMarkdown`, `parsePaste`, `addPaste`, `dayAfter` |
 | `js/log-ui.js` | The Log view (`render`, `bind`), the entry and summary dialogs, `pasteDialog`, `quickLog` |
-| `js/manifest.js` | `CLASSES`, the record, room placement, `people`, `spaceUsed`, `passengerCount`; `BAGGAGE`, `baggage`, `cargoTons`, `stewardNeed`, `stewardHave`, `chiefSteward`, `warnings`, `fare`, `book`, `arrived`, `disembark`, `reviveDMs`, `revive`, `lotteryPrize`, `randomOccupant` |
+| `js/manifest.js` | `CLASSES`, the record, room placement, `people`, `spaceUsed`, `passengerCount`; `BAGGAGE`, `baggage`, `cargoTons`, `stewardNeed`, `stewardHave`, `chiefSteward`, `warnings`, `fare`, `book`, `arrived`, `disembark`, `reviveDMs`, `revive`, `randomOccupant` |
 | `js/manifest-ui.js` | The card pieces (`headerHTML`, `arrivedHTML`, `rowExtras`), `change`, `click`, `bookDialog`, `disembarkDialog`, `reviveDialog` |
 | `js/shipdesign.js` | The Staterooms, berths and passengers card and `lifeSupport(ship)` |
 | `js/app.js` | The sixth route, the global Log button, the clock hook |
@@ -314,7 +313,7 @@ The manifest is plain data on the ship record, so it syncs and backs up with the
 - Life support: 5 passengers awake and 6 frozen give Cr5,600 of the ship's figure. (Built, in `test/ship-design.html` with crew and rooms.)
 - The jump dialog default counts passengers not frozen. (Built.)
 - Revival: with the roller forced to 5, an END DM 0 passenger on a TL12 ship succeeds (5 + 1 = 6); a non-human on a TL11 ship fails; a failed revival removes the row and logs the death.
-- Lottery: 6 low passengers put Cr60 in the ledger at booking; no surviving winner adds Cr60 back.
+- No lottery: 6 low passengers at fare 0 put nothing in the ledger. Two crew placed in a double stateroom use one room (P4).
 - Disembarking at a hex other than `dest` marks the log entry "(not their destination)" and offers the refund.
 - An old ship with no `manifest` loads with nobody aboard and the same cargo used as before.
 
@@ -338,15 +337,15 @@ Passenger list:
 - **P1. One row per passenger.** A booking of six is six rows sharing a `group`, so each can have a name, a note and their own revival roll. The card groups them back together.
 - **P2. The list is who is aboard now.** A passenger who disembarks or dies leaves the list; the log keeps the history.
 - **P3. Fares are paid at booking.** Core p.238-239 gives the fares but not when they are paid. The app takes them at booking, which is the common Traveller reading, and offers a refund when a passenger is set down short of their destination.
-- **P4. Crew take a stateroom each.** Core p.238 doesn't say how many crew share; the app counts one stateroom per crew member aboard. A crew member in two roles counts once. A crew member can be marked as sharing by giving the ship more crew than staterooms and ignoring the warning (P6).
+- **P4. Crew sleep as the staterooms allow** (changed 2026-12-29). Core p.238 doesn't say how many crew share. A single stateroom holds one person and a double two, so two crew can share a double: place them in it on the room list. Crew not placed in a room count one stateroom each. A crew member in two roles counts once.
 - **P5. Steward levels add up.** "One level of Steward per 10 passengers" (Core p.238) is read as the sum of the crew's Steward levels, so two stewards with Steward 1 serve 20 High passengers. The chief steward's DM on the traffic roll is still the single highest level (Core p.239).
 - **P6. Limits warn, they don't block.** Overcrowding, too little steward skill or too little cargo space for baggage are shown as warnings. The referee decides what it costs.
 - **P7. Frozen passengers don't get jump sickness.** The jump dialog's passenger count leaves out low passengers, who are in suspended animation.
 - **P8. One life support figure.** Core p.154 charges Cr1,000 per stateroom, Cr1,000 per person not in a low berth, and Cr100 per occupied low berth. The app works out the whole figure from the ship's staterooms and everyone aboard, crew and passengers (interpretation SD2, with High Guard's High and Luxury stateroom costs), and the user copies it to the finances with one button. There is no separate passenger helper, so nobody is counted twice. (Changed 2026-12-29 when the stateroom list and the passenger list were merged; before, the user's figure was taken to hold the per-stateroom part and a helper added passengers on top.)
 - **P9. Frozen passengers can't be the random occupant** of a Crew critical hit, which hurts people moving about the ship. A hit on the low berths is the referee's call.
 - **P10. Nobody leaves on their own.** Arriving at a passenger's destination lists them as arrived but doesn't remove them, because the crew may not land at once.
-- **P12. Guests.** Core's classes leave out people aboard with no fare and no crew job (a patron, a rescued spacer, a prisoner). They are a sixth class, `guest`: a stateroom of their own, life support like anyone else, no fare and no steward need. (Added 2026-12-29.)
-- **P11. The lottery prize** is the captain's Cr10 per low passenger (Core p.158 says the captain contributes it and collects the prize if the winner died). Passengers' own stakes aren't tracked.
+- **P12. Guests.** Core's classes leave out people aboard with no fare and no crew job (a patron, a rescued spacer, a prisoner). They are a sixth class, `guest`: a stateroom of their own, life support like anyone else, no fare and no steward need. (Added and confirmed by the player 2026-12-29.)
+- **P11. (Dropped 2026-12-29.)** The low lottery (Core p.158) is not used.
 - **P13. The characteristic for finding passengers.** Core p.239 names the skills (Broker, Carouse or Streetwise) but not the characteristic. The app uses INT for Broker and Streetwise and SOC for Carouse, as those skills usually take. (Added when built, 2026-12-29.)
 
 ## Open questions

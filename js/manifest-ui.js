@@ -1,5 +1,5 @@
 // The passenger list's dialogs and extra row controls on the Staterooms, berths and passengers card
-// (app/docs/20-captains-log.md §7.2-7.6): booking, disembarking, revival, the low lottery, and making a
+// (app/docs/20-captains-log.md §7.2-7.6): booking, disembarking, revival, and making a
 // passenger into a character. Rules are in manifest.js.
 import * as store from './store.js';
 import * as M from './manifest.js';
@@ -81,7 +81,6 @@ export function bookDialog(s, { save, rerender, addLedger, dest = '' } = {}) {
       ${PAX.map(k => `<tr><td>${M.CLASSES[k].name}</td><td><input id="bk-n-${k}" type="number" min="0" value="0" class="short"></td><td><input id="bk-f-${k}" type="number" min="0" class="short"></td></tr>`).join('')}
     </tbody></table>
     <label class="check"><input type="checkbox" id="bk-hold"> Basic passengers travel in the hold (2 t of cargo each, instead of half a stateroom)</label>
-    <label class="check"><input type="checkbox" id="bk-lot"> Low lottery: the captain stakes Cr10 per low passenger (Core p.158)</label>
     <div id="bk-warn" class="small"></div>
     <div class="row end"><button class="primary" id="bk-go">Book</button></div><div id="bk-out"></div>`, { wide: true });
   const pc = () => Math.min(6, Math.max(1, +$('#bk-pc', m.el).value || 1));
@@ -120,7 +119,7 @@ export function bookDialog(s, { save, rerender, addLedger, dest = '' } = {}) {
     const fresh = store.get('ships', s.id) || s; const gen = $('#bk-names', m.el).checked;
     const names = gen ? (cls, i) => { try { return npcName()?.text || `${M.CLASSES[cls].name} passenger ${i + 1}`; } catch { return `${M.CLASSES[cls].name} passenger ${i + 1}`; } } : null;
     const res = M.book(fresh, { dest: st.dest, destName: sysName(st.dest), counts: c, fares: Object.fromEntries(PAX.map(k => [k, +$(`#bk-f-${k}`, m.el).value || 0])), names,
-      basicInCargo: $('#bk-hold', m.el).checked, lottery: $('#bk-lot', m.el).checked, addLedger });
+      basicInCargo: $('#bk-hold', m.el).checked, addLedger });
     save(fresh, 0); rerender();
     $('#bk-out', m.el).innerHTML = `<p>Booked ${res.rows.length}: ${esc(res.rows.map(p => p.name).join(', '))}. Fares ${cr(res.total)} in the ledger.</p>`;
     $('#bk-go', m.el).disabled = true;
@@ -161,15 +160,10 @@ export function reviveDialog(s, ids, { save, rerender, addLedger }) {
     for (const el of m.el.querySelectorAll('[data-rv-end]')) { const p = M.byId(fresh, el.dataset.rvEnd); if (p) p.end = +el.value || 0; }
     const ch = store.get('chars', $('#rv-who', m.el).value);
     const medicDM = ch ? skillLevel(ch, 'Medic').level + charDM(+ch.chars?.INT || 0) : -3;
-    const lot = rows.filter(p => p.lottery);
     const res = M.revive(fresh, rows.map(p => p.id), { medicDM, emergency: $('#rv-em', m.el).checked });
     for (const x of res.out) logRoll({ label: `${fresh.name}: revive ${x.p.name || 'low passenger'} (${x.dms.map(([k, v]) => `${k} ${sgn(v)}`).join(', ')})`, total: x.r.total, effect: x.r.effect, target: 6 });
     save(fresh, 0); rerender();
-    const dead = res.out.filter(x => !x.ok);
-    $('#rv-out', m.el).innerHTML = `<ul class="small">${res.out.map(x => `<li>${esc(x.p.name || 'Low passenger')}: 2D ${x.r.nat} ${sgn(x.r.mod)} = ${x.r.total}, ${x.ok ? 'survived' : '<b class="neg">died on revival</b>'}</li>`).join('')}</ul>
-      ${lot.length && dead.length ? `<p>Low lottery: did the winner survive? <button id="rv-won">Yes</button> <button id="rv-lost">No: the captain collects ${cr(10 * Math.max(...lot.map(p => +p.lottery || 0)))}</button></p>` : ''}`;
+    $('#rv-out', m.el).innerHTML = `<ul class="small">${res.out.map(x => `<li>${esc(x.p.name || 'Low passenger')}: 2D ${x.r.nat} ${sgn(x.r.mod)} = ${x.r.total}, ${x.ok ? 'survived' : '<b class="neg">died on revival</b>'}</li>`).join('')}</ul>`;
     $('#rv-go', m.el).disabled = true;
-    $('#rv-lost', m.el)?.addEventListener('click', e => { const f2 = store.get('ships', s.id) || fresh; M.lotteryPrize(f2, lot, addLedger); save(f2, 0); rerender(); e.target.disabled = true; $('#rv-won', m.el).disabled = true; });
-    $('#rv-won', m.el)?.addEventListener('click', e => { e.target.disabled = true; $('#rv-lost', m.el).disabled = true; });
   };
 }

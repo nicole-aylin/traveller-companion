@@ -2,7 +2,7 @@
 // It is the only passenger record. Staterooms (shipdesign.js) say who sleeps where by pointing at a
 // manifest row ({ paxId }) or a character ({ charId }); they hold no passenger details of their own.
 // It holds the record, room placement, space used, baggage and stewards, booking with fares, disembarking,
-// revival and the low lottery (§7.3-7.6). Each booking, set-down and revival writes one `pax` log entry.
+// and revival (§7.3-7.6; the low lottery is not used, R-7). Each booking, set-down and revival writes one `pax` log entry.
 import * as store from './store.js';
 import { now } from './campaign.js';
 import { PASSAGE } from './rules.js';
@@ -28,11 +28,10 @@ export const frozen = s => list(s).filter(isFrozen);
 
 const newId = () => 'px' + Math.random().toString(36).slice(2, 9);
 
-export function addPassenger(s, { name = '', cls = 'middle', dest = '', fare = 0, paid = false, note = '', charId = null, group = '', berth = null, lottery = 0 } = {}) {
+export function addPassenger(s, { name = '', cls = 'middle', dest = '', fare = 0, paid = false, note = '', charId = null, group = '', berth = null } = {}) {
   const c = CLASSES[cls] || CLASSES.middle;
   const p = { id: newId(), name, cls, berth: berth || c.berth, from: s.location?.hex || '', dest, fare, paid, boarded: now(), charId, species: '', end: null,
     state: cls === 'low' ? 'frozen' : 'aboard', group, note };
-  if (lottery) p.lottery = lottery;
   list(s).push(p);
   return p;
 }
@@ -79,7 +78,7 @@ export function people(s) {
 }
 
 // Staterooms used (§7.3, merged with the room list): rooms with someone in them, plus everyone who needs a
-// room and hasn't been placed: each crew member one (P4), High, Middle, Working and Guest one, Basic half.
+// room and hasn't been placed: each crew member one (P4; two placed in a double share it), High, Middle, Working and Guest one, Basic half.
 export function spaceUsed(s) {
   const rooms = s.rooms || [];
   const occupied = rooms.filter(r => occupants(s, r).length).length;
@@ -120,23 +119,20 @@ export function warnings(s, extra = {}) {
 export const fare = (cls, pc) => (PASSAGE[cls] ? PASSAGE[cls][Math.min(6, Math.max(1, pc || 1)) - 1] : 0);
 const CLS_ORDER = ['high', 'middle', 'basic', 'low'];
 export const classLine = counts => CLS_ORDER.filter(k => counts[k]).map(k => `${counts[k]} ${CLASSES[k].name}`).join(', ');
-// counts { high, middle, basic, low }, fares per class, names(cls, i) -> name, basicInCargo, lottery.
-// One ledger line for the fares (P3), one for the lottery stake, one `pax` log entry.
-export function book(s, { dest = '', destName = '', counts = {}, fares = {}, names = null, basicInCargo = false, lottery = false, addLedger = null } = {}) {
+// counts { high, middle, basic, low }, fares per class, names(cls, i) -> name, basicInCargo.
+// One ledger line for the fares (P3) and one `pax` log entry.
+export function book(s, { dest = '', destName = '', counts = {}, fares = {}, names = null, basicInCargo = false, addLedger = null } = {}) {
   const group = 'bk' + Math.random().toString(36).slice(2, 8); const rows = []; let total = 0;
-  const nLow = +counts.low || 0;
   for (const cls of CLS_ORDER) for (let i = 0; i < (+counts[cls] || 0); i++) {
     const f = Math.round(+fares[cls] || 0); total += f;
     rows.push(addPassenger(s, { cls, dest, fare: f, paid: true, group, name: names ? names(cls, i) : `${CLASSES[cls].name} passenger ${i + 1}`,
-      berth: cls === 'basic' && basicInCargo ? 'cargo' : null, lottery: cls === 'low' && lottery ? nLow : 0 }));
+      berth: cls === 'basic' && basicInCargo ? 'cargo' : null }));
   }
   if (!rows.length) return { rows, total: 0 };
   const where = destName || dest || 'no destination';
   const line = classLine(counts);
   if (addLedger && total) addLedger(s, `Fares to ${where}: ${line}`, total, { logged: true });
-  const stake = lottery && nLow ? 10 * nLow : 0;
-  if (addLedger && stake) addLedger(s, `Low lottery: captain's stake for ${nLow} low passenger${nLow > 1 ? 's' : ''}`, -stake, { logged: true });
-  chronicle('pax', `Took on ${rows.length} passenger${rows.length > 1 ? 's' : ''} for ${where}: ${line}. Fares Cr${total.toLocaleString()}.${stake ? ` Low lottery on (stake Cr${stake}).` : ''}`,
+  chronicle('pax', `Took on ${rows.length} passenger${rows.length > 1 ? 's' : ''} for ${where}: ${line}. Fares Cr${total.toLocaleString()}.`,
     { shipId: s.id, hex: s.location?.hex || null, data: { ...Object.fromEntries(CLS_ORDER.map(k => [k, +counts[k] || 0])), dest, fares: total, ids: rows.map(r => r.id) } });
   return { rows, total, group };
 }
@@ -182,15 +178,6 @@ export function revive(s, ids, opts = {}) {
   chronicle('pax', text, { shipId: s.id, hex: s.location?.hex || null, data: { ids, dead: dead.map(x => x.p.id) } });
   return { out, text };
 }
-// The lottery prize (P11): the captain's Cr10 per low passenger, collected if the winner died
-export function lotteryPrize(s, rows, addLedger) {
-  const pot = Math.max(0, ...rows.map(p => +p.lottery || 0)); if (!pot) return 0;
-  const prize = 10 * pot;
-  if (addLedger) addLedger(s, 'Low lottery: no surviving winner', prize, { logged: true });
-  chronicle('pax', `Low lottery: the winner did not survive; the captain collects Cr${prize}.`, { shipId: s.id, data: { prize } });
-  return prize;
-}
-
 // P9: a random occupant for a Crew critical hit, from the crew and the passengers awake (never a frozen one)
 export function randomOccupant(s, r = Math.random) {
   const p = people(s);

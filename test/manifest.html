@@ -53,11 +53,14 @@ try {
     const b = M.revive(t, [M.list(t)[0].id], { medicDM: 0 }); ok('non-human at TL11 fails', !b.out[0].ok); eq('dead row removed', M.list(t).length, 0);
     ok('death logged', LG.getDay('1105-042').entries.some(e => /Zed died on revival/.test(e.text)));
     D.setRoller(null); }
-  // lottery: 6 low passengers
+  // no low lottery (R-7: P11 dropped): booking low passengers adds no stake
   wipe();
-  { const s = ship(); const r = M.book(s, { dest: '0102', destName: 'Jenghe', counts: { low: 6 }, fares: { low: 0 }, lottery: true, addLedger: SHIP.addLedger });
-    eq('lottery stake Cr60 at booking', s.ledger.map(l => l.amount), [-60]);
-    eq('prize', M.lotteryPrize(s, r.rows, SHIP.addLedger), 60); eq('prize in the ledger', s.ledger.map(l => l.amount), [-60, 60]); eq('no money entries', kinds().filter(k => k === 'money'), []); }
+  { const s = ship(); const r = M.book(s, { dest: '0102', destName: 'Jenghe', counts: { low: 6 }, fares: { low: 0 }, addLedger: SHIP.addLedger });
+    eq('6 low booked', r.rows.length, 6); eq('no ledger lines at fare 0', s.ledger.length, 0); ok('no lottery field', r.rows.every(p => !('lottery' in p))); ok('no lotteryPrize export', !('lotteryPrize' in M)); }
+  // P4: two crew in a double stateroom use one room
+  { const s = ship({ crew: crew4, staterooms: 3 }); SD.ensureDesign(s); s.rooms[0].double = true;
+    M.place(s, { charId: 'C1' }, 0); M.place(s, { charId: 'C2' }, 0);
+    eq('double: C1 + C2 share, C3 and C4 one each', M.spaceUsed(s).rooms, 3); ok('no stateroom warning', !M.warnings(s).some(w => /^Staterooms/.test(w))); }
   // disembarking short of the destination
   wipe();
   { const s = ship(); add(s, 'middle', 1, { dest: '0102', fare: 10000, name: 'Bo' });
@@ -76,11 +79,11 @@ try {
     click(root.querySelector('[data-pl=book]')); const m = [...document.querySelectorAll('.modal')].at(-1);
     m.querySelector('#bk-dest').value = '0102'; m.querySelector('#bk-dest').dispatchEvent(new Event('change', { bubbles: true }));
     eq('UI fare from the passage table', +m.querySelector('#bk-f-high').value, 9000);
-    m.querySelector('#bk-n-high').value = 1; m.querySelector('#bk-n-low').value = 2; m.querySelector('#bk-names').checked = false; m.querySelector('#bk-lot').checked = true;
+    m.querySelector('#bk-n-high').value = 1; m.querySelector('#bk-n-low').value = 2; m.querySelector('#bk-names').checked = false;
     click(m.querySelector('#bk-go'));
     const sh = store.get('ships', 'UI1');
     eq('UI booked rows', M.list(sh).map(p => [p.cls, p.name]), [['high', 'High passenger 1'], ['low', 'Low passenger 1'], ['low', 'Low passenger 2']]);
-    eq('UI ledger: fares and stake', sh.ledger.map(l => l.amount), [9000 + 1400, -20]);
+    eq('UI ledger: fares only', sh.ledger.map(l => l.amount), [9000 + 1400]);
     ok('UI card lists the booking', /High passenger 1/.test(root.querySelector('#sd-rooms').innerHTML));
     // move the ship to Jenghe: the passengers have arrived
     sh.location = { hex: '0102' }; store.put('ships', sh, 0); rr();

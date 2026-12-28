@@ -33,10 +33,10 @@ Set on the first screen. Defaults follow the campaign's house rules.
 | `spicaPhysical` | on | Step 3: height, mass, skin, hair, eyes (CB3 p.11–14), and the ageing-appearance rules in step 9 |
 | `spicaFamily` | on | Step 4: family structure, grandparents, siblings, extended family, family events (CB3 p.15–17) |
 | `spicaBackgroundAlt` | off | Background skill count from CB2 p.4–5 (method 1: EDU and homeworld TL; method 2: INT or EDU, habitability and TL) instead of Core |
-| `spicaLifeEvents` | off | Use CB1 p.12–13 Life Events and Unusual Events in place of Core p.46 |
+| `spicaLifeEvents` | **on** | Use CB1 p.12–13 Life Events and Unusual Events in place of Core p.46: 1D picks the table, 1–3 table 1, 4–6 table 2 (HR-12 point 6, the player's decision 2026-12-29) |
 | `spicaInjury` | off | Use the CB2 p.5 injury table in place of Core p.49 |
 | `spicaAltBenefits` | off | 2D mustering-out tables (CB3 p.4–10). The book says not to mix these with 1D tables in one party |
-| `spicaCareers` | off | Adds SPICA careers to the career list (converted, flagged "SPICA 1e") |
+| `spicaEvents` | **on** (HR-12) | Mishaps and events can come from the linked SPICA tables as well as Core's; see [SPICA mishap and event tables](#spica-mishap-and-event-tables-hr-12) |
 | `aliens` | off | Aslan and Vargr creation (Core p.52–54) |
 | `rollMode` | roll | **Roll** (app rolls, logged), **Enter** (player rolls real dice and types results) or **Choose** (pick freely, where the book allows choosing; CB3 explicitly allows it for physical features) |
 
@@ -146,7 +146,7 @@ The Companion pre-career options (Colonial Upbringing, Merchant Academy, Psionic
 
 ### Step 7: Career choice (Core p.18–20)
 
-A list of careers with their qualification target, the Traveller's DM, and the chance of success (2D) shown beside each. Sources: [Career catalogue](#career-catalogue-core-and-companion); SPICA careers under a separate heading if `spicaCareers`.
+A list of careers with their qualification target, the Traveller's DM, and the chance of success (2D) shown beside each. Sources: [Career catalogue](#career-catalogue-core-and-companion), including the house careers and assignments of HR-12 (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion), which are always offered. Other SPICA careers are not offered.
 
 | Field | Notes |
 |---|---|
@@ -160,11 +160,11 @@ One screen per term, laid out as a vertical checklist so the sequence is always 
 
 1. **Basic training** (first term in a career; Core p.18): all Service Skills at 0 (or one at 0 when it isn't the first career). Citizen, Drifter, Prisoner and similar use the assignment table, as their career notes say.
 2. **Skills and training:** pick a table (Personal Development, Service, Assignment, Advanced Education if EDU 8+, Officer if commissioned); 1D. Two rolls in the first term of the first career, one otherwise; plus one per advancement.
-3. **Survival:** the assignment's check. Failure → **Mishap** (1D on the career's Mishap table) and the career ends this term, with no benefit for this term (Core p.18). Injury results go to the injury table (Core p.49, or CB2 p.5 if `spicaInjury`), and medical debt (Core p.52).
-4. **Event** (on survival): 2D on the career's Event table. **Life Event** results go to Core p.46 (or CB1 p.12–13 if `spicaLifeEvents`). Events that give connections open the connections dialog.
+3. **Survival:** the assignment's check. Failure → **Mishap** (pick the table per [HR-12](#spica-mishap-and-event-tables-hr-12): 1D on the Core table or 2D on the linked SPICA table) and the career ends this term, with no benefit for this term (Core p.18). Injury results go to the injury table (Core p.49, or CB2 p.5 if `spicaInjury`), and medical debt (Core p.52).
+4. **Event** (on survival): pick the table per [HR-12](#spica-mishap-and-event-tables-hr-12): 2D on the Core table or D66 on the linked SPICA table. The roll log names the table used. **Life Event** results go to CB1 p.12–13 (1D: 1–3 table 1, 4–6 table 2; HR-12 point 6), or Core p.46 if `spicaLifeEvents` is off. Events that give connections open the connections dialog.
 5. **Commission** (military careers, once; Core p.19).
 6. **Advancement:** the assignment's check. Success: rank +1, the rank bonus, and an extra skill roll. A natural 12 forces staying; a result equal to or under the terms served forces leaving (Core p.19).
-7. **Ageing** (from the end of the fourth term; Core p.48): 2D − terms served on the Ageing table. Anagathics option (Core p.52). With `spicaPhysical`: height and mass change per the CB3 p.13 Height, Mass & Aging table; physically active careers delay mass gain to term 5 (CB3 p.14 list: Agent, Army, Citizen (Colonist, Worker), Drifter, Entertainer (Performer), Marine, Navy, Noble (Diplomat), Rogue, Scholar (Field Researcher), Scout (Explorer), and the SPICA careers named there); each physical skill at 1+ cuts 1 kg of gain per term (CB3 p.14 list, converted to 2e names). TL 12+ living and anagathics adjust these (CB3 p.14).
+7. **Ageing** (from the end of the fourth term; Core p.48): 2D − terms served on the Ageing table. Anagathics option (Core p.52). With `spicaPhysical`: height and mass change per the CB3 p.13 Height, Mass & Aging table; physically active careers delay mass gain to term 5 (CB3 p.14 list: Agent, Army, Citizen (Colonist, Worker), Drifter, Entertainer (Performer), Marine, Navy, Noble (Diplomat), Rogue, Scholar (Field Researcher), Scout (Explorer), and the SPICA careers named there, which include Bounty Hunter and Wastelander, so Agent: Bounty Hunter and Drifter: Wastelander count; Clergy, Mariner and Companion do not); each physical skill at 1+ cuts 1 kg of gain per term (CB3 p.14 list, converted to 2e names). TL 12+ living and anagathics adjust these (CB3 p.14).
 8. **Stay, change or muster out:** stay (another term), change career (Core p.20; assignment change within the same career needs no new qualification for some careers, see p.20), or leave.
 
 Each term is stored in `terms[]` with every roll, so the history reads back as a career log and can seed the [captain's log](18-captains-log.md) backstory.
@@ -223,10 +223,10 @@ Page numbers are printed pages. Qualification shown without its extra DMs; every
 
 | Career | Qualification | Assignments | Commission | Page |
 |---|---|---|---|---|
-| Agent | INT 6+ | Law Enforcement, Intelligence, Corporate | — | Core p.22–23 |
+| Agent | INT 6+ | Law Enforcement, Intelligence, Corporate, **Bounty Hunter** (HR-12) | — | Core p.22–23 |
 | Army | END 5+ | Support, Infantry, Cavalry | SOC 8+ | Core p.24–25 |
 | Citizen | EDU 5+ | Corporate, Worker, Colonist | — | Core p.26–27 |
-| Drifter | Automatic | Barbarian, Wanderer, Scavenger | — | Core p.28–29 |
+| Drifter | Automatic | Barbarian, Wanderer, Scavenger, **Wastelander** (HR-12) | — | Core p.28–29 |
 | Entertainer | DEX or INT 5+ | Artist, Journalist, Performer | — | Core p.30–31 |
 | Marine | END 6+ | Support, Star Marine, Ground Assault | SOC 8+ | Core p.32–33 |
 | Merchant | INT 4+ | Merchant Marine, Free Trader, Broker | — | Core p.34–35 |
@@ -242,6 +242,126 @@ Also in Core: pre-career University and Military Academy (p.16–17), Drifters a
 ### Companion
 
 The Companion's only careers are Truther and Believer (Comp p.33–37). **The wizard does not offer them** (HR-6; the player confirmed 2026-12-29 that they stay out). Its career packages (Comp p.16) and pre-career options (p.30–32) are excluded by HR-6 too. So the Companion adds no careers; it adds the extra characteristics and contact ratings used in steps 2, 10 and 11.
+
+
+### House careers and assignments (HR-12)
+
+Adopted by the player on 2026-12-29. Two are new assignments inside Core careers, designed here from the SPICA careers of the same name; three are SPICA careers converted to 2e. All five use their SPICA Mishap and Event tables, per [HR-12](#spica-mishap-and-event-tables-hr-12).
+
+#### Agent: Bounty Hunter (from CB1 p.18–19)
+
+*You are a private bounty hunter: you track fugitives for the reward and repossess stolen ships and goods for whoever is paying.* A fourth Agent assignment. Everything not listed here (qualification, Service, Personal Development and Advanced Education tables, mustering-out table) is the Agent career's (Core p.22–23). Changing between Law Enforcement and Bounty Hunter is an assignment change within the career (Core p.20).
+
+| Item | Value | Notes |
+|---|---|---|
+| Survival | END 6+ | As Law Enforcement and SPICA's Skip Tracer |
+| Advancement | INT 6+ | SPICA's Skip Tracer and Repossessor |
+| Assignment table (1D) | 1 Investigate · 2 Streetwise · 3 Recon · 4 Gun Combat or Melee · 5 Pilot (any) or Drive (any) · 6 Vacc Suit | Skip tracing (1–4) and ship repossession (5–6), merged from SPICA's three assignment tables |
+| Ranks | No titles. Rank 1: Streetwise 1 · Rank 3: Investigate 1 · Rank 5: Admin 1 | SPICA's rank bonuses |
+| Pension | None for terms in this assignment | SPICA Bounty Hunters get no retirement pay (CB1 p.15) |
+| Mishaps / events | CB1 p.19 Bounty Hunter tables, with the Agent's | |
+
+#### Drifter: Wastelander (from CB3 p.46–47)
+
+*You work where people don't belong: skimming gas giants, sealed into habitats on corrosive or poisoned worlds, or crossing radiation-blasted land.* A fourth Drifter assignment. Like the other Drifter assignments it uses its assignment table for basic training (Core p.28). Qualification (automatic), Service and Personal Development tables and mustering-out table are the Drifter's.
+
+| Item | Value | Notes |
+|---|---|---|
+| Survival | END 7+ | In line with the other Drifter assignments (7+), between SPICA's Gasdiver (END 7+) and Radlander (END 8+) |
+| Advancement | INT 7+ | Drifter-level difficulty |
+| Environment | Gas giant / Hellworld / Radlands (pick one) | Flavour, and it decides which SPICA events fit; a matching homeworld (WBH generator) is a good fit |
+| Assignment table (1D) | 1 Vacc Suit · 2 Engineer (life support) · 3 Mechanic · 4 Electronics (sensors or remote ops) · 5 Survival · 6 Pilot (small craft) or Flyer (any) | Drawn from SPICA's Service and three assignment tables |
+| Ranks | Rank 1 Roustabout: Vacc Suit 1 · Rank 3 Roughneck: Electronics (remote ops) 1 · Rank 5 Toolpusher: Admin 1 | SPICA's titles and bonuses |
+| Mishaps / events | CB3 p.47 Wastelander tables, with the Drifter's | Radiation results use Core p.81 |
+
+#### Clergy (CB1 p.20–21)
+
+*A life given to a faith: helping the poor, living under vows in a religious community, or leading a congregation.*
+
+| Item | Value |
+|---|---|
+| Qualification | INT 5+, DM−1 per previous career |
+| Assignments (survival / advancement) | Missionary (END 6+ / INT 6+), Monastic (DEX 4+ / INT 8+), Preacher (INT 5+ / EDU 7+) |
+| Commission | None |
+| Skill, rank and benefit tables | CB1 p.20, converted with the [table below](#spica-to-2e-conversion) and these entries: Trade (any) → Profession (any); Art (act or write) → Art (performer or write); Computers → Electronics (computers); Engineering (any) → Engineer (any); Social Science (any) → Science (philosophy, history or psychology) |
+| Ranks | Novice (0) to Cardinal (6); rank bonuses as CB1 p.20, Social Science 1 read as Science (philosophy) 1 |
+| Benefits | CB1 p.20 table; the Holy Relic benefit is described on CB1 p.15 (worth Cr1,000 × 1D on the market, priceless to the faithful) |
+| Pension | Yes (Core p.48) |
+| Mishaps / events | CB1 p.21, SPICA tables only (no Core table to mix) |
+
+#### Mariner (CB3 p.32–33)
+
+*Life on, in and under the oceans of water worlds.*
+
+| Item | Value |
+|---|---|
+| Qualification | DEX 5+, DM−1 per previous career |
+| Assignments (survival / advancement) | Aquafarmer (END 5+ / INT 7+), Diver (DEX 6+ / END 6+), Marine Biologist (INT 5+ / EDU 7+) |
+| Commission | None |
+| Skill, rank and benefit tables | CB3 p.32, converted: Computers → Electronics (computers); Sensors → Electronics (sensors); Remote Operations → Electronics (remote ops); Life Science (any) → Science (biology or genetics); Any Science (any) → Science (any); Trade (any) → Profession (any) |
+| Ranks | No titles; bonuses as CB3 p.32 |
+| Benefits | CB3 p.32; Vehicle = a boat or submersible of similar value (Vehicle Handbook); Scientific Equipment per CSC |
+| Pension | Yes |
+| Mishaps / events | CB3 p.33, SPICA tables only. Prisoner (Convict) results → Core Prisoner |
+| Homeworld | Best with Water World or Fluid Ocean homeworlds; on a dry world the referee may veto it |
+
+#### Companion (CB2 p.18–19)
+
+*Paid company, from the street to the courts of the powerful, and the agents who manage them.*
+
+| Item | Value |
+|---|---|
+| Qualification | END 4+, DM−1 if aged 34 or more. The page gives no DM per previous career; the wizard applies Core's DM−1 per previous career as well (Q8) |
+| Assignments (survival / advancement) | Hetaerae/Oiran (END 5+ / DEX 6+), Geisha/Courtesan (EDU 5+ / INT 6+), Pimp/Agent (SOC 5+ / INT 6+) |
+| Commission | None |
+| Skill, rank and benefit tables | CB2 p.18, converted: Computers → Electronics (computers); Any Science (any) → Science (any). Personal Development lists END +1 twice; kept as written |
+| Ranks | No titles; bonuses as CB2 p.18 |
+| Benefits | CB2 p.18 |
+| Pension | None (CB2 p.12) |
+| Mishaps / events | CB2 p.19, SPICA tables only. Drifter results → Core Drifter; Prisoner (Convict) → Core Prisoner; addiction results add a condition to the sheet |
+
+### SPICA mishap and event tables (HR-12)
+
+SPICA tables are 1e and differ in shape from Core 2e: **SPICA mishaps are 2D (2–12), SPICA events are D66 (36 entries)**, where Core uses 1D mishaps and 2D events. The wizard never mixes entries; it picks a table, then rolls that table's own dice.
+
+**Which table.** When a term calls for a mishap or an event, roll 1D:
+
+| Assignment | 1D 1–3 | 1D 4 | 1D 5–6 |
+|---|---|---|---|
+| Core assignment with linked SPICA tables | Core career table | Career-wide SPICA table (CB1 expanded), or the assignment's table if there is none | Assignment's SPICA table, or the career-wide one if there is none |
+| Core assignment with no linked table | Core table always | | |
+| Agent: Bounty Hunter, Drifter: Wastelander | Core career table | Assignment's SPICA table | Assignment's SPICA table |
+| Clergy, Mariner, Companion | SPICA table always | | |
+
+Where an assignment lists two SPICA tables, choose the one that fits the Traveller's story that term, or roll 1D (odd: first, even: second). A table marked *if* applies only when its condition holds; otherwise skip it.
+
+**Linked tables.** Printed pages. The CB1 expanded tables (CB1 p.4–11) are replacements for whole careers; the rest come from SPICA careers that do the same job as the Core assignment (see [the comparison](#spica-careers-compared-with-core)).
+
+| Core career | Career-wide (CB1) | Assignment tables |
+|---|---|---|
+| Agent | Agent, CB1 p.4 | Law Enforcement: Port Authority, CB2 p.33 (*if* customs or port police) · Intelligence: Secret Police, CB2 p.39 (*if* serving an authoritarian state); Insurgent, CB2 p.25 (*if* a double agent for a resistance) · Corporate: — · Bounty Hunter: Bounty Hunter, CB1 p.19 |
+| Army | — | Infantry: Militant Religious, CB1 p.27 (*if* in a faith's army) |
+| Citizen | — | Corporate: Corporate Citizen, CB1 p.25; Assistant, CB3 p.21 (*if* personal staff to a patron) · Worker: Worker, CB1 p.31; Cosmonaut, CB2 p.21 (*if* on a station or in orbit) · Colonist: Colonist, CB1 p.23 |
+| Drifter | Drifter, CB1 p.5 | Scavenger: Cosmonaut, CB2 p.21 (vacuum work) · Wastelander: Wastelander, CB3 p.47 |
+| Entertainer | Entertainer, CB1 p.6 | Artist: Media Practitioner, CB2 p.27 · Journalist: Journalist, CB3 p.31 · Performer: Athlete, CB2 p.15 (*if* a sportsperson); Media Practitioner, CB2 p.27 |
+| Marine | — | Star Marine: Space Patrol, CB1 p.29 (*if* in a patrol force) |
+| Merchant | Merchant, CB1 p.7 | Merchant Marine: Merchant Marine, CB3 p.35 · Free Trader: Free Trader, CB3 p.27 · Broker: Broker, CB3 p.23; Chancer, CB2 p.17 (*if* a shady dealer) |
+| Navy | — | All three: Space Patrol, CB1 p.29 (*if* in a patrol squadron) · Flight: Cosmonaut, CB2 p.21 (small-craft work) |
+| Noble | Nobility, CB1 p.8 | Administrator, Diplomat: Politician, CB2 p.31 |
+| Rogue | Rogue, CB1 p.10 | Thief: Chancer, CB2 p.17 (*if* a con artist) · Enforcer: Enforcer, CB2 p.23 · Pirate: Privateer, CB3 p.39 |
+| Scholar | Scholar, CB1 p.11 | Field Researcher: Field Researcher, CB3 p.25 · Scientist: Scientist, CB3 p.45 · Physician: Physician, CB3 p.37 |
+| Scout | — | Explorer: Adventurer, CB1 p.17 · Surveyor: Field Researcher, CB3 p.25 · Courier: — |
+| Prisoner | — | All: Prisoner, CB2 p.35 |
+
+**Reading a SPICA entry in 2e:**
+- Skill names go through the [conversion table](#spica-to-2e-conversion). "Throw *X* 8+" is a 2e check at Average (8+).
+- "Injury table (37 TMB)" → Core p.49 (or CB2 p.5 with `spicaInjury`). "Severely injured: roll twice, take the lower" matches Core.
+- "Take the Drifter career next term" → Core Drifter. "Prisoner (Convict)" or "Prisoner" → Core Prisoner (Core p.52, 56). Any other named SPICA career that isn't adopted → the nearest Core career from [the comparison](#spica-careers-compared-with-core), with the same qualification bonus.
+- Rads → Core radiation (p.81). Addiction → a condition on the sheet ([02](02-crew-ship-dice.md#01-shared-character-conditions)). "Lose a rank" → rank −1, keeping skills already gained.
+- "Disaster! Roll on the Mishap table, but you are not ejected" (event 11) works as Core's event 2: roll the mishap on the same table set, chosen as above.
+- Psionic results are re-rolled unless the Traveller has PSI.
+- A SPICA mishap that says you may stay in the career overrides Core's "a mishap ends the career" for that term.
+- Where a CB1 expanded entry repeats a Core entry, use the Core 2e wording (2e added some results, such as the Prisoner chance on Agent and Drifter mishaps).
 
 ---
 
@@ -299,12 +419,14 @@ A wizard left half-way is saved with `status: 'draft'` and reopens at its last s
 | # | Question | Proposed answer |
 |---|---|---|
 | Q1 | Companion careers Truther and Believer | **Settled 2026-12-29:** not used (HR-6). Not offered by the wizard |
-| Q2 | SPICA family events can give SOC +1 or set SOC to 10 (Dynasty, Political or Religious Family). SOC then rolls into WLT and the Noble career's automatic entry | Apply before step 5, so they do affect career entry. It is a strong result; the referee may veto |
-| Q3 | The Psionic Guild (CB3) and Psionic Community (Comp, excluded) need psionics. Core 2022 has no psionics; the Psion book is not in this folder | Hide psionic careers unless PSI is rolled in step 2 |
-| Q4 | SPICA's University and Graduate School (CB2 p.7–10) differ from Core's university | Use Core. Offer Graduate School (Law, Medicine, Doctorate) only on request, as it has no Core equivalent |
-| Q5 | SPICA height uses homeworld Size with 1e's assumption that small worlds have grav plates | Use WBH Size; treat Size 0–1 as +0 unless the homeworld is a known low-tech world, where the referee can apply Size 2's value |
-| Q6 | Ageing mass and height (CB3) vs Core ageing (characteristics only) | Run both: Core for characteristics, CB3 for appearance only. They never touch the same numbers |
-| Q7 | Mixing 1e SPICA careers with 2e careers | Allowed, flagged "SPICA 1e" in the term log. Mishap/event outcomes that refer to 1e rules are read through the conversion table |
+| Q2 | SPICA family events can give SOC +1 or set SOC to 10 (Dynasty, Political or Religious Family). SOC then rolls into WLT and the Noble career's automatic entry | **Settled 2026-12-29 (R-8):** family events only for the years up to 18, as CB3 p.17 has them, applied before step 5 so they affect career entry; the referee may veto a SOC 10 result. Life during careers uses the SPICA Life Events tables (HR-12 point 6) |
+| Q3 | The Psionic Guild (CB3) and Psionic Community (Comp, excluded) need psionics. Core 2022 has no psionics; the Psion book is not in this folder | **Settled 2026-12-29 (R-8):** psionic careers are hidden; the wizard rolls no PSI |
+| Q4 | SPICA's University and Graduate School (CB2 p.7–10) differ from Core's university | **Settled 2026-12-29 (R-8):** Core's university only; SPICA's University and Graduate School are not offered |
+| Q5 | SPICA height uses homeworld Size with 1e's assumption that small worlds have grav plates | **Settled 2026-12-29 (R-8):** use the homeworld's WBH Size; Size 0–1 counts as +0 unless the homeworld is a known low-tech world, where the referee can apply Size 2's value |
+| Q6 | Ageing mass and height (CB3) vs Core ageing (characteristics only) | **Settled 2026-12-29 (R-8):** both: Core ageing for characteristics, CB3 for height and mass only. They never touch the same numbers |
+| Q7 | Mixing 1e SPICA careers with 2e careers | **Settled 2026-12-29 (HR-12, R-8):** only the five house careers and assignments are offered; one Traveller may mix Core and house careers across terms; SPICA tables are mixed in by the HR-12 1D split and read through the conversion rules |
+| Q8 | Companion (CB2) gives no DM per previous career | Apply Core's DM−1 per previous career anyway, as every Core career has it |
+| Q9 | The HR-12 split (1–3 Core, 4–6 SPICA) is a design choice, not from either book | Change the split here and in HR-12 if SPICA results come up too often or too rarely |
 
 When the player settles any of these, record it in `campaign/HOUSE_RULES.md` as a ruling, per CLAUDE.md.
 
@@ -351,24 +473,24 @@ Each of the 14 careers recommended earlier is compared with the Core career it m
 | **Militant Religious** (CB1 p.26) | Army: Infantry | Warrior (Gun Combat, Tactics, Melee, Survival, Heavy Weapons, Battle Dress) is Army: Infantry; ranks Private to General are army ranks. Monk and Zealot are commando variants. The faith is the only thing Core lacks | **Same job.** Army (or a mercenary unit) for a church |
 | **Assistant** (CB3 p.20) | Citizen: Corporate; Noble; Rogue: Enforcer | Secretary ≈ Citizen: Corporate (Admin, Advocate, computers, Diplomat); Steward ≈ Noble: Administrator (Admin, Broker, Diplomat); Bodyguard ≈ Rogue: Enforcer or Agent. What's new is the idea: a career spent serving one powerful employer, with a noble Ally as a benefit | **Partly covered.** Skills are all in Core; the concept is a good hook |
 | **Chancer** (CB2 p.16) | Merchant: Broker; Rogue: Thief | Wheeler-Dealer (Profession, Admin, Advocate, Streetwise, Persuade, Broker) is nearly Merchant: Broker's table (Admin, Advocate, Broker, Streetwise, Deception, Persuade). Grifter ≈ Rogue: Thief without the breaking-in. Gambler has no Core assignment; Core puts Gambler only on Personal Development tables | **Partly covered.** Gambler is new |
-| **Wastelander** (CB3 p.46) | Drifter: Scavenger; Citizen: Worker | Not drifters: it's paid industrial work in deadly places (ranks Roustabout, Roughneck, Toolpusher, like an oil rig). Drifter: Scavenger covers belters and salvage crews; Citizen: Worker covers industrial labour, but its table has no Vacc Suit or Survival. Gasdiver (gas-giant skimming) and Hellworlder (corrosive or insidious atmospheres) have no Core match; Radlander is close to Drifter: Barbarian or Scavenger | **Partly covered.** Gasdiver and Hellworlder are new |
-| **Bounty Hunter** (CB1 p.18) | Agent: Law Enforcement | Skip Tracer (Streetwise, Recon, Melee, Persuade, Flyer, Drive) ≈ Agent: Law Enforcement, which is why the book gives DM+1 to ex-police. Repossessor (Vacc Suit, Zero-G, Pilot, Astrogation, sensors, Gunner) recovers stolen ships, which no Core assignment does. Freelance work for rewards is the new part | **Partly covered.** Repossessor is new |
+| **Wastelander** (CB3 p.46) · *adopted as Drifter: Wastelander* | Drifter: Scavenger; Citizen: Worker | Not drifters: it's paid industrial work in deadly places (ranks Roustabout, Roughneck, Toolpusher, like an oil rig). Drifter: Scavenger covers belters and salvage crews; Citizen: Worker covers industrial labour, but its table has no Vacc Suit or Survival. Gasdiver (gas-giant skimming) and Hellworlder (corrosive or insidious atmospheres) have no Core match; Radlander is close to Drifter: Barbarian or Scavenger | **Partly covered.** Gasdiver and Hellworlder are new |
+| **Bounty Hunter** (CB1 p.18) · *adopted as Agent: Bounty Hunter* | Agent: Law Enforcement | Skip Tracer (Streetwise, Recon, Melee, Persuade, Flyer, Drive) ≈ Agent: Law Enforcement, which is why the book gives DM+1 to ex-police. Repossessor (Vacc Suit, Zero-G, Pilot, Astrogation, sensors, Gunner) recovers stolen ships, which no Core assignment does. Freelance work for rewards is the new part | **Partly covered.** Repossessor is new |
 | **Cosmonaut** (CB2 p.20) | Navy: Flight; Drifter: Scavenger; Citizen: Worker | Boat Jockey ≈ a civilian Navy: Flight. Vac Monkey (Vacc Suit, Mechanic, remote ops, Zero-G) is a space-station Citizen: Worker; Core's Worker table has no Vacc Suit. Search & Rescue (Medic, Zero-G, Athletics) has no Core match | **Partly covered.** A civilian orbital-labour career Core lacks; Search & Rescue is new |
 | **Port Authority** (CB2 p.32) | Agent: Law Enforcement; Citizen: Worker | Inspector (Investigate, Advocate, sensors, Persuade, Broker, Diplomat) is customs work, near Agent: Law Enforcement. Stevedore ≈ Citizen: Worker in a starport. Controller (traffic control: sensors, computers, comms, remote ops, Astrogation) has no Core match | **Partly covered.** Controller and the port setting are new; useful with HR-7 |
 | **Insurgent** (CB2 p.24) | Agent: Intelligence; Rogue | Informer ≈ Agent: Intelligence as a double agent; Transporter is a people-smuggler, near Rogue. Core has no career for working *for* a resistance movement | **Partly covered.** The rebel context is new |
-| **Mariner** (CB3 p.32) | Drifter: Barbarian; Scholar: Field Researcher | Core has no ocean career: Seafarer appears only on the Barbarian table and Scout Advanced Education. Marine Biologist is close to Scholar: Field Researcher | **New** (Marine Biologist aside) |
-| **Clergy** (CB1 p.20) | none | No Core career is religious, and Believer is not used. Its skills (Persuade, Diplomat, Admin, Leadership, Medic, languages) are spread across Noble and Citizen, but the job is new | **New** |
+| **Mariner** (CB3 p.32) · *adopted* | Drifter: Barbarian; Scholar: Field Researcher | Core has no ocean career: Seafarer appears only on the Barbarian table and Scout Advanced Education. Marine Biologist is close to Scholar: Field Researcher | **New** (Marine Biologist aside) |
+| **Clergy** (CB1 p.20) · *adopted* | none | No Core career is religious, and Believer is not used. Its skills (Persuade, Diplomat, Admin, Leadership, Medic, languages) are spread across Noble and Citizen, but the job is new | **New** |
 
 **What this leaves.** Only Mariner and Clergy are new careers. Cosmonaut, Port Authority, Wastelander, Bounty Hunter, Chancer and Insurgent each add one or two new assignments. Privateer, Space Patrol, Secret Police, Politician and Militant Religious are Core careers with a different employer.
 
-A cheaper way to use the "Same job" careers: keep the Core career and borrow only SPICA's **Mishap and Event tables** for flavour (letter-of-marque troubles for a Pirate, patrol incidents for a Navy Traveller). The wizard could offer that as a per-term choice of event table, with the 1e-to-2e conversion applied.
+**Adopted (HR-12, 2026-12-29):** Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner and Companion; see [House careers and assignments](#house-careers-and-assignments-hr-12). The "Same job" careers are not offered, but their Mishap and Event tables feed the matching Core assignments ([SPICA mishap and event tables](#spica-mishap-and-event-tables-hr-12)).
 
 ### Not covered, interesting but setting-specific
 
 | SPICA career | Assignments | Notes |
 |---|---|---|
 | **Adventurer** (CB1 p.16) | Explorer, Treasure Seeker, Hunter | Tri-V-style thrill seekers. Explorer overlaps Scout; Treasure Seeker and Hunter are new. No retirement pay |
-| **Companion** (CB2 p.18) | Hetaerae/Oiran, Geisha/Courtesan, Pimp/Agent | Professional companions and courtesans. Social skills career; no retirement pay |
+| **Companion** (CB2 p.18) · *adopted* | Hetaerae/Oiran, Geisha/Courtesan, Pimp/Agent | Professional companions and courtesans. Social skills career; no retirement pay |
 | **Renaissancer** (CB3 p.42) | Farmer, Musketeer, Worker | Life on a world at about TL 3–4 (black powder, early factories). Good for low-TL homeworlds; Drifter: Barbarian covers lower TLs |
 | **Inheritor** (CB3 p.28) | Librarian, Scavenger, Technarch | Survivors of a fallen civilisation, guarding or ruling with relic tech. Referee permission. Fits Long Night ruins and *Deepnight Revelation* style settings |
 | **Psionic Guild** (CB3 p.40) | Advisor, Attaché, Investigator | Needs psionics (Q3). In the Third Imperium psionics are suppressed, so this suits other settings |

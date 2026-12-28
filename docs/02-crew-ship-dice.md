@@ -131,7 +131,7 @@ Module `js/shipdesign.js`. It shows the parts of a ship's design that the sheet 
 - **Low berths:** the count, and the frozen passengers (Low rows of the list) by name and note. **Add a low passenger** adds one, up to the count.
 - **Life support:** the ship's one monthly figure from Core p.154 (SD2, 20 P8), with its parts, and **Set life support** to copy it to the finances.
 - The jump dialogs' "Passengers aboard" box starts at the number of passengers awake (20 P7).
-- Booking with fares, baggage, steward levels, the Arrived block, disembarking, revival, the low lottery and **Make a character** are described in [20 §7](20-captains-log.md#7-the-passenger-list-shipmanifest).
+- Booking with fares, baggage, steward levels, the Arrived block, disembarking, revival and **Make a character** are described in [20 §7](20-captains-log.md#7-the-passenger-list-shipmanifest).
 
 **Components and craft card:**
 

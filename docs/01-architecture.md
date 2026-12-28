@@ -108,7 +108,7 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   // design details (02 "Ship design details"); all optional
   bridge: { kind: 'standard' | 'small' | 'cockpit' | 'dual', holo, command, detachable }, computer2,
   rooms: [ { kind: 'standard' | 'high' | 'luxury', double, occ: [ { charId } | { paxId } | null ] } ],
-  manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note, lottery, revived } ],   // the passenger list, 20 §7.1
+  manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note, revived } ],   // the passenger list, 20 §7.1
   fit: [ { key, n, name?, tons?, effect? } ], craft: [ { name, tons, bay: 'docking' | 'hangar' | 'clamp' } ] }
 ```
 - Design fields: `sensors.grade` is a key of `SENSORS` (it sets `sensors.type` and `sensors.dm`); `staterooms` is kept equal to `rooms.length`, and a ship without `rooms` shows `staterooms` empty standard rooms; `occ` points at a character or a `manifest` row, and the passenger's details live only on the row (a ship saved with `{ cls, name }` occupants or a `lowOcc` list has them moved to `manifest` when shown); `fit[].key` is a key of `FITTINGS` in `shipdesign.js` (`custom` uses `name`, `tons` and `effect`), and `n` is a count, or tons for options bought by the ton.
