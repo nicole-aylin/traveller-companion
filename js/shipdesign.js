@@ -7,6 +7,7 @@ import * as store from './store.js';
 import { esc, sgn, cr, toast } from './ui.js';
 import * as M from './manifest.js';
 import * as MU from './manifest-ui.js';
+import { on } from './campaign.js';
 
 const PAGE = { core: p => `Core p.${p}`, hg: p => `HG p.${p}` };
 
@@ -145,13 +146,14 @@ export function lifeSupport(s) {
   const a = aboard(s); const parts = [];
   const rooms = s.rooms.reduce((t, r) => t + (ROOMS[r.kind] || ROOMS.standard).ls, 0);
   if (rooms) parts.push(`${s.rooms.length} stateroom${s.rooms.length === 1 ? '' : 's'} ${cr(rooms)}`);
-  const ppl = a.people * 1000; if (ppl) parts.push(`${a.people} ${a.people === 1 ? 'person' : 'people'} aboard × Cr1,000`);
+  const hr8 = on('lsStores');   // HR-8: the per-person share is bought as stores instead (point 2)
+  const ppl = hr8 ? 0 : a.people * 1000; if (ppl) parts.push(`${a.people} ${a.people === 1 ? 'person' : 'people'} aboard × Cr1,000`);
   const low = a.sleepers * 100; if (low) parts.push(`${a.sleepers} occupied low berth${a.sleepers === 1 ? '' : 's'} × Cr100`);
   let other = 0;
   for (const f of s.fit) { const d = FIT[f.key]; if (!d) continue; if (d.ls) other += d.ls * (+f.n || 0); if (d.lsTon) other += d.lsTon * (+f.n || 0); }
   if (other) parts.push(`brig, barracks and cabins ${cr(other)}`);
-  const bio = Math.min(a.people, 2 * fitCount(s, 'biosphere')) * 1000; if (bio) parts.push(`biosphere −${cr(bio)}`);
-  return { total: rooms + ppl + low + other - bio, parts };
+  const bio = hr8 ? 0 : Math.min(a.people, 2 * fitCount(s, 'biosphere')) * 1000; if (bio) parts.push(`biosphere −${cr(bio)}`);
+  return { total: rooms + ppl + low + other - bio, parts, hr8 };
 }
 
 export const fitCount = (s, key) => {
@@ -289,7 +291,7 @@ export function accommodationHTML(s) {
     ${frozen.map(p => { const i = idx(p.id); return `<div class="item-row lowocc"><input id="sd-low-${i}" data-k="manifest.${i}.name" value="${esc(p.name || '')}" placeholder="Sleeper's name" aria-label="Low passenger name"><input id="sd-lown-${i}" data-k="manifest.${i}.note" value="${esc(p.note || '')}" placeholder="Note" aria-label="Note">${MU.rowExtras(s, p)}<button class="icon" data-sd="delpax" data-id="${esc(p.id)}" aria-label="Remove sleeper">✕</button></div>`; }).join('')}
     <button data-sd="addlow" ${frozen.length >= (+s.lowBerths || 0) ? 'disabled' : ''}>Add a low passenger</button>
     <h4>Life support</h4>
-    <p class="small">${cr(ls.total)} a month${ls.parts.length ? ': ' + ls.parts.map(esc).join(' + ') : ''} (Core p.154). Now on the finances: ${cr(+s.finance?.life || 0)}. <button class="ghost" data-sd="setlife">Set life support to ${cr(ls.total)}</button></p>
+    <p class="small">${cr(ls.total)} a month${ls.parts.length ? ': ' + ls.parts.map(esc).join(' + ') : ''} (Core p.154${ls.hr8 ? '; people’s share bought as stores, HR-8' : ''}). Now on the finances: ${cr(+s.finance?.life || 0)}. <button class="ghost" data-sd="setlife">Set life support to ${cr(ls.total)}</button></p>
   </section>`;
 }
 

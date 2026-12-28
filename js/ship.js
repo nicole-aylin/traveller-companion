@@ -20,6 +20,8 @@ import * as VU from './vehicles-ui.js';
 import * as LG from './log.js';
 import * as M from './manifest.js';
 import * as MU from './manifest-ui.js';
+import * as LS from './lifesupport.js';
+import * as LSU from './lifesupport-ui.js';
 
 let wind = 'none';
 let view = 'sheet'; // 'sheet', 'combat' (the space combat tracker) or 'vehicles'
@@ -40,7 +42,7 @@ const BLANK = () => ({
 });
 
 // Spare parts take cargo space (interpretation D8), and so do carried vehicles not in a bay (15 V6)
-export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0) + V.cargoTons(s.id) + M.cargoTons(s)) * 10) / 10;
+export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0) + V.cargoTons(s.id) + M.cargoTons(s) + (LSU.enabled() ? LS.holdTons(s) : 0)) * 10) / 10;
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
 const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
 
@@ -96,6 +98,7 @@ function sheet(s) {
         <button class="ghost" data-act="refuel">Refuel to full</button>
       </div>
     </section>
+    ${LSU.cardHTML(s)}
     ${DU.cardHTML(s)}
 
     <section class="card">
@@ -205,6 +208,7 @@ export function bind(root, rerender) {
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
+    if (s && LSU.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && MU.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && SD.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && /^crew\.\d+\.(charId|role)$/.test(e.target.dataset.k || '')) { const c = s.crew[+e.target.dataset.k.split('.')[1]]; const ch = c?.charId && store.get('chars', c.charId); if (ch) LG.chronicle('crew', `${ch.name || 'A crew member'} ${e.target.dataset.k.endsWith('role') ? 'took the post of' : 'signed on as'} ${c.role} aboard ${s.name}.`, { shipId: s.id, data: { charId: ch.id, role: c.role } }); }
@@ -227,13 +231,14 @@ export function bind(root, rerender) {
     if (b.dataset.va) { await VU.click(b, { rerender, addLedger }); return; }
     if (b.dataset.openveh) { VU.select(b.dataset.openveh); view = 'vehicles'; rerender(); window.scrollTo({ top: 0 }); return; }
     const act = b.dataset.act; const s = sh();
-    if (act === 'new') { const x = save(BLANK(), 0); current = x.id; rerender(); return; }
+    if (act === 'new') { const nb = BLANK(); if (LSU.enabled()) LS.setup(nb, 'full'); const x = save(nb, 0); current = x.id; rerender(); return; }
     if (!s) return;
     if (b.dataset.sx) { await SX.action(b, s, save, rerender, wind); return; }
     if (b.dataset.px) { await P.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.dm) { await DU.action(b, s, save, rerender, addLedger); return; }
     if (b.dataset.bz) { await B.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.pl) { await MU.click(b, s, { save, rerender, addLedger }); return; }
+    if (b.dataset.ls) { await LSU.click(b, s, { save, rerender, addLedger }); return; }
     if (b.dataset.sd) { if (SD.action(b, s)) { save(s, 0); rerender(); } return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }

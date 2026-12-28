@@ -108,6 +108,7 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   // design details (02 "Ship design details"); all optional
   bridge: { kind: 'standard' | 'small' | 'cockpit' | 'dual', holo, command, detachable }, computer2,
   rooms: [ { kind: 'standard' | 'high' | 'luxury', double, occ: [ { charId } | { paxId } | null ] } ],
+  ls: { food, plant, at, weekStart, acc, ration, adj, airUntil, visit },   // life support stores (HR-8), 22 §2
   manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note, revived } ],   // the passenger list, 20 §7.1
   fit: [ { key, n, name?, tons?, effect? } ], craft: [ { name, tons, bay: 'docking' | 'hangar' | 'clamp' } ] }
 ```

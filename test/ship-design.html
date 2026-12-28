@@ -11,6 +11,7 @@ import * as store from '../js/store.js';
 import * as SD from '../js/shipdesign.js';
 import * as M from '../js/manifest.js';
 import * as SHIP from '../js/ship.js';
+import { setOpt } from '../js/campaign.js';
 const out = []; let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
 const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
@@ -20,6 +21,7 @@ const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 const pick = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
 try {
   await store.init({ local: true });
+  setOpt('lsStores', false);   // these checks are Core's life support (SD2); HR-8 stores are test/lifesupport.html
   // bridge tonnage (HG p.19)
   eq('bridge 200 t', SD.bridgeTons(ship()), 10); eq('bridge 400 t', SD.bridgeTons(ship({ tons: 400 })), 20); eq('bridge 40 t', SD.bridgeTons(ship({ tons: 40 })), 3);
   eq('smaller bridge 100 t', SD.bridgeTons(ship({ tons: 100, bridge: { kind: 'small' } })), 6); eq('cockpit', SD.bridgeTons(ship({ tons: 30, bridge: { kind: 'cockpit' } })), 1.5);

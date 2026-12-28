@@ -8,6 +8,7 @@ import { rollExpr } from './dice.js';
 import { parseUWP } from './rules.js';
 import { now } from './campaign.js';
 import { addHours, stampCmp, hoursBetween, stampStr } from './travel.js';
+import * as LS from './lifesupport.js';
 
 // "1Dn" picks 1..n (a random weapon); everything else is a dice expression
 const real = expr => { const m = /^1D(\d+)$/.exec(expr); return m ? 1 + Math.floor(Math.random() * +m[1]) : rollExpr(expr)?.total ?? 0; };
@@ -184,7 +185,7 @@ function applyEffect(s, h, log) {
   }
   if (L === 'Cargo') {
     if (big(s)) log.push(`Over 5,000 tons (HG p.27): ${HG_CARGO_WEAPONS[sev - 1]} of the cargo, craft, passengers or other major systems; the referee applies it`);
-    else removeCargo(s, sev === 1 ? 10 : sev === 2 ? rx('1D') * 10 : sev === 3 ? rx('2D') * 10 : 100, log);
+    else { removeCargo(s, sev === 1 ? 10 : sev === 2 ? rx('1D') * 10 : sev === 3 ? rx('2D') * 10 : 100, log); if (LS.has(s)) LS.cargoHit(s, log); }
   }
   if (L === 'J-Drive' && sev >= 3 && !h.destroyed.includes('jump drive')) h.destroyed.push('jump drive');
   if (L === 'Bridge') {

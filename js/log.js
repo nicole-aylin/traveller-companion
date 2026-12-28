@@ -8,7 +8,7 @@ import { addHours } from './travel.js';
 export const KINDS = {
   note: 'Note', jump: 'Jump', arrive: 'Arrival', move: 'Move', damage: 'Damage', repair: 'Repair', maint: 'Maintenance',
   pax: 'Passengers', freight: 'Freight', cargo: 'Cargo', money: 'Money', fuel: 'Fuel', crew: 'Crew', condition: 'Condition',
-  combat: 'Combat', encounter: 'Encounter', clock: 'Clock',
+  combat: 'Combat', encounter: 'Encounter', clock: 'Clock', stores: 'Stores',
 };
 export const SOURCES = { user: 'you', app: 'auto', claude: 'Claude' };
 const SOURCE_OF = { you: 'user', auto: 'app', claude: 'claude' };

@@ -129,7 +129,7 @@ Module `js/shipdesign.js`. It shows the parts of a ship's design that the sheet 
 - **Not placed in a room yet:** crew-station characters and passengers who aren't in a room are listed; each still counts as the stateroom they need.
 - **Passenger list:** name, class (High, Middle, Basic, Working, Guest, Low), room and note for each passenger awake, with ✕ to remove them (the bed is emptied). **Add passenger** puts the new row in the first free bed. Changing a passenger to Low freezes them and takes them out of their room.
 - **Low berths:** the count, and the frozen passengers (Low rows of the list) by name and note. **Add a low passenger** adds one, up to the count.
-- **Life support:** the ship's one monthly figure from Core p.154 (SD2, 20 P8), with its parts, and **Set life support** to copy it to the finances.
+- **Life support:** the ship's one monthly figure from Core p.154 (SD2, 20 P8), with its parts, and **Set life support** to copy it to the finances. With house rule HR-8 on (the default), the people's Cr1,000 is left out and bought as stores instead: see [22](22-life-support.md).
 - The jump dialogs' "Passengers aboard" box starts at the number of passengers awake (20 P7).
 - Booking with fares, baggage, steward levels, the Arrived block, disembarking, revival and **Make a character** are described in [20 §7](20-captains-log.md#7-the-passenger-list-shipmanifest).
 

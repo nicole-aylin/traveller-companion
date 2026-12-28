@@ -13,7 +13,7 @@ let filter = 'all';
 let canAsk = null;      // Ask Claude available (checked once)
 let busy = false;
 const DRAFT = 'trav-log-draft';
-const ICON = { note: '✎', jump: '⤳', arrive: '⤓', move: '→', damage: '✷', repair: '⚒', maint: '⚙', pax: '☺', freight: '▦', cargo: '▦', money: '¢', fuel: '◍', crew: '☺', condition: '✚', combat: '⚔', encounter: '!', clock: '◷' };
+const ICON = { note: '✎', jump: '⤳', arrive: '⤓', move: '→', damage: '✷', repair: '⚒', maint: '⚙', pax: '☺', freight: '▦', cargo: '▦', money: '¢', fuel: '◍', crew: '☺', condition: '✚', combat: '⚔', encounter: '!', clock: '◷', stores: '▤' };
 const FILTERS = [['all', 'All'], ['notes', 'Notes'], ['events', 'Events'], ['claude', 'Claude']];
 const keep = e => filter === 'all' || (filter === 'notes' && e.source === 'user') || (filter === 'events' && e.source === 'app') || (filter === 'claude' && e.source === 'claude');
 

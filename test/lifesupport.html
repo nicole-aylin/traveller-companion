@@ -1,0 +1,109 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for life support stores (house rule HR-8; app/docs/22-life-support.md)
+import * as store from '../js/store.js';
+import * as LS from '../js/lifesupport.js';
+import * as LSU from '../js/lifesupport-ui.js';
+import * as M from '../js/manifest.js';
+import * as SD from '../js/shipdesign.js';
+import * as LG from '../js/log.js';
+import * as D from '../js/damage.js';
+import * as SHIP from '../js/ship.js';
+import { setClock, advance, setOpt, now } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const last = () => [...document.querySelectorAll('.modal')].at(-1);
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, tl: 12, hull: { max: 80, cur: 80 }, fuel: { max: 41, cur: 41 }, weapons: [], crew: [],
+  cargo: { cap: 81, lots: [] }, ledger: [], finance: { funds: 100000 }, staterooms: 10, lowBerths: 20, location: { hex: '0101' }, ...x });
+const add = (s, cls, n, o = {}) => { for (let i = 0; i < n; i++) M.addPassenger(s, { cls, ...o }); };
+const entries = () => store.all('log').flatMap(d => d.entries);
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 1, hour: 0 });
+  const sysA = { id: '0101', hex: '0101', name: 'Regina', uwp: 'A788899-C' }, sysD = { id: '0102', hex: '0102', name: 'Dee', uwp: 'D544754-7' },
+    sysE = { id: '0103', hex: '0103', name: 'Eon', uwp: 'E544454-5' }, sysX0 = { id: '0104', hex: '0104', name: 'Nil', uwp: 'X000000-0' }, sysC = { id: '0105', hex: '0105', name: 'Cee', uwp: 'C544754-8' };
+  for (const x of [sysA, sysD, sysE, sysX0, sysC]) store.put('systems', x, 0);
+  for (const id of ['C1', 'C2', 'C3', 'C4']) store.put('chars', { id, name: id, chars: { INT: 7, EDU: 7 }, skills: id === 'C3' ? [{ name: 'Engineer', level: 2 }] : [] }, 0);
+  const crew4 = [{ role: 'Captain', charId: 'C1' }, { role: 'Pilot', charId: 'C2' }, { role: 'Engineer', charId: 'C3' }, { role: 'Medic', charId: 'C4' }];
+
+  // capacity, setup (point 7)
+  { const s = ship(); SD.ensureDesign(s); eq('capacity 26 a stateroom', LS.capacity(s), 260); eq('full', LS.setup(s, 'full'), 260); eq('stores', LS.stores(s), 260);
+    LS.setRoller(e => (e === '1D' ? 6 : 7)); eq('second-hand 10 × 6 × 4, capped', LS.setup(s, 'used'), 240); LS.setRoller(null);
+    eq('set a number', LS.setup(s, 37), 37); }
+  // weekly use (point 4, 5)
+  { const s = ship({ crew: crew4 }); SD.ensureDesign(s); LS.setup(s); add(s, 'high', 2); add(s, 'middle', 3); add(s, 'low', 5); add(s, 'guest', 1);
+    eq('use: 4 crew + 2 high × 2 + 3 middle + 1 guest, low 0', LSU.useOf(s).use, 12);
+    s.ls.ration = true; eq('half rations', LSU.useOf(s).use, 6); s.ls.ration = false;
+    s.ls.adj = 2; eq('extra by hand', LSU.useOf(s).use, 14); s.ls.adj = 0;
+    const t = ship({ crew: crew4, staterooms: 2 }); SD.ensureDesign(t); LS.setup(t); add(t, 'middle', 2);
+    const u = LSU.useOf(t); eq('crowding: 6 people in 2 rooms, 2 extra +1 each', u.use, 8); ok('crowded', u.crowded); ok('not overloaded', !u.overloaded);
+    add(t, 'basic', 3); ok('9 in 2 rooms overloaded', LSU.useOf(t).overloaded);
+    eq('biosphere 1 t removes 2', LS.weeklyUse(s, { chars: 4, pax: [], biosphere: 1 }).use, 2); }
+  // tally: part weeks accrue, full weeks settle rounded up
+  { const s = ship(); SD.ensureDesign(s); const t0 = { year: 1105, day: 1, hour: 0 }; LS.setup(s, 100, t0);
+    LS.tally(s, 3, { year: 1105, day: 4, hour: 12 }, { log: false }); eq('half a week: nothing settled', LS.stores(s), 100); eq('acc 1.5', s.ls.acc, 1.5);
+    LS.tally(s, 3, { year: 1105, day: 8, hour: 0 }, { log: false }); eq('week settled: 3 used', LS.stores(s), 97); eq('acc reset', s.ls.acc, 0);
+    LS.tally(s, 2.5, { year: 1105, day: 22, hour: 0 }, { log: false }); eq('two weeks at 2.5: ceil each = 6', LS.stores(s), 91);
+    LS.tally(s, 2, { year: 1105, day: 15, hour: 0 }, { log: false }); eq('clock backwards: nothing used', LS.stores(s), 91); eq('tally point moved back', s.ls.at, { year: 1105, day: 15, hour: 0 }); }
+  // running out (point 8)
+  { const s = ship(); SD.ensureDesign(s); LS.setup(s, 5, { year: 1105, day: 1, hour: 0 }); LS.setRoller(e => 3);
+    const lines = LS.tally(s, 10, { year: 1105, day: 8, hour: 0 }, { log: false }); LS.setRoller(null);
+    eq('empty', LS.stores(s), 0); ok('food ran out line', lines.some(l => /Provisions ran out/.test(l))); ok('air loop line', lines.some(l => /air plant runs on its loop for 3 days/.test(l)));
+    eq('air until day 11', s.ls.airUntil, { year: 1105, day: 11, hour: 0 }); eq('loop on day 9', LS.airState(s, { year: 1105, day: 9, hour: 0 }), 'loop'); eq('bad on day 11', LS.airState(s, { year: 1105, day: 11, hour: 0 }), 'bad');
+    LS.airCheck(s, true, { year: 1105, day: 9, hour: 0 }); eq('check passed: a week more', s.ls.airUntil, { year: 1105, day: 18, hour: 0 });
+    LS.airCheck(s, false, { year: 1105, day: 10, hour: 0 }); eq('check failed: bad now', LS.airState(s, { year: 1105, day: 10, hour: 0 }), 'bad'); }
+  // buying (point 6)
+  { const s = ship(); SD.ensureDesign(s); LS.setup(s, 200);
+    const oA = LS.offer(s, sysA); eq('A: Cr250, any amount', [oA.kind, oA.price, oA.limit], ['lsu', 250, null]); eq('C: Cr300', LS.offer(s, sysC).price, 300);
+    const r = LS.buy(s, sysA, 60, { addLedger: SHIP.addLedger }); eq('bought 60 for Cr15,000', [r.n, r.cost], [60, 15000]); eq('stores 260', LS.stores(s), 260);
+    eq('ledger', s.ledger.map(l => l.amount), [-15000]); ok('stores log entry, no money entry', entries().some(e => e.kind === 'stores' && /bought 60 LSU/.test(e.text)) && !entries().some(e => e.kind === 'money'));
+    LS.buy(s, sysA, 50); eq('over capacity: 50 in the hold', LS.holdLSU(s), 50); eq('2 t of cargo', LS.holdTons(s), 2); eq('cargo used counts the hold', SHIP.cargoUsed(s), 2);
+    LS.setRoller(e => (e === '2D' ? 4 : 3)); const oD = LS.offer(s, sysD); eq('D: Cr400, 2D × 5 = 20', [oD.price, oD.limit], [400, 20]);
+    const rd = LS.buy(s, sysD, 30); eq('D: only 20 sold', rd.n, 20); eq('D: none left this visit', LS.offer(s, sysD).limit, 0);
+    LS.setRoller(null);
+    const oE = LS.offer(s, sysE); eq('E: provisions Cr125', [oE.kind, oE.price], ['provisions', 125]);
+    const f0 = s.ls.food, p0 = s.ls.plant; LS.buy(s, sysE, 8); eq('8 person-weeks of provisions only', [s.ls.food - f0, s.ls.plant - p0], [8, 0]);
+    eq('X, Population 0: nothing', LS.offer(s, sysX0).kind, 'none');
+    LS.setRoller(() => 2); eq('shortage 2: ×1.5', LS.shortage().factor, 1.5); LS.setRoller(() => 12); eq('shortage 12: ×0.75', LS.shortage().factor, 0.75); LS.setRoller(null);
+    const t = ship(); SD.ensureDesign(t); LS.setup(t, 0); eq('shortage price rounds to Cr5', LS.buy(t, sysC, 2, { factor: 0.75 }).unit, 225); }
+  // Cargo hit (point 3)
+  { const s = ship(); SD.ensureDesign(s); LS.setup(s, 300); LS.setRoller(() => 2); const log = []; eq('1D × 5 = 10 destroyed', LS.cargoHit(s, log), 10); eq('hold 30', LS.holdLSU(s), 30); eq('stores 290', LS.stores(s), 290);
+    const t = ship(); SD.ensureDesign(t); LS.setup(t, 100); eq('nothing in the hold: none lost', LS.cargoHit(t, []), 0); LS.setRoller(null);
+    const u = ship({ cargo: { cap: 81, lots: [{ good: 'Ore', tons: 10 }] } }); SD.ensureDesign(u); LS.setup(u, 300); D.setRoller(() => 2); LS.setRoller(() => 2);
+    const log2 = []; D.hitLocation(u, 'Cargo', 1, 'test', log2); LS.setRoller(null); D.setRoller(null);
+    ok('crit Cargo hit destroys hold stores', log2.some(l => /10 LSU destroyed/.test(l))); eq('hold 30 after the hit', LS.holdLSU(u), 30); }
+  // monthly life support: per-person share gone with HR-8 (point 2)
+  { const s = ship({ crew: crew4 }); SD.ensureDesign(s); add(s, 'middle', 2); add(s, 'low', 1);
+    setOpt('lsStores', true); eq('HR-8: rooms + low berth only', SD.lifeSupport(s).total, 10 * 1000 + 100);
+    setOpt('lsStores', false); eq('Core: + 6 people × Cr1,000', SD.lifeSupport(s).total, 10 * 1000 + 6000 + 100); setOpt('lsStores', true); }
+  // the clock tallies ships with stores
+  { const s = ship({ id: 'CLK', crew: crew4 }); SD.ensureDesign(s); LS.setup(s, 100, now()); store.put('ships', s, 0);
+    advance(168, 'test week'); eq('a week on the clock: 4 used', LS.stores(store.get('ships', 'CLK')), 96);
+    advance(84, 'half a week'); eq('half a week: accrued, not settled', [LS.stores(store.get('ships', 'CLK')), store.get('ships', 'CLK').ls.acc], [96, 2]);
+    store.del('ships', 'CLK'); }
+  // UI: the card, setup and buying
+  { for (const x of store.all('ships')) store.del('ships', x.id);
+    const s = ship({ id: 'UI1', name: 'Beowulf', crew: crew4 }); store.put('ships', s, 0); SHIP.setCurrentShip('UI1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    ok('card shows', !!root.querySelector('#ls-card')); ok('stores not set', /Stores not set/.test(root.querySelector('#ls-card').textContent));
+    click(root.querySelector('[data-ls=full]')); eq('UI full', LS.stores(store.get('ships', 'UI1')), 260);
+    ok('UI rate shown', /Uses 4 LSU a week/.test(root.querySelector('#ls-card').textContent));
+    store.get('ships', 'UI1').ls.food = store.get('ships', 'UI1').ls.plant = 200; rr();
+    click(root.querySelector('[data-ls=buy]')); const m = last(); eq('UI default fills to capacity', +m.querySelector('#lb-n').value, 60);
+    click(m.querySelector('#lb-go')); eq('UI bought', LS.stores(store.get('ships', 'UI1')), 260); eq('UI funds', store.get('ships', 'UI1').finance.funds, 100000 - 15000);
+    const rb = root.querySelector('[data-ls-ration]'); rb.checked = true; rb.dispatchEvent(new Event('change', { bubbles: true }));
+    ok('UI half rations', store.get('ships', 'UI1').ls.ration && /half rations ÷ 2/.test(root.querySelector('#ls-card').textContent));
+    setOpt('lsStores', false); rr(); ok('option off: no card', !root.querySelector('#ls-card')); setOpt('lsStores', true);
+    click(root.querySelector('[data-act=new]')); const nw = store.all('ships').find(x => x.id !== 'UI1'); eq('new ship starts full', LS.stores(nw), 260); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `lifesupport: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

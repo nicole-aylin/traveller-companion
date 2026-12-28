@@ -12,6 +12,7 @@ export const OPTIONS = [
   { key: 'charDM', def: true, label: 'Characteristic DMs above 15', sec: '6.1', page: 'p.3' },
   { key: 'jumpVariance', def: false, label: 'Jump variance, bad jumps and misjumps', sec: '1', page: 'p.140-143' },
   { key: 'jumpSickness', def: true, label: 'Jump sickness on every jump (house rule HR-1)', sec: '1.7', page: 'house rule' },
+  { key: 'lsStores', def: true, label: 'Life support stores counted by the week (house rule HR-8)', sec: 'HR-8', page: 'house rule' },
   { key: 'portDetail', def: false, label: 'Starport detail: features, events, law, security', sec: '2', page: 'p.125-133' },
   { key: 'portTrade', def: false, label: 'Starport features and events change Trade figures', sec: '2.6', page: 'p.129-130' },
   { key: 'law', def: false, label: 'Law and crime: wanted records, weapon categories, arms dealers', sec: '3', page: 'p.134-138' },
