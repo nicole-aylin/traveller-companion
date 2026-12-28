@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stamp version.json with this commit's time and the list of scripts, so the website loads every file
+# of a new push fresh (see the loader in index.html). Turn on once per copy of the repository with:
+#   git config core.hooksPath tools/hooks
+cd "$(git rev-parse --show-toplevel)" || exit 0
+v=$(date -u +%Y%m%d%H%M%S)
+files=$(ls js/*.js | sed 's/.*/"&"/' | paste -sd, -)
+printf '{"v":"%s","files":[%s]}\n' "$v" "$files" > version.json
+git add version.json

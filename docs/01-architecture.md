@@ -29,6 +29,12 @@ Each view module exposes two functions:
 
 **Global controls.** A dice button opens a quick roller and the roll log. A sync indicator shows "Synced", "This device only" or "Loading…".
 
+## Loading and updates
+
+`index.html` loads the app through a short inline script. It fetches `version.json` with the browser cache bypassed (`{ v, files }`: a version stamp and every script in `js/`). It then adds an import map that sends each of those scripts to `<file>?v=<stamp>`, and loads `css/app.css` and `js/app.js` with the same suffix. A new push therefore loads as a whole: no file is mixed with one cached from the last version (GitHub Pages lets browsers keep files for 10 minutes). Without `version.json` everything loads by its plain name.
+
+`version.json` is written on every commit by `tools/hooks/pre-commit`, turned on with `git config core.hooksPath tools/hooks` (see [SETUP.md](../SETUP.md)). The test pages import the scripts directly and don't use it.
+
 ## Storage and sync
 
 The main collections each hold one document per item, keyed by `id`:

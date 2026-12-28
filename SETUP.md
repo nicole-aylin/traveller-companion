@@ -33,6 +33,14 @@ The Firebase settings in `firebase-config.js` aren't passwords: they only say wh
 
 Every push to `main` updates the website within a minute or two.
 
+**Fresh files after each push.** Browsers keep the site's files for up to 10 minutes, and could mix a new file with an old one. To stop that, each commit writes `version.json` (a version stamp and the list of scripts), and `index.html` reads it past the cache and loads every script and the stylesheet under that version. The stamp comes from a git hook, which has to be turned on once in each copy of the repository. In PowerShell, from this `app` folder:
+
+```
+git config core.hooksPath tools/hooks
+```
+
+On a Mac or Linux, also run `chmod +x tools/hooks/pre-commit`. Without the hook the site still works, but `version.json` stops changing, so browsers can show old files for up to 10 minutes after a push. With no `version.json` at all, the files load by their plain names.
+
 ## 3. Bring over the existing campaign
 
 The old copy's data is in the Claude artifact's own database. Only its owner can read that.

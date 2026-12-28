@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow-condensed@5.0.13/700.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.0.13/400.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/barlow@5.0.13/600.css">
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" id="app-css">
 </head>
 <body>
 <header class="topbar">
@@ -20,6 +20,24 @@
 </header>
 <main id="main"></main>
 <nav class="nav bottom" aria-label="Sections"></nav>
-<script type="module" src="js/app.js"></script>
+<script>
+// Load the stylesheet and every script under the version in version.json (written by tools/hooks/pre-commit
+// on each commit), read past the browser cache, so a new push never mixes with files cached from the last one.
+// With no version.json (local copies, older deploys) the files load by their plain names.
+(async () => {
+  let v = '', files = [];
+  try { const r = await fetch('version.json', { cache: 'no-store' }); if (r.ok) ({ v = '', files = [] } = await r.json()); } catch {}
+  const q = v ? '?v=' + encodeURIComponent(v) : '';
+  if (v) {
+    const imports = {};
+    for (const f of files) imports[new URL(f, document.baseURI).href] = new URL(f + q, document.baseURI).href;
+    const map = document.createElement('script'); map.type = 'importmap'; map.textContent = JSON.stringify({ imports });
+    document.head.append(map);
+  }
+  document.getElementById('app-css').href = 'css/app.css' + q;
+  const app = document.createElement('script'); app.type = 'module'; app.src = 'js/app.js' + q;
+  document.body.append(app);
+})();
+</script>
 </body>
 </html>
