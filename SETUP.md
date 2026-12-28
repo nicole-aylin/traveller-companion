@@ -1,0 +1,53 @@
+# Running the Traveller Companion as a shared website
+
+This puts the app on the web at an address like `https://<github-username>.github.io/traveller/`. It works in any browser on phone or desktop. Everyone you list can sign in with Google and see and change the same campaign.
+
+- **Firebase** (free) holds the data and handles sign-in.
+- **GitHub Pages** (free) hosts the app.
+
+## 1. Create the Firebase project
+
+1. Go to <https://console.firebase.google.com>, sign in with Google, and click **Create a project**. Name it (for example `traveller-campaign`). You can turn Google Analytics off.
+2. **Sign-in:** in the left menu, open **Build → Authentication → Get started**. Under **Sign-in method**, choose **Google**, switch it on, pick a support email, and click **Save**.
+3. **Database:** open **Build → Firestore Database → Create database**. Pick a location near you and start in **production mode**.
+4. **Access rules:** in Firestore, open the **Rules** tab. Replace everything there with the contents of [`firestore.rules`](firestore.rules). Put the Google email addresses of everyone who should have access in the list, in lower case, then click **Publish**.
+5. **App settings:** click the gear icon → **Project settings**. Under **Your apps**, click the web icon `</>`, give the app a name, and click **Register app** (no Firebase Hosting needed). Copy the values in the `firebaseConfig` block into [`js/firebase-config.js`](js/firebase-config.js).
+6. **Allow the website address:** in **Authentication → Settings → Authorized domains**, click **Add domain** and add `<github-username>.github.io`.
+
+The Firebase settings in `firebase-config.js` aren't passwords: they only say which project to use. The access list in the rules is what keeps others out.
+
+## 2. Put the app on GitHub Pages
+
+1. Create a free account at <https://github.com> if you don't have one.
+2. Click **+ → New repository**. Name it `traveller`, make it **Public** (Pages is free for public repositories), and don't add a README.
+3. Push this folder to it. In PowerShell, from this `app` folder:
+
+   ```
+   git remote add origin https://github.com/<github-username>/traveller.git
+   git push -u origin main
+   ```
+
+4. In the repository, open **Settings → Pages**. Under **Build and deployment**, set **Source** to *Deploy from a branch*, choose **main** and **/ (root)**, and click **Save**. After a minute or two the address appears at the top of that page.
+5. To let someone else change the code, open **Settings → Collaborators → Add people** and add their GitHub account.
+
+Every push to `main` updates the website within a minute or two.
+
+## 3. Bring over the existing campaign
+
+The old copy's data is in the Claude artifact's own database. Only its owner can read that.
+
+- **Owner's Claude, in Claude Code:** ask it to read every collection of the artifact's database (`chars`, `ships`, `systems`, `drafts`, `markets`, `meta`, `creatures`) with `db_list`, and save a backup file in this shape:
+
+  ```json
+  { "app": "traveller-companion", "version": 1, "collections": { "chars": [ … ], "ships": [ … ], … } }
+  ```
+
+  Each record goes in as stored, including its `id`.
+- Then open the new website, sign in, and go to **Settings (gear) → Saved data → Restore from backup…** and pick the file.
+
+**Settings → Saved data → Download backup** saves a copy of the whole campaign at any time.
+
+## Checking it works
+
+- After you sign in, the indicator at the top right says **Synced** on a wide screen. On a phone, the gear's **Saved data** section says "Saved to the shared campaign database".
+- A Google account that isn't on the list sees a message saying it doesn't have access.

@@ -1,0 +1,32 @@
+<!DOCTYPE html><html><body><pre id=o>running</pre><script type=module>
+import * as W from '../js/wbh.js';
+import * as WW from '../js/wbh-world.js';
+import * as WS from '../js/wbh-social.js';
+import { parseUWP } from '../js/rules.js';
+const FORCE = new URLSearchParams(location.search).get('force');
+const N = +(new URLSearchParams(location.search).get('n') || 300);
+const errs=[]; const stats={stars:{},special:{},flags:{},atm:{},locked:0,life:0,settled:0,bodies:0,runaway:0,maxLog:0,ms:0};
+const bad = v => typeof v==='number' && !isFinite(v);
+const KINDS=['Black Hole','Pulsar','Neutron Star','White Dwarf','Brown Dwarf','Protostar','Nebula','Star Cluster'];
+// roll primaries until one of the wanted kind appears
+function forcePrimary(sys,i){ const want=KINDS[i%KINDS.length]; let log; for(let g=0;g<20000;g++){ log=W.stepPrimary(sys,{unusual:true}); const s=sys.stars[0]; const f=sys.flags||{}; if(s.special===want||(want==='Protostar'&&f.protostar)||(want==='Nebula'&&f.nebula)||(want==='Star Cluster'&&f.cluster)) return log; } return log; }
+const t0=performance.now();
+for(let i=0;i<N;i++){
+  const sys={ rules:{ dimStar:true, hill: i%4==1, runaway:true, youngO2: i%3==0, outerHyd: i%5==0 } }; let k='';
+  try{
+    const steps=[['primary',()=>FORCE?forcePrimary(sys,i):W.stepPrimary(sys,{unusual:i%3==0, peculiar: i%7==0?'reroll':'detail'})],['comp',()=>W.stepCompanions(sys)],['counts',()=>W.stepWorldCounts(sys)],['orbits',()=>W.stepOrbits(sys)],['sizes',()=>[...W.stepSizes(sys),...WW.stepDims(sys)]],['cand',()=>WW.stepCandidates(sys)],['phys',()=>WW.stepPhysical(sys)],['soc',()=>WS.stepSocial(sys)],['sec',()=>WS.stepSecondary(sys)]];
+    for(const [n,f] of steps){k=n; const log=f(); stats.maxLog=Math.max(stats.maxLog, log.length); const b=log.find(l=>/NaN|undefined|Infinity|\[object/.test(l)); if(b) errs.push(i+' '+n+' log: '+b);}
+    const s=WS.summarise(sys);
+    if(!parseUWP(s.uwp)||/\?/.test(s.uwp)) errs.push(i+' bad uwp '+s.uwp);
+    if(sys.slots.some(x=>isNaN(x.orbit))) errs.push(i+' NaN orbit');
+    for(const b of WW.bodies(sys)){ stats.bodies++; const p=b.obj.phys||{}; const nb=Object.entries(p).filter(([a,v])=>bad(v)); if(nb.length) errs.push(i+' '+b.name+' bad '+nb.map(x=>x[0]+'='+x[1])); if(p.locked) stats.locked++; if(p.biomass>0) stats.life++; if(p.runaway) stats.runaway++; if(b.obj.social) stats.settled++; if(p.atm!=null && !b.obj.gg) stats.atm[p.atm]=(stats.atm[p.atm]||0)+1; if(b.isMoon&&!b.obj.orbit&&b.obj.code!=='R') errs.push(i+' moon without orbit '+b.name); if(p.temp!=null && (!(p.temp>0) || (p.temp>3000 && !p.magma))) errs.push(i+' temp '+b.name+' '+p.temp+' '+JSON.stringify({g:b.w.group,au:b.w.au,o:b.w.orbit,alb:p.albedo,gh:p.greenhouse,L:W.lumAt(sys,b.w.group,b.w.orbit),stars:sys.stars.map(W.starName),gi:sys.groupInfo.map(g=>g.label)})); }
+    sys.stars.forEach(st=>{ if(st.special) stats.special[st.special]=(stats.special[st.special]||0)+1; if(!(st.mass>0) || bad(st.lum) || st.lum==null) errs.push(i+' star '+st.desig+' '+(st.special||st.type)+' mass '+st.mass+' lum '+st.lum); });
+    Object.entries(sys.flags||{}).forEach(([a,v])=>{ if(v) stats.flags[a]=(stats.flags[a]||0)+1; });
+    if(!(sys.age>0)) errs.push(i+' age '+sys.age);
+    stats.stars[sys.stars.length]=(stats.stars[sys.stars.length]||0)+1;
+    JSON.stringify(sys);
+  }catch(e){errs.push(i+' '+k+' THROW '+e.message+' '+(e.stack||'').split('\n').slice(1,3).join(' | '));}
+}
+stats.ms=Math.round((performance.now()-t0)/N);
+document.getElementById('o').textContent=JSON.stringify(stats)+'\n'+errs.length+' errors\n'+[...new Set(errs)].slice(0,40).join('\n');
+</script></body></html>

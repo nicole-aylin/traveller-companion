@@ -1,0 +1,323 @@
+import * as store from './store.js';
+import { parseUWP, makeUWP, tradeCodes, TRADE_CODE_NAMES, SIZE_DESC, ATM_DESC, ATM_GEAR, HYD_DESC, POP_DESC, GOV_DESC, GOV_CONTRABAND, PORT_DESC, tlDMs, BASE_TARGETS, ehex } from './rules.js';
+import { nd, sum, d6 } from './dice.js';
+import { $, esc, renderInto, modal, toast, confirmBox } from './ui.js';
+import { currentShipId } from './ship.js';
+import { starName, fmt } from './wbh.js';
+import { openSystem } from './sysmap.js';
+import { openWorld } from './wmview.js';
+import { systemModel, travelBodies } from './travel.js';
+import * as MX from './mapx.js';
+import * as SX from './shipx.js';
+import { opts } from './campaign.js';
+import { wantedHexes } from './crewx.js';
+
+const COLS = 32, ROWS = 40, SUB = 'ABCDEFGHIJKLMNOP';
+let view = 'A';          // subsector letter or 'all'
+let selected = null;     // hex string
+let zoom = 1;
+export const selectHex = h => { selected = h; if (h) view = subOf(h); };
+
+export const hexId = (c, r) => String(c).padStart(2, '0') + String(r).padStart(2, '0');
+export const hexCR = h => [+String(h).slice(0, 2), +String(h).slice(2, 4)];
+export const subOf = h => { const [c, r] = hexCR(h); return SUB[Math.floor((r - 1) / 10) * 4 + Math.floor((c - 1) / 8)] || 'A'; };
+// Hex distance for Traveller's layout (odd columns up, even columns shifted down)
+export function hexDist(a, b) {
+  const cube = h => { const [c, r] = hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; };
+  const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b);
+  return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2));
+}
+export const sectorMeta = () => store.get('meta', 'sector') || { id: 'sector', name: 'Home Sector', subsectors: {} };
+
+function bounds() {
+  if (view === 'all') return [1, 1, COLS, ROWS];
+  const i = SUB.indexOf(view); const c0 = (i % 4) * 8 + 1, r0 = Math.floor(i / 4) * 10 + 1;
+  return [c0, r0, c0 + 7, r0 + 9];
+}
+
+const R = 40, H = Math.sqrt(3) * R;
+const center = (c, r) => [(c - 1) * 1.5 * R + R, (r - 1) * H + ((c - 1) % 2 ? H : H / 2)];
+const hexPts = (x, y) => [0, 60, 120, 180, 240, 300].map(a => { const t = a * Math.PI / 180; return `${(x + R * Math.cos(t)).toFixed(1)},${(y + R * Math.sin(t)).toFixed(1)}`; }).join(' ');
+
+function svgMap() {
+  const [c0, r0, c1, r1] = bounds();
+  const [ox, oy] = center(c0, r0);
+  const minx = ox - R - 2, miny = oy - H / 2 - 2;
+  const [ex] = center(c1, r1);
+  const w = ex + R + 2 - minx, h = (r1 - r0 + 1) * H + H / 2 + 4;
+  const ship = store.get('ships', currentShipId());
+  const here = ship?.location?.hex; const J = +ship?.jump || 0;
+  const small = view === 'all';
+  const wanted = opts().law ? wantedHexes() : null;
+  let out = '';
+  for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) {
+    const id = hexId(c, r); const [x, y] = center(c, r); const s = store.get('systems', id);
+    const inJump = here && J && id !== here && hexDist(id, here) <= J;
+    const cls = ['hex', id === selected ? 'sel' : '', inJump ? 'jump' : '', id === here ? 'here' : ''].join(' ');
+    out += `<g class="${cls}" data-hex="${id}" tabindex="-1"><polygon points="${hexPts(x, y)}"/>`;
+    if (!small) out += `<text class="hexnum" x="${x}" y="${y - H / 2 + 11}">${id}</text>`;
+    if (s) {
+      const u = parseUWP(s.uwp) || {};
+      const water = u.hyd >= 4; const belt = u.size === 0;
+      if (s.zone === 'A' || s.zone === 'R') out += `<circle class="zone ${s.zone === 'R' ? 'red' : 'amber'}" cx="${x}" cy="${y}" r="${R * 0.62}"/>`;
+      out += belt ? `<g class="belt">${[[-6, -2], [4, -5], [6, 4], [-3, 5], [0, 0]].map(([a, b]) => `<circle cx="${x + a}" cy="${y + b}" r="2.2"/>`).join('')}</g>`
+        : `<circle class="world ${water ? 'wet' : 'dry'}" cx="${x}" cy="${y}" r="${small ? 9 : 8}"/>`;
+      if (+String(s.pbg || '').charAt(2) > 0) out += `<circle class="gg" cx="${x + 18}" cy="${y - 14}" r="3.5"/>`;
+      if (/N|K/.test(s.bases || '')) out += `<path class="base" d="M${x - 22} ${y - 10} l4 -8 l4 8 z"/>`;
+      if (/S|W/.test(s.bases || '')) out += `<path class="base scout" d="M${x - 22} ${y + 2} l4 8 l4 -8 z"/>`;
+      if (!small) {
+        out += `<text class="port" x="${x}" y="${y - 13}">${esc(u.port || '?')}</text>`;
+        out += `<text class="wname ${(u.pop >= 9) ? 'hi' : ''}" x="${x}" y="${y + 23}">${esc((s.name || '').slice(0, 14))}</text>`;
+      } else out += `<text class="wname tiny" x="${x}" y="${y + 24}">${esc((s.name || '').slice(0, 10))}</text>`;
+    }
+    if (wanted?.has(id)) out += `<g class="wanted"><title>Wanted: ${esc(wanted.get(id).map(w => w.who).join(', '))}</title><circle cx="${x - 16}" cy="${y + 14}" r="5"/><text x="${x - 16}" y="${y + 17}">!</text></g>`;
+    if (id === here) out += `<path class="shipmark" d="M${x + 12} ${y + 6} l10 4 l-10 4 z"/>`;
+    out += '</g>';
+  }
+  return `<svg class="hexmap ${small ? 'small' : ''}" viewBox="${minx.toFixed(0)} ${miny.toFixed(0)} ${w.toFixed(0)} ${h.toFixed(0)}" style="width:${small ? 100 * zoom * 2.4 : 100 * zoom}%" role="img" aria-label="Sector hex map">${out}</svg>`;
+}
+
+export function render(root) {
+  const meta = sectorMeta();
+  const count = store.all('systems').length;
+  const s = selected ? store.get('systems', selected) : null;
+  renderInto(root, `
+  <div class="map-layout">
+    <div class="map-main">
+      <div class="toolbar">
+        <input id="sec-name" class="sector-name" value="${esc(meta.name)}" aria-label="Sector name">
+        <select id="map-view" aria-label="Subsector">${[...SUB].map(l => `<option value="${l}" ${view === l ? 'selected' : ''}>Subsector ${l}${meta.subsectors?.[l] ? ': ' + esc(meta.subsectors[l]) : ''}</option>`).join('')}<option value="all" ${view === 'all' ? 'selected' : ''}>Whole sector</option></select>
+        <div class="row tight"><button class="icon" data-zoom="-1" aria-label="Zoom out">−</button><button class="icon" data-zoom="1" aria-label="Zoom in">+</button></div>
+        <button data-act="import">Import sector data</button>
+        <button class="ghost" data-act="populate">Fill empty hexes</button>
+      </div>
+      ${view !== 'all' ? `<label class="inline small">Subsector name <input id="sub-name" value="${esc(meta.subsectors?.[view] || '')}"></label>` : ''}
+      <div class="map-scroll">${svgMap()}</div>
+      <p class="small muted">${count} systems in the sector. Tap a hex to see its system. Shaded hexes are within your ship's jump range.</p>
+    </div>
+    <aside class="map-side card" id="sys-panel">${selected ? panel(selected, s) : '<h3>Select a hex</h3><p class="muted">Tap any hex. Empty hexes can be filled with the World Builder\'s Handbook wizard or a quick Core roll.</p>'}</aside>
+  </div>`);
+}
+
+function panel(hex, s) {
+  const ship = store.get('ships', currentShipId());
+  if (!s) return `<h3>Hex ${hex}</h3><p class="muted">No system recorded here.</p>
+    <div class="col"><a class="btn primary" href="#create" data-wizard="${hex}">Create with the WBH wizard</a><button data-quick="${hex}">Quick roll mainworld (Core)</button><button class="ghost" data-blank="${hex}">Add system by hand</button></div>`;
+  const u = parseUWP(s.uwp);
+  const codes = s.codes || (u ? tradeCodes(u) : []);
+  const near = store.all('systems').filter(x => x.id !== hex && hexDist(x.id, hex) <= Math.max(1, +ship?.jump || 2)).sort((a, b) => hexDist(a.id, hex) - hexDist(b.id, hex));
+  const wb = s.wbh;
+  return `
+    <div class="panel-head"><input class="name-input" id="sys-name" value="${esc(s.name)}" aria-label="System name"><span class="hexnum-big">${hex}</span></div>
+    <div class="uwp-line"><span class="uwp">${esc(s.uwp)}</span>${s.zone ? `<span class="zonetag ${s.zone === 'R' ? 'red' : 'amber'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</span>` : ''}</div>
+    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}</p>
+    ${u ? `<table class="uwp-table"><tbody>
+      <tr><th>Starport ${esc(u.port)}</th><td>${esc(PORT_DESC[u.port] || '')}</td></tr>
+      <tr><th>Size ${ehex(u.size)}</th><td>${esc(SIZE_DESC[u.size] || 'Large')}</td></tr>
+      <tr><th>Atmosphere ${ehex(u.atm)}</th><td>${esc(ATM_DESC[u.atm] || '')}${ATM_GEAR[u.atm] ? ' · needs ' + esc(ATM_GEAR[u.atm]) : ''}</td></tr>
+      <tr><th>Hydrographics ${ehex(u.hyd)}</th><td>${esc(HYD_DESC[u.hyd] || '')}</td></tr>
+      <tr><th>Population ${ehex(u.pop)}</th><td>${esc(POP_DESC[u.pop] || '')}</td></tr>
+      <tr><th>Government ${ehex(u.gov)}</th><td>${esc(GOV_DESC[u.gov] || '')}${GOV_CONTRABAND[u.gov] && u.pop ? ' · contraband: ' + esc(GOV_CONTRABAND[u.gov]) : ''}</td></tr>
+      <tr><th>Law ${ehex(u.law)}</th><td>${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</td></tr>
+      <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr></tbody></table>` : ''}
+    <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}</p>
+    ${wb ? wbhSummary(wb) : ''}
+    ${MX.extraPanelHTML(hex, s, u)}
+    <details><summary>Edit system</summary>
+      <div class="grid2">
+        <label>UWP<input id="sys-uwp" value="${esc(s.uwp)}"></label>
+        <label>Bases<input id="sys-bases" value="${esc(s.bases)}"></label>
+        <label>Zone<select id="sys-zone"><option value="" ${!s.zone ? 'selected' : ''}>Green</option><option value="A" ${s.zone === 'A' ? 'selected' : ''}>Amber</option><option value="R" ${s.zone === 'R' ? 'selected' : ''}>Red</option></select></label>
+        <label>PBG<input id="sys-pbg" value="${esc(s.pbg)}"></label>
+        <label>Stars<input id="sys-stars" value="${esc(s.stars)}"></label>
+        <label>Allegiance<input id="sys-alleg" value="${esc(s.allegiance)}"></label>
+      </div>
+      <label>Remarks / trade codes<input id="sys-remarks" value="${esc(s.remarks ?? codes.join(' '))}"></label>
+      <button class="danger ghost" data-delsys="${hex}">Delete system</button>
+    </details>
+    <label>Notes<textarea id="sys-notes" rows="4">${esc(s.notes)}</textarea></label>
+    <div class="col">
+      <button class="primary" data-sysmap="${hex}">System map and travel</button>
+      <button data-wmap="${hex}">Mainworld map</button>
+      <button data-here="${hex}">${ship ? `${esc(ship.name)} is here` : 'Set as ship location'}</button>
+      <a class="btn" href="#trade" data-tradefrom="${hex}">Trade from here</a>
+      <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
+    </div>
+    ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}`;
+}
+
+function wbhSummary(wb) {
+  const mw = wb.mw || {};
+  const so = wb.social || {};
+  const body = (o, name, main) => {
+    const p = o.phys || {}; const s2 = o.social;
+    const bits = [];
+    if (o.gg) bits.push(o.code);
+    else if (o.type === 'Planetoid Belt' && !o.moons?.length && p.profile) bits.push('Belt ' + p.profile);
+    else if (o.code != null) bits.push(o.type === 'Planetoid Belt' ? 'Belt' : 'Size ' + o.code);
+    if (p.atm != null && !o.gg && o.type !== 'Planetoid Belt') bits.push('Atm ' + ehex(p.atm) + (p.hyd ? ' Hyd ' + ehex(p.hyd) : ''));
+    if (p.temp != null) bits.push(p.temp + ' K');
+    if (p.biomass) bits.push('life ' + (p.lifeProfile || p.biomass));
+    if (s2) bits.push('<b>' + esc(s2.uwp) + '</b>' + (s2.codes?.length ? ' ' + esc(s2.codes.join(' ')) : ''));
+    return `${esc(name)} <span class="muted">${bits.join(' · ')}</span>${main ? ' <b>mainworld</b>' : ''}`;
+  };
+  const worlds = (wb.worlds || []).map(w => {
+    const moons = (w.moons || []).map((m, i) => `<li>${body(m, m.name || w.name + ' ' + String.fromCharCode(97 + i), wb.main?.world === w.id && wb.main.moon === i)}</li>`).join('');
+    return `<li>${body(w, w.name, wb.main?.world === w.id && wb.main.moon == null)} <span class="muted">Orbit# ${fmt(w.orbit)}</span>${moons ? `<ul>${moons}</ul>` : ''}</li>`;
+  }).join('');
+  const fl = wb.flags || {};
+  const notes = [fl.protostar && 'protostar system', fl.primordial && 'primordial system', fl.nebula, fl.cluster && 'star cluster', wb.stars?.some(s => s.special === 'Pulsar' || s.special === 'Black Hole') && 'jump DM−4 near the pulsar or black hole'].filter(Boolean);
+  return `<details open><summary>System detail (WBH)</summary>
+    <p class="small">Stars: ${(wb.stars || []).map(st => esc(st.desig + ' ' + starName(st))).join(', ')} · age ${esc(wb.age)} Gyr${notes.length ? ' · ' + esc(notes.join(', ')) : ''}</p>
+    ${mw.diameter ? `<p class="small">Mainworld: ${mw.diameter} km, ${mw.gravity} G, atmosphere ${esc(mw.atmProfile || mw.pressure + ' bar')}, ${mw.temp} K (${mw.temp - 273}°C; ${mw.low}-${mw.high} K), day ${mw.solarDay == null ? 'locked' : mw.day + ' h'}, tilt ${mw.tilt}°, life ${esc(mw.lifeProfile || mw.biomass)}, habitability ${mw.habitability}, resources ${ehex(mw.resources)}${so.culture ? ', culture ' + esc(so.culture) : ''}${so.pcr != null ? ', PCR ' + so.pcr : ''}</p>` : ''}
+    <ol class="worlds">${worlds}</ol></details>`;
+}
+
+// ---------- Core quick mainworld (Core p.248-261) ----------
+export function quickWorld(hex) {
+  const r2 = () => sum(nd(2));
+  const w = {};
+  w.size = r2() - 2;
+  w.atm = w.size <= 1 ? 0 : Math.max(0, Math.min(15, r2() - 7 + w.size));
+  const tdm = w.atm <= 1 ? 0 : w.atm <= 3 ? -2 : [4, 5, 14].includes(w.atm) ? -1 : w.atm <= 7 ? 0 : w.atm <= 9 ? 1 : [10, 13, 15].includes(w.atm) ? 2 : 6;
+  const temp = r2() + tdm;
+  let hdm = 0; if (w.atm <= 1 || w.atm >= 10) hdm -= 4; if (w.atm !== 13 && w.atm !== 15) { if (temp >= 12) hdm -= 6; else if (temp >= 10) hdm -= 2; }
+  w.hyd = w.size <= 1 ? 0 : Math.max(0, Math.min(10, r2() - 7 + w.atm + hdm));
+  w.pop = r2() - 2;
+  w.gov = w.pop ? Math.max(0, Math.min(15, r2() - 7 + w.pop)) : 0;
+  w.law = w.pop ? Math.max(0, r2() - 7 + w.gov) : 0;
+  const sdm = w.pop >= 10 ? 2 : w.pop >= 8 ? 1 : w.pop <= 2 ? -2 : w.pop <= 4 ? -1 : 0;
+  const sp = r2() + sdm; w.port = sp <= 2 ? 'X' : sp <= 4 ? 'E' : sp <= 6 ? 'D' : sp <= 8 ? 'C' : sp <= 10 ? 'B' : 'A';
+  w.tl = w.pop ? Math.max(0, d6() + tlDMs(w).reduce((s, [, v]) => s + v, 0)) : 0;
+  const bases = [];
+  for (const [b, t] of Object.entries(BASE_TARGETS[w.port] || {})) { if (b === 'Highport') continue; let dm = 0; if (b === 'Corsair') dm = w.law === 0 ? 2 : w.law >= 2 ? -2 : 0; if (w.pop && r2() + dm >= t) bases.push({ Naval: 'N', Scout: 'S', Military: 'M', Corsair: 'C' }[b]); }
+  const gg = r2() <= 9 ? 1 + Math.floor(Math.random() * 3) : 0, belts = r2() >= 8 ? 1 : 0;
+  const types = ['M', 'M', 'M', 'K', 'K', 'G', 'G', 'F'];
+  return { id: hex, hex, name: 'World ' + hex, uwp: makeUWP(w), bases: bases.join(''), codes: tradeCodes(w), zone: '', pbg: `${w.pop ? 1 + Math.floor(Math.random() * 9) : 0}${belts}${gg}`, stars: `${types[Math.floor(Math.random() * types.length)]}${Math.floor(Math.random() * 10)} V`, source: 'quick', notes: '' };
+}
+
+// ---------- Import (travellermap tab-delimited, T5 column and legacy SEC) ----------
+export function parseSector(text) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  const out = []; const subs = {}; let sector = null;
+  const UWP = /[A-HXY?][0-9A-Z?]{6}-[0-9A-Z?]/;
+  const codesFrom = rem => (rem || '').split(/\s+/).filter(t => TRADE_CODE_NAMES[t] && t.length === 2);
+  for (const l of lines) {
+    let m = l.match(/^#\s*Subsector\s+([A-P])\s*:\s*(.+)$/i); if (m) { subs[m[1].toUpperCase()] = m[2].trim(); continue; }
+    m = l.match(/^#\s*(?:Sector|Name)\s*:\s*(.+)$/i); if (m) sector = m[1].trim();
+  }
+  const rows = lines.filter(l => l.trim() && !l.startsWith('#'));
+  const header = rows[0] || '';
+  if (header.includes('\t') && /hex/i.test(header)) {
+    const cols = header.split('\t').map(h => h.trim().toLowerCase());
+    const ix = n => cols.indexOf(n);
+    for (const l of rows.slice(1)) {
+      const f = l.split('\t'); const hex = (f[ix('hex')] || '').trim();
+      if (!/^\d{4}$/.test(hex)) continue;
+      const rem = f[ix('remarks')] || '';
+      out.push({ id: hex, hex, name: (f[ix('name')] || '').trim() || 'Unnamed', uwp: (f[ix('uwp')] || '').trim(), bases: (f[ix('bases')] || '').trim().replace('-', ''), remarks: rem.trim(), codes: codesFrom(rem), zone: (f[ix('zone')] || '').trim().replace('-', ''), pbg: (f[ix('pbg')] || '').trim(), allegiance: (f[ix('allegiance')] || '').trim(), stars: (f[ix('stars')] || '').trim(), source: 'import', notes: '' });
+    }
+    return { systems: out, subs, sector };
+  }
+  const dashIdx = rows.findIndex(l => /^-{4}\s+-+/.test(l));
+  if (dashIdx > 0) {
+    const hdr = rows[dashIdx - 1], dash = rows[dashIdx];
+    const spans = []; const re = /-+/g; let mm;
+    while ((mm = re.exec(dash))) spans.push([mm.index, mm.index + mm[0].length]);
+    const names = spans.map(([a, b]) => hdr.slice(a, b + 1).trim().toLowerCase());
+    const get = (l, n) => { const i = names.findIndex(x => x.startsWith(n)); return i < 0 ? '' : l.slice(spans[i][0], spans[i][1] + 1).trim(); };
+    for (const l of rows.slice(dashIdx + 1)) {
+      const hex = get(l, 'hex'); if (!/^\d{4}$/.test(hex)) continue;
+      const rem = get(l, 'remarks');
+      out.push({ id: hex, hex, name: get(l, 'name') || 'Unnamed', uwp: get(l, 'uwp'), bases: get(l, 'b').replace('-', ''), remarks: rem, codes: codesFrom(rem), zone: get(l, 'z').replace('-', ''), pbg: get(l, 'pbg'), allegiance: get(l, 'a'), stars: get(l, 'stellar') || get(l, 'stars'), source: 'import', notes: '' });
+    }
+    return { systems: out, subs, sector };
+  }
+  // legacy / loose lines: Name Hex UWP ...
+  for (const l of rows) {
+    const u = l.match(UWP); if (!u) continue;
+    const before = l.slice(0, u.index); const hm = before.match(/(\d{4})\s*$/) || l.match(/\b(\d{4})\b/);
+    if (!hm) continue;
+    const hex = hm[1];
+    const name = before.replace(hex, '').trim() || 'Unnamed';
+    const after = l.slice(u.index + u[0].length);
+    const pbg = (after.match(/\b(\d{3})\b/) || [])[1] || '';
+    const codes = codesFrom(after);
+    const zm = after.match(/\s([AR])\s+\d{3}/);
+    const stars = (after.match(/([OBAFGKM]\d\s?(?:Ia|Ib|II|III|IV|V|VI|D)(?:\s+[OBAFGKM]\d\s?(?:Ia|Ib|II|III|IV|V|VI|D))*)\s*$/) || [])[1] || '';
+    const bm = after.match(/^\s+([A-Z])\s/);
+    out.push({ id: hex, hex, name, uwp: u[0], bases: bm && !TRADE_CODE_NAMES[bm[1]] ? bm[1] : '', remarks: codes.join(' '), codes, zone: zm ? zm[1] : '', pbg, allegiance: '', stars, source: 'import', notes: '' });
+  }
+  return { systems: out, subs, sector };
+}
+
+export function bind(root, rerender, go) {
+  const sysSave = (s, d = 600) => store.put('systems', s, d);
+  root.addEventListener('click', async e => {
+    const g = e.target.closest('g[data-hex]');
+    if (g) { selected = g.dataset.hex; rerender(); if (matchMedia('(max-width: 900px)').matches) $('#sys-panel', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    const b = e.target.closest('button,a'); if (!b) return;
+    if (b.dataset.zoom) { zoom = Math.max(0.6, Math.min(3, zoom + (+b.dataset.zoom) * 0.25)); rerender(); }
+    if (b.dataset.goto) { selected = b.dataset.goto; view = subOf(selected); rerender(); }
+    if (b.dataset.quick) { sysSave(quickWorld(b.dataset.quick), 0); rerender(); toast('Mainworld rolled with the Core Rulebook method'); }
+    if (b.dataset.blank) { sysSave({ id: b.dataset.blank, hex: b.dataset.blank, name: 'New system', uwp: 'X000000-0', bases: '', zone: '', pbg: '000', stars: '', notes: '' }, 0); rerender(); }
+    if (b.dataset.delsys) { if (await confirmBox('Delete this system and everything recorded for it?')) { store.del('systems', b.dataset.delsys); rerender(); } }
+    if (b.dataset.here) { const sh = store.get('ships', currentShipId()); if (!sh) { toast('Add a ship first (Ship tab)'); return; } const to = b.dataset.here; if (sh.location?.hex === to) { toast(`${sh.name} is already here`); return; }
+      const warn = MX.arrivalWarnings(to); if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;
+      if (sh.location?.hex) SX.transponderLog(sh, sh.location.hex, 'out');
+      sh.location = { hex: to }; const sys = store.get('systems', to); if (sys) SX.arrive(sh, sys); store.put('ships', sh, 0); rerender(); toast(`${sh.name} is now at ${sys?.name}`); }
+    if (b.dataset.mx) { const s = store.get('systems', selected); if (s) MX.action(b, s, rerender); return; }
+    if (b.dataset.sysmap) { openSystem(store.get('systems', b.dataset.sysmap)); return; }
+    if (b.dataset.wmap) { const rec = store.get('systems', b.dataset.wmap); const md = systemModel(rec); const mb = md && travelBodies(md.sys).find(x => x.isMain); if (mb && mb.kind !== 'belt') openWorld(rec, md.sys, mb); else toast('The mainworld is a planetoid belt or station: no world map'); return; }
+    if (b.dataset.wizard) { e.preventDefault(); go('create', { hex: b.dataset.wizard }); }
+    if (b.dataset.tradefrom) { e.preventDefault(); go('trade', { hex: b.dataset.tradefrom }); }
+    const act = b.dataset.act;
+    if (act === 'import') importDialog(rerender);
+    if (act === 'populate') {
+      const [c0, r0, c1, r1] = bounds();
+      if (!(await confirmBox(`Roll for a system in every empty hex of ${view === 'all' ? 'the whole sector' : 'subsector ' + view} (1D 4+ per hex, Core p.247), with quick Core mainworlds?`, 'Fill hexes'))) return;
+      const add = [];
+      for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) { const id = hexId(c, r); if (!store.get('systems', id) && d6() >= 4) add.push(quickWorld(id)); }
+      await store.putMany('systems', add); rerender(); toast(`${add.length} systems added`);
+    }
+  });
+  root.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('g[data-hex]')) { e.preventDefault(); e.target.closest('g[data-hex]').dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
+  root.addEventListener('change', e => {
+    const id = e.target.id;
+    if (id === 'map-view') { view = e.target.value; rerender(); return; }
+    if (id === 'sec-name' || id === 'sub-name') { const m = sectorMeta(); if (id === 'sec-name') m.name = e.target.value; else { m.subsectors = m.subsectors || {}; m.subsectors[view] = e.target.value; } store.put('meta', m, 0); rerender(); return; }
+    const s = selected && store.get('systems', selected); if (!s) return;
+    const map = { 'sys-name': 'name', 'sys-uwp': 'uwp', 'sys-bases': 'bases', 'sys-zone': 'zone', 'sys-pbg': 'pbg', 'sys-stars': 'stars', 'sys-alleg': 'allegiance', 'sys-notes': 'notes', 'sys-remarks': 'remarks' };
+    if (e.target.dataset.mxk) { if (MX.change(e.target, s)) rerender(); return; }
+    if (!map[id]) return;
+    s[map[id]] = e.target.value;
+    if (id === 'sys-uwp') { const u = parseUWP(s.uwp); if (u) s.codes = tradeCodes(u); }
+    if (id === 'sys-remarks') s.codes = s.remarks.split(/\s+/).filter(t => TRADE_CODE_NAMES[t]);
+    sysSave(s, 0); rerender();
+  });
+  root.addEventListener('input', e => { if (e.target.id === 'sys-notes') { const s = store.get('systems', selected); if (s) { s.notes = e.target.value; sysSave(s, 800); } } });
+}
+
+function importDialog(rerender) {
+  const m = modal('Import sector data', `
+    <p>Paste sector data from <a href="https://travellermap.com" target="_blank" rel="noopener">travellermap.com</a> (choose a sector, then Data → Tab Delimited or Column format), or older SEC files. Lines need a 4-digit hex and a UWP.</p>
+    <textarea id="imp-text" rows="10" placeholder="Hex&#9;Name&#9;UWP&#9;Bases&#9;Remarks&#9;Zone&#9;PBG&#9;Allegiance&#9;Stars"></textarea>
+    <div class="row wrap"><label class="check"><input type="checkbox" id="imp-replace"> Replace systems already in those hexes</label><button class="primary" id="imp-go">Preview</button></div>
+    <div id="imp-out"></div>`, { wide: true });
+  let parsed = null;
+  m.el.addEventListener('click', async e => {
+    if (e.target.id === 'imp-go') {
+      parsed = parseSector($('#imp-text', m.el).value);
+      $('#imp-out', m.el).innerHTML = parsed.systems.length ? `<p>Found <b>${parsed.systems.length}</b> systems${Object.keys(parsed.subs).length ? ` and ${Object.keys(parsed.subs).length} subsector names` : ''}. First few: ${parsed.systems.slice(0, 4).map(s => esc(`${s.hex} ${s.name} ${s.uwp}`)).join('; ')}</p><button class="primary" id="imp-save">Import ${parsed.systems.length} systems</button>` : '<p>No systems found. Check that each line has a hex like 0101 and a UWP like A788899-C.</p>';
+    }
+    if (e.target.id === 'imp-save' && parsed) {
+      const replace = $('#imp-replace', m.el).checked;
+      const list = parsed.systems.filter(s => replace || !store.get('systems', s.id)).map(s => { const u = parseUWP(s.uwp); if (u && !s.codes.length) s.codes = tradeCodes(u); return s; });
+      e.target.disabled = true;
+      const out = $('#imp-out', m.el);
+      const failed = await store.putMany('systems', list, (d, t) => { out.innerHTML = `<p>Saving ${d} / ${t}…</p><div class="bar"><span style="width:${d / t * 100}%"></span></div>`; });
+      const meta = sectorMeta(); meta.subsectors = { ...(meta.subsectors || {}), ...parsed.subs }; if (parsed.sector) meta.name = parsed.sector; store.put('meta', meta, 0);
+      m.close(); rerender(); toast(`Imported ${list.length} systems${failed ? `, ${failed} failed to save` : ''}`);
+    }
+  });
+}

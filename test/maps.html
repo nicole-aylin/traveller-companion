@@ -1,0 +1,61 @@
+<!DOCTYPE html><html><body><pre id=o>running</pre><script type=module>
+// Smoke test for travel.js and worldmap.js: sketch systems from UWP lines, full WBH systems,
+// distances, jump points, fuel sources, and a world map per body. Reports NaNs, throws and timings.
+import * as W from '../js/wbh.js';
+import * as WW from '../js/wbh-world.js';
+import * as WS from '../js/wbh-social.js';
+import * as T from '../js/travel.js';
+import * as M from '../js/worldmap.js';
+const N = +(new URLSearchParams(location.search).get('n') || 40);
+const errs = [], st = { sketch: 0, wbh: 0, bodies: 0, maps: 0, mapMs: 0, masked: 0, fuel: {}, biomes: {}, cities: 0, rivers: 0 };
+const bad = v => typeof v === 'number' && !isFinite(v);
+const UWPS = ['A788899-C', 'B000654-A', 'C9A6754-8', 'E5300000-0', 'X100000-0', 'A867A69-F', 'D4235A6-7', 'C7B3000-9', 'B6A0864-B', 'E888000-0'];
+const STARS = ['G2 V', 'M2 V M5 V', 'F7 IV D', 'K1 V', '', 'A2 V K3 V M1 V', 'M9 V BD', 'G8 III', 'D', 'B3 V'];
+function check(sys, rec, tag) {
+  const bodies = T.travelBodies(sys);
+  st.bodies += bodies.length;
+  const t = 1105.3;
+  for (const b of bodies) {
+    const jp = T.jumpPoint(sys, b, t, rec.id, ['diameter', 'mass', 'massdiam'][st.bodies % 3]);
+    if (bad(jp.km) || jp.km == null) errs.push(`${tag} jp ${b.name} ${jp.km}`);
+    if (jp.masked) st.masked++;
+    const d = T.distance(sys, bodies[0], b, t, rec.id);
+    if ([d.now, d.min, d.max].some(x => bad(x) || x == null)) errs.push(`${tag} dist ${b.name} ${JSON.stringify(d)}`);
+    if (d.now < d.min - 1 || d.now > d.max + 1) errs.push(`${tag} dist out of range ${b.name} ${JSON.stringify(d)} groups ${bodies[0].w.group}/${b.w.group}`);
+  }
+  for (const f of T.fuelSources(sys, rec)) st.fuel[f.kind] = (st.fuel[f.kind] || 0) + 1;
+  // world maps for terrestrial bodies (limit 2 per system for speed)
+  const terr = bodies.filter(b => b.kind === 'world' || b.kind === 'moon').sort((a, b) => b.isMain - a.isMain).slice(0, 2);
+  for (const b of terr) {
+    const g = sys.groupInfo?.find(x => x.label === b.w.group);
+    const P = M.worldParams({ rec, sys, body: b, lum: W.lumAt(sys, b.w.group, b.w.orbit), au: b.w.au, starDiam: sys.stars[0].diam });
+    const badP = Object.entries(P).filter(([k, v]) => bad(v));
+    if (badP.length) errs.push(`${tag} params ${b.name} ${badP.map(x => x.join('=')).join(' ')}`);
+    const t0 = performance.now();
+    const map = M.generate(P, { method: st.maps % 4 === 3 ? 2 : 1 });
+    st.mapMs += performance.now() - t0; st.maps++;
+    if (map.cells.some(c => !M.BIOMES[c.biome])) errs.push(`${tag} unknown biome ${b.name}`);
+    if (map.cells.some(c => bad(c.T) || bad(c.km))) errs.push(`${tag} bad cell ${b.name}`);
+    for (const [k, v] of Object.entries(map.stats)) st.biomes[k] = (st.biomes[k] || 0) + v;
+    st.cities += map.cities.length; st.rivers += map.rivers.lines.length;
+    if (P.pop > 0 && b.isMain && P.port !== 'X' && !map.cities.some(c => c.port)) errs.push(`${tag} no starport on ${b.name} pop ${P.pop} port ${P.port}`);
+    if (st.maps === 1) { window.firstMap = map; window.cellCount = map.cells.length; }
+  }
+}
+for (let i = 0; i < N; i++) {
+  const rec = { id: '01' + String(10 + i).padStart(2, '0'), name: 'Test' + i, uwp: UWPS[i % UWPS.length], pbg: `${1 + i % 9}${i % 3}${i % 4}`, stars: STARS[i % STARS.length] };
+  try { const m = T.systemModel(rec); st.sketch++; check(m.sys, rec, 'sketch' + i);
+    const m2 = T.systemModel(rec); if (JSON.stringify(m2.sys.worlds.map(w => w.orbit)) !== JSON.stringify(m.sys.worlds.map(w => w.orbit))) errs.push('sketch not repeatable ' + i);
+  } catch (e) { errs.push(`sketch${i} THROW ${e.message} ${(e.stack || '').split('\n').slice(1, 3).join(' | ')}`); }
+  try {
+    const sys = { rules: { dimStar: true } };
+    W.stepPrimary(sys, {}); W.stepCompanions(sys); W.stepWorldCounts(sys); W.stepOrbits(sys); W.stepSizes(sys); WW.stepDims(sys); WW.stepCandidates(sys); WW.stepPhysical(sys); WS.stepSocial(sys); WS.stepSecondary(sys);
+    const s = WS.summarise(sys);
+    const rec = { id: '02' + String(10 + i).padStart(2, '0'), name: s.name, uwp: s.uwp, pbg: s.pbg, stars: s.stars, wbh: sys };
+    st.wbh++; check(T.systemModel(rec).sys, rec, 'wbh' + i);
+  } catch (e) { errs.push(`wbh${i} THROW ${e.message} ${(e.stack || '').split('\n').slice(1, 3).join(' | ')}`); }
+}
+st.mapMs = Math.round(st.mapMs / Math.max(1, st.maps));
+st.cells = window.cellCount;
+document.getElementById('o').textContent = JSON.stringify(st) + '\n' + errs.length + ' errors\n' + [...new Set(errs)].slice(0, 40).join('\n');
+</script></body></html>

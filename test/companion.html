@@ -1,0 +1,164 @@
+<!DOCTYPE html><html><body><pre id=o>running</pre>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the Companion rules (app/docs/10-companion-rules.md, "Tests to add").
+import * as store from '../js/store.js';
+import * as C from '../js/companion.js';
+import * as H from '../js/hazards.js';
+import * as AN from '../js/animals.js';
+import * as T from '../js/travel.js';
+import { charDM, setExtendedDM, parseUWP } from '../js/rules.js';
+import { rollSickness } from '../js/shipx.js';
+import { rolls } from '../js/ui.js';
+import { setOpt } from '../js/campaign.js';
+
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+// force dice: a queue of totals by expression, else a default
+const force = (q, def = 7) => C.setRoller(e => (q.length ? q.shift() : def));
+const realRoll = () => C.setRoller(null);
+
+try {
+  await store.init();
+
+  // 1. Characteristic DMs
+  setExtendedDM(false); const core = [...Array(16).keys()].map(charDM);
+  setExtendedDM(true); eq('1 DM 0-15 as Core', [...Array(16).keys()].map(charDM), core);
+  eq('1 DM 18/21/24', [18, 21, 24].map(charDM), [4, 5, 6]);
+  eq('1 DM 15/17', [15, 17].map(charDM), [3, 3]);
+
+  // 2. Jump sequence
+  eq('2 Ea+Ee=0 misjump', C.jumpKind({ ea: -1, ee: 1, aOk: false, eOk: true }).kind, 'misjump');
+  eq('2 Ea-1 Ee+2 bad', C.jumpKind({ ea: -1, ee: 2, aOk: false, eOk: true }).kind, 'bad');
+  eq('2 both failed serious', C.jumpKind({ ea: -2, ee: -1, aOk: false, eOk: false }).kind, 'serious');
+  force([15]); const dv = C.rollDistVar(2); realRoll();
+  ok('2 distance below 100 precipitates', dv.precip && dv.diam === 95, JSON.stringify(dv));
+  eq('2 precip is very bad', C.jumpKind({ ea: 1, ee: 1, aOk: true, eOk: true, precip: true }).kind, 'verybad');
+  force([7]); eq('2 forced dice: distance 7 → 100+4D', C.rollDistVar(7).diam, 107); realRoll();
+
+  // 3. Time variance
+  let minH = Infinity; for (let t = -5; t <= 15; t++) for (let i = 0; i < 40; i++) minH = Math.min(minH, C.rollTimeVar(t).hours);
+  ok('3 duration never below 1 h', minH >= 1, minH);
+  force([96, 2]); ok('3 shortest possible is 64 h', C.rollTimeVar(2).hours === 64); realRoll();
+  ok('3 jumpHours floors at 1', C.jumpHours(400, false) === 1);
+  ok('3 total ≥12 is exactly 160', [12, 13, 20].every(t => C.rollTimeVar(t).hours === 160));
+
+  // 4. Very Bad Jump DM
+  eq('4 highest applicable', C.veryBadDM({ bothBad: true, precip: true, inside100: true }).dm, 2);
+  eq('4 negatives only', C.veryBadDM({ bothBad: true, precip: true }).dm, -2);
+  eq('4 inside 10 beats 100', C.veryBadDM({ inside100: true, inside10: true }).dm, 4);
+
+  // 5. Port law and bands
+  let neg = false; for (const cls of 'ABCDEX') for (let law = 0; law <= 15; law++) for (let r = 2; r <= 12; r++) if (C.portLaw(law, r, cls) < 0) neg = true;
+  ok('5 port law never negative', !neg);
+  let gap = false; for (let t = -10; t <= 30; t++) if (!C.enforcementRow(t) || !C.defenceRow(t)) gap = true;
+  ok('5 enforcement/defence bands cover -10..30', !gap);
+  for (let i = 0; i < 200; i++) { const p = C.rollPort('ABCDEX'[i % 6], 'NS', i % 10); if (p.law < 0 || !p.enforcement.text || !p.defence.text) { ok('5 rollPort', false, JSON.stringify(p)); break; } if (['E', 'X'].includes(p.cls) && ['corporate', 'nexus'].includes(p.feature)) ok('5 E/X no corporate/nexus', false); }
+
+  // 6. portTrade off: no effects without port detail
+  const none = C.portTradeEffects(null);
+  ok('6 no port, no effects', none.tonsDM === 0 && none.buyDM.common === 0 && none.saleDM === 0 && none.paxMult === 1 && none.freightMult === 1 && !none.list.length);
+  const boom = C.portTradeEffects({ event: 'boom' }); ok('6 boom doubles', boom.freightMult === 2 && boom.paxMult === 2);
+  const surge = C.portTradeEffects({ event: 'surge' }); ok('6 surge DM-2 both', surge.buyDM.common === -2 && surge.saleDM === -2);
+
+  // 7. Extradition example
+  eq('7 Law 6 and 0, 2 pc → DM+1', C.treatyDM(6, 0, 2, false), 1);
+
+  // 8. Contacts
+  let badC = false; for (let i = 0; i < 2000; i++) { const g = C.generateContact(['ally', 'contact', 'rival', 'enemy'][i % 4]); for (const c of [g.contact, ...g.spawned]) if (c.affinity < 0 || c.affinity > 6 || c.enmity < -6 || c.enmity > 0 || c.power < 0 || c.power > 6) badC = true; }
+  ok('8 ranges', !badC);
+  // locked: Affinity 6 from 2D=12, then special 11 (+1) and 12 (−1 Affinity): stays 6
+  force([12, 7, 7, 8, 1, 2], 1); const lk = C.generateContact('ally'); realRoll();
+  ok('8 ±6 locked', lk.contact.affinity === 6, JSON.stringify(lk.contact));
+
+  // 9. XP
+  eq('9 skill costs', [0, 1, 2, 3, 4, 5, 6].map(C.xpSkillCost), [1, 1, 2, 4, 8, 16, 32]);
+  eq('9 char costs', [C.xpCharCost('STR', 9), C.xpCharCost('INT', 9)], [9, 18]);
+
+  // 10. Reload Threshold
+  eq('10 semi 24 rounds full-auto', C.reloadThreshold('semi', 24, 'auto', 'normal'), 3);
+  eq('10 aimed', C.reloadThreshold('semi', 24, 'aimed', 'normal'), 1);
+  eq('10 42-round rifle +50%', C.capacityShift(42, 30), -1);
+  eq('10 standard', C.capacityShift(12, 12), 0);
+
+  // 11. Gravity
+  eq('11 sizes', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(size => H.gravityType({ size })), ['Microgravity', 'Minimal', 'Minimal', 'Very low', 'Very low', 'Low', 'Low', 'Standard', 'Standard', 'High', 'High']);
+  eq('11 1.5 G High', H.gravityType({ g: 1.5 }), 'High');
+  eq('11 0.005 G micro', H.gravityType({ g: 0.005 }), 'Microgravity');
+
+  // 12. Temperature
+  const tb = k => H.tempBand(k);
+  ok('12 283 K routine hypothermia', tb(283).kind === 'cold' && tb(283).diff === 6, JSON.stringify(tb(283)));
+  ok('12 313 K routine heatstroke', tb(313).kind === 'hot' && tb(313).diff === 6, JSON.stringify(tb(313)));
+  ok('12 300 K no danger', tb(300).kind === 'none', JSON.stringify(tb(300)));
+  ok('12 360 K intolerable', tb(360).kind === 'hot' && tb(360).diff == null, JSON.stringify(tb(360)));
+
+  // 13. Three Hs
+  const h3 = u => H.threeHs(parseUWP(u)).cls;
+  eq('13 classes', ['A867974-C', 'A877974-C', 'X200000-0', 'X8B0000-0'].map(h3), ['Habitable', 'Borderline', 'Hazard', 'Hostile']);
+
+  // 14. Clock
+  eq('14 23:00 + 2 h', T.addHours({ year: 1105, day: 10, hour: 23 }, 2), { year: 1105, day: 11, hour: 1 });
+  eq('14 day 365 + 24 h', T.addHours({ year: 1105, day: 365, hour: 5 }, 24), { year: 1106, day: 1, hour: 5 });
+  eq('14 hoursBetween', T.hoursBetween({ year: 1105, day: 365, hour: 5 }, { year: 1106, day: 1, hour: 5 }), 24);
+  eq('14 hour 0 positions', T.tYears({ year: 1105, day: 42, hour: 0 }), T.tYears({ year: 1105, day: 42 }));
+
+  // 15. Plot decay
+  const plot = { dest: '0101', at: { year: 1105, day: 1, hour: 10 }, decayAt: { year: 1105, day: 1, hour: 18 } };
+  ok('15 fresh at 17:00', C.plotFresh(plot, '0101', { year: 1105, day: 1, hour: 17 }));
+  ok('15 decayed after 18:00', !C.plotFresh(plot, '0101', { year: 1105, day: 1, hour: 19 }));
+  ok('15 other destination', !C.plotFresh(plot, '0102', { year: 1105, day: 1, hour: 11 }));
+
+  // 16. Animal damage
+  eq('16 reduced', AN.applyRule('3D-3', 'reduced').expr, '3D3-3');
+  eq('16 minimum', AN.applyRule('3D+2', 'min').fixed, 3);
+  eq('16 dispersed blade full', AN.damageRule({ traits: [{ key: 'Dispersed' }] }, 'blade').rule, 'full');
+
+  // 17. Fight or flight
+  ok('17 every behaviour has a row', AN.ALL_BEHAVIOURS.every(b => AN.FIGHT_OR_FLIGHT[b]), AN.ALL_BEHAVIOURS.filter(b => !AN.FIGHT_OR_FLIGHT[b]).join());
+  ok('17 flee < attack', Object.values(AN.FIGHT_OR_FLIGHT).every(r => r.flee == null || r.attack == null || r.flee < r.attack));
+
+  // 18. Habitat
+  const dead = { hex: '0101', atm: 6, hyd: 5, gg: false, biomass: 0, biomes: null };
+  ok('18 biomass 0: no land animals', !AN.fits({ habitat: ['open'] }, dead).ok);
+  ok('18 biomass 0: exotic still ok', AN.fits({ habitat: ['exoticAtm'] }, { ...dead, atm: 10 }).ok);
+  const vac = { hex: '0101', atm: 0, hyd: 0, gg: false, biomass: 0, biomes: null };
+  const vacNames = AN.BESTIARY.filter(c => AN.fits(c, vac).ok).map(c => c.name.toLowerCase());
+  ok('18 vacuum world offers shade and death-cloud', vacNames.some(n => n.includes('shade')) && vacNames.some(n => n.includes('death')), vacNames.join());
+
+  // 20. Jump sickness number
+  eq('20 2D 7, END 12, no PSI', C.jumpTN(7, 12, null).tn, 5);
+  eq('20 2D 7, END 3, PSI 11', C.jumpTN(7, 3, 11).tn, 9);
+
+  // 19 and 21: data in the in-memory store
+  const ch = { id: 'tc1', name: 'Tester', chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [], jumpTN: { tn: 6, roll: 6, endDM: 0, psiDM: 0 } };
+  const ch2 = { id: 'tc2', name: 'Old', chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [] };
+  await store.putMany('chars', [ch, ch2]);
+  const ship = { id: 'ts1', name: 'Test ship', crew: [{ role: 'Pilot', charId: 'tc1' }] };
+  const stamps = { entry: { year: 1105, day: 1, hour: 0 }, emergence: { year: 1105, day: 8, hour: 0 } };
+  const count = f => { const mark = rolls()[0]; f(); const r = rolls(); const i = mark ? r.indexOf(mark) : -1; return r.slice(0, i < 0 ? r.length : i).filter(x => /jump sickness (entry|emergence|Bad Jump pair)/.test(x.label)); };
+  setOpt('jumpSickness', true);
+  let rs = count(() => rollSickness(store.get('ships', 'ts1') || ship, { stamps, jumpId: 'j1' }));
+  ok('21 normal jump: 2 END + 2 INT vs TN', rs.filter(r => /END/.test(r.label)).length === 2 && rs.filter(r => /INT/.test(r.label)).length === 2 && rs.every(r => r.target === 6), rs.map(r => r.label).join(' | '));
+  rs = count(() => rollSickness(ship, { stamps, jumpId: 'j2', pair: 'bad' }));
+  ok('21 bad jump: 3 END + 3 INT', rs.filter(r => /END/.test(r.label)).length === 3 && rs.filter(r => /INT/.test(r.label)).length === 3, rs.length);
+  setOpt('jumpSickness', false);
+  rs = count(() => rollSickness(ship, { stamps, jumpId: 'j3' }));
+  ok('21 off: normal jump makes none', rs.length === 0, rs.length);
+  setOpt('jumpSickness', true);
+  // 20 (stored TN unchanged when END changes)
+  const s1 = store.get('chars', 'tc1'); s1.chars.END = 3; store.put('chars', s1, 0);
+  ok('20 stored TN unchanged', store.get('chars', 'tc1').jumpTN.tn === 6);
+  // 19 old data: a character without new fields gains none by loading
+  const old = store.get('chars', 'tc2');
+  ok('19 old character unchanged', JSON.stringify(Object.keys(old).filter(k => k !== 'updated').sort()) === JSON.stringify(['chars', 'id', 'name', 'skills']), Object.keys(old).join());
+} catch (e) { fail++; out.push('THROW ' + e.stack); }
+document.getElementById('o').textContent = `companion: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__result = { pass, fail, out };
+</script></body></html>

@@ -1,0 +1,253 @@
+import * as store from './store.js';
+import { SHIP_RANGES, SHIP_WEAPONS, CREW_ROLES } from './rules.js';
+import { rollExpr, nd, sum } from './dice.js';
+import { $, esc, sgn, cr, renderInto, setPath, openRoll, confirmBox, modal, diceHTML, logRoll, skillLevel } from './ui.js';
+import { now } from './campaign.js';
+import { effective } from './crew.js';
+import * as SX from './shipx.js';
+import * as C from './companion.js';
+import { opts } from './campaign.js';
+import { hazardToolsDialog } from './hazui.js';
+
+let wind = 'none';
+
+let current = null;
+let rangeIdx = 3;
+export const currentShipId = () => current || store.all('ships')[0]?.id;
+export const setCurrentShip = id => { current = id; };
+
+const BLANK = () => ({
+  name: 'New Ship', cls: 'Free Trader', type: 'A', tl: 12, tons: 200,
+  hull: { max: 80, cur: 80 }, armour: 2, thrust: 1, jump: 1, power: 60,
+  fuel: { max: 41, cur: 41 }, unrefined: false, streamlined: true, fuelProc: 0, maintMonths: 0,
+  computer: 'Computer/5', software: 'Manoeuvre/0, Jump Control/1, Library', sensors: { type: 'Civilian', dm: -2 },
+  weapons: [], crew: [{ role: 'Pilot', charId: '' }, { role: 'Astrogator', charId: '' }, { role: 'Engineer', charId: '' }],
+  staterooms: 10, lowBerths: 20, cargo: { cap: 81, lots: [] }, location: { hex: '' },
+  finance: { funds: 0, mortgage: 0, maintenance: 0, crewPay: 0, life: 0, other: 0 }, ledger: [], crits: '', notes: ''
+});
+
+export const cargoUsed = s => (s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0);
+const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
+const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
+
+export function render(root) {
+  const ships = store.all('ships').sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  if (!current || !store.get('ships', current)) current = ships[0]?.id || null;
+  const s = current && store.get('ships', current);
+  renderInto(root, `
+    <div class="toolbar">
+      <div class="chips" role="tablist" aria-label="Ships">${ships.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('')}</div>
+      <button class="primary" data-act="new">New ship</button>
+    </div>
+    ${s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
+}
+
+function sheet(s) {
+  const o = opts();
+  const chars = store.all('chars');
+  const loc = s.location?.hex ? store.get('systems', s.location.hex) : null;
+  const n = (k, label, attrs = '') => `<label>${label}<input id="s-${k.replace(/\./g, '-')}" data-k="${k}" type="number" inputmode="numeric" value="${esc(getv(s, k))}" ${attrs}></label>`;
+  const t = (k, label) => `<label>${label}<input id="s-${k.replace(/\./g, '-')}" data-k="${k}" value="${esc(getv(s, k))}"></label>`;
+  const used = cargoUsed(s);
+  const hullPct = s.hull?.max ? Math.max(0, Math.min(100, (s.hull.cur / s.hull.max) * 100)) : 0;
+  const fuelPct = s.fuel?.max ? Math.max(0, Math.min(100, (s.fuel.cur / s.fuel.max) * 100)) : 0;
+  const jumpFuel = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1));
+  return `
+  <article class="sheet">
+    <section class="card hero">
+      <div class="hero-main"><input class="name-input" id="s-name" data-k="name" value="${esc(s.name)}" aria-label="Ship name">
+        <div class="upp">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} tons · TL${esc(s.tl)}</div></div>
+      <div class="grid4">${t('cls', 'Class')}${t('type', 'Type')}${n('tons', 'Tons')}${n('tl', 'TL')}</div>
+      <p class="small">Location: <b>${loc ? esc(loc.name) + ' (' + esc(loc.hex) + ')' : s.location?.hex ? esc(s.location.hex) + ' (no system recorded' + (s.location.hex.includes(',') ? ', outside the mapped sector' : '') + ')' : 'not set'}${s.location?.body ? ' · at ' + esc(s.location.body) : ''}</b> <a href="#map">set on the map</a></p>
+      ${SX.jumpStateHTML(s)}
+    </section>
+
+    <section class="card">
+      <h3>Status</h3>
+      <div class="bars">
+        <div><div class="barlabel">Hull ${esc(s.hull?.cur)} / ${esc(s.hull?.max)}</div><div class="bar"><span style="width:${hullPct}%" class="${hullPct < 34 ? 'low' : ''}"></span></div></div>
+        <div><div class="barlabel">Fuel ${esc(s.fuel?.cur)} / ${esc(s.fuel?.max)} tons · Jump-${esc(s.jump)} uses ${jumpFuel}</div><div class="bar fuel"><span style="width:${fuelPct}%"></span></div></div>
+      </div>
+      <div class="grid4">${n('hull.cur', 'Hull now')}${n('hull.max', 'Hull max')}${n('armour', 'Armour')}${n('power', 'Power')}
+        ${n('thrust', 'Thrust (M-drive)')}${n('jump', 'Jump')}${n('fuel.cur', 'Fuel now')}${n('fuel.max', 'Fuel max')}</div>
+      <div class="row wrap">
+        <label class="check"><input type="checkbox" id="s-unrefined" data-k="unrefined" ${s.unrefined ? 'checked' : ''}> Unrefined fuel aboard</label>
+        <label class="check"><input type="checkbox" id="s-streamlined" data-k="streamlined" ${s.streamlined !== false ? 'checked' : ''}> Streamlined (can skim and land)</label>
+        <label class="inline">Fuel processor tons <input id="s-fuelProc" class="short" data-k="fuelProc" type="number" inputmode="numeric" min="0" value="${esc(s.fuelProc || 0)}"></label>
+        <label class="inline">Months behind on maintenance <input id="s-maint" class="short" data-k="maintMonths" type="number" inputmode="numeric" min="0" value="${esc(s.maintMonths || 0)}"></label>
+        <button data-act="burnjump">Jump: burn ${jumpFuel} tons</button>
+        <button class="ghost" data-act="refuel">Refuel to full</button>
+      </div>
+      <label>Critical hits and damage notes<textarea id="s-crits" data-k="crits" rows="2">${esc(s.crits)}</textarea></label>
+    </section>
+
+    <section class="card">
+      <h3>Ship actions <span class="hint">Rolls use the skills of whoever holds each crew station</span></h3>
+      ${SX.windSelect(wind)}
+      <div class="actions">
+        <button data-roll="init">Initiative<small>2D + Pilot + Thrust</small></button>
+        ${o.jumpVariance ? '<button data-sxjump="1">Jump<small>Plot, jump, variance and misjump (Companion p.140)</small></button>' : `<button data-roll="plot">Plot jump<small>Astrogation, Easy, −distance</small></button>
+        <button data-roll="jump">Jump<small>Engineer (J-drive), Easy</small></button>`}
+        <button data-roll="pilot">Manoeuvre<small>Pilot (Spacecraft)</small></button>
+        <button data-roll="sensors">Sensor scan<small>Electronics (Sensors)</small></button>
+        <button data-roll="repair">Repair<small>Mechanic / Engineer</small></button>
+        <button data-roll="scoop">Skim gas giant<small>Pilot, Difficult</small></button>
+        ${SX.landingButtons(s)}${o.hazards ? '<button data-act="hazards">Hazard tools<small>Decompression, vacuum…</small></button>' : ''}
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Weapons</h3>
+      <label class="inline">Range to target <select id="s-range">${SHIP_RANGES.map(([r, dm], i) => `<option value="${i}" ${i === rangeIdx ? 'selected' : ''}>${r} (${sgn(dm)})</option>`).join('')}</select></label>
+      ${(s.weapons || []).map((w, i) => `<div class="item-row sweapon">
+        <input id="s-w${i}-mount" data-k="weapons.${i}.mount" value="${esc(w.mount)}" placeholder="Mount" aria-label="Mount" class="short">
+        <select id="s-w${i}-name" data-k="weapons.${i}.name" aria-label="Weapon">${SHIP_WEAPONS.map(x => `<option ${x.name === w.name ? 'selected' : ''}>${x.name}</option>`).join('')}<option ${!SHIP_WEAPONS.some(x => x.name === w.name) ? 'selected' : ''}>Other</option></select>
+        <label class="short">Count<input id="s-w${i}-count" data-k="weapons.${i}.count" type="number" min="1" value="${esc(w.count || 1)}"></label>
+        <input id="s-w${i}-dmg" data-k="weapons.${i}.damage" value="${esc(w.damage)}" aria-label="Damage" class="short">
+        <select id="s-w${i}-gunner" data-k="weapons.${i}.gunner" aria-label="Gunner"><option value="">Gunner: none</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === w.gunner ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        ${o.law ? `<span class="small tag" title="Weapon category (Companion p.135)">Cat ${esc(w.cat ?? C.shipWeaponCat(w.name) ?? '?')}</span>` : ''}
+        <div class="row tight"><button class="primary" data-fire="${i}">Fire</button><button class="icon" data-del="weapons.${i}" aria-label="Remove weapon">✕</button></div>
+      </div>`).join('') || '<p class="muted">No weapons fitted.</p>'}
+      <button data-act="addweapon">Add weapon</button>
+    </section>
+
+    <div class="cols2">
+      <section class="card">
+        <h3>Crew stations</h3>
+        ${(s.crew || []).map((c, i) => `<div class="item-row crew">
+          <select id="s-c${i}-role" data-k="crew.${i}.role" aria-label="Role">${CREW_ROLES.map(r => `<option ${r === c.role ? 'selected' : ''}>${r}</option>`).join('')}</select>
+          <select id="s-c${i}-char" data-k="crew.${i}.charId" aria-label="Crew member"><option value="">Unassigned</option>${chars.map(x => `<option value="${esc(x.id)}" ${x.id === c.charId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+          <button class="icon" data-del="crew.${i}" aria-label="Remove station">✕</button></div>`).join('')}
+        <button data-act="addcrew">Add station</button>
+      </section>
+      <section class="card">
+        <h3>Systems</h3>
+        ${t('computer', 'Computer')}${t('software', 'Software')}
+        <div class="grid2">${t('sensors.type', 'Sensors')}${n('sensors.dm', 'Sensor DM')}${n('staterooms', 'Staterooms')}${n('lowBerths', 'Low berths')}</div>
+        ${SX.automationHTML(s)}
+      </section>
+    </div>
+
+    <section class="card">
+      <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used · ${Math.max(0, (s.cargo?.cap || 0) - used)} free</span></h3>
+      <div class="bar cargo"><span style="width:${s.cargo?.cap ? Math.min(100, used / s.cargo.cap * 100) : 0}%"></span></div>
+      ${n('cargo.cap', 'Cargo capacity (tons)')}
+      <table class="stack"><thead><tr><th>Goods</th><th>Tons</th><th>Paid / ton</th><th>Bought at</th><th></th></tr></thead><tbody>
+      ${(s.cargo?.lots || []).map((l, i) => `<tr><td><input id="s-l${i}-good" data-k="cargo.lots.${i}.good" value="${esc(l.good)}" aria-label="Goods"></td>
+        <td><input id="s-l${i}-tons" data-k="cargo.lots.${i}.tons" type="number" class="short" value="${esc(l.tons)}" aria-label="Tons"></td>
+        <td>${cr(l.paid)}</td><td>${esc(l.fromName || l.from || '')}</td>
+        <td><button class="icon" data-del="cargo.lots.${i}" aria-label="Remove lot">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Hold is empty. Buy speculative cargo in Trade, or add freight here.</td></tr>'}
+      </tbody></table>
+      <button data-act="addlot">Add cargo lot</button>
+    </section>
+
+    <section class="card">
+      <h3>Finances <span class="hint">Monthly costs ${cr(monthly(s.finance))}${SX.piracyMarkup(s) ? ` · maintenance here +${SX.piracyMarkup(s)}% (piracy): ${cr((+s.finance?.maintenance || 0) * (1 + SX.piracyMarkup(s) / 100))}` : ''}${o.transponder && s.finance?.mortgage ? ' · the mortgage goes into escrow' : ''}</span></h3>
+      <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
+      <div class="row wrap"><button data-act="paymonth">Pay one month (${cr(monthly(s.finance))})</button>
+        <input id="led-desc" placeholder="Ledger entry" aria-label="Ledger description"><input id="led-amt" type="number" inputmode="numeric" placeholder="+/- Cr" class="short" aria-label="Amount"><button data-act="ledger">Add entry</button></div>
+      <table class="stack"><thead><tr><th>When</th><th>Entry</th><th>Amount</th></tr></thead><tbody>
+      ${(s.ledger || []).slice(-12).reverse().map(l => `<tr><td>${esc(new Date(l.at).toLocaleDateString())}</td><td>${esc(l.desc)}</td><td class="${l.amount < 0 ? 'neg' : 'pos'}">${cr(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No entries yet.</td></tr>'}
+      </tbody></table>
+    </section>
+    ${SX.transponderHTML(s)}
+    <section class="card"><h3>Notes</h3><textarea id="s-notes" data-k="notes" rows="4" aria-label="Ship notes">${esc(s.notes)}</textarea></section>
+    <div class="row end"><button class="danger ghost" data-act="delete">Delete ship</button></div>
+  </article>`;
+}
+const getv = (o, k) => k.split('.').reduce((x, p) => (x == null ? '' : x[p]), o) ?? '';
+
+export function addLedger(s, desc, amount) {
+  s.ledger = s.ledger || []; s.ledger.push({ at: Date.now(), desc, amount: Math.round(amount) });
+  s.finance = s.finance || {}; s.finance.funds = Math.round((+s.finance.funds || 0) + amount);
+}
+
+export function bind(root, rerender) {
+  const sh = () => current && store.get('ships', current);
+  const save = (s, d) => store.put('ships', s, d);
+  root.addEventListener('input', e => {
+    const s0 = sh(); if (s0 && SX.inputAction(e.target, s0, save)) return;
+    const k = e.target.dataset.k; const s = sh(); if (!k || !s) return;
+    const v = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? (e.target.value === '' ? '' : +e.target.value) : e.target.value;
+    setPath(s, k, v); save(s, 700);
+  });
+  root.addEventListener('change', e => {
+    if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
+    if (e.target.id === 's-wind') { wind = e.target.value; return; }
+    const s = sh();
+    if (s && /^weapons\.\d+\.name$/.test(e.target.dataset.k || '')) {
+      const w = s.weapons[+e.target.dataset.k.split('.')[1]]; const d = SHIP_WEAPONS.find(x => x.name === w.name);
+      if (d) { w.damage = d.damage; w.dm = d.dm; w.range = d.range; save(s, 0); }
+    }
+    if (e.target.dataset.k) rerender();
+  });
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
+    const act = b.dataset.act; const s = sh();
+    if (act === 'new') { const x = save(BLANK(), 0); current = x.id; rerender(); return; }
+    if (!s) return;
+    if (b.dataset.sx) { await SX.action(b, s, save, rerender, wind); return; }
+    if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
+    if (act === 'hazards') { hazardToolsDialog(null); return; }
+    if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; rerender(); } return; }
+    if (act === 'addweapon') { (s.weapons = s.weapons || []).push({ mount: 'Turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2, range: 'Long', gunner: '' }); save(s, 0); rerender(); }
+    if (act === 'addcrew') { (s.crew = s.crew || []).push({ role: 'Gunner', charId: '' }); save(s, 0); rerender(); }
+    if (act === 'addlot') { s.cargo = s.cargo || { cap: 0, lots: [] }; s.cargo.lots.push({ good: 'Freight', tons: 10, paid: 0, from: s.location?.hex || '' }); save(s, 0); rerender(); }
+    if (b.dataset.del) { const parts = b.dataset.del.split('.'); const i = +parts.pop(); const arr = parts.reduce((o, k) => o[k], s); arr.splice(i, 1); save(s, 0); rerender(); }
+    if (act === 'burnjump') { const f = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1)); s.fuel.cur = Math.max(0, (+s.fuel.cur || 0) - f); save(s, 0); rerender(); }
+    if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -need * (s.unrefined ? 100 : 500) * (1 + mk / 100)); save(s, 0); rerender(); }
+    if (act === 'paymonth') { if (opts().transponder) SX.payMonth(s, monthly(s.finance), addLedger); else { const pm = SX.piracyMarkup(s); addLedger(s, `Monthly costs${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
+    if (act === 'ledger') { const d = $('#led-desc', root).value || 'Entry', a = +$('#led-amt', root).value || 0; if (a) { addLedger(s, d, a); save(s, 0); rerender(); } }
+    if (b.dataset.roll) shipRoll(s, b.dataset.roll);
+    if (b.dataset.fire) {
+      const w = s.weapons[+b.dataset.fire]; const g = w.gunner ? store.get('chars', w.gunner) : crewFor(s, 'Gunner');
+      const [rn, rdm] = SHIP_RANGES[rangeIdx];
+      const extra = [[`${rn} range`, rdm]]; if (w.dm) extra.push([w.name, w.dm]);
+      const dmg = w.count > 1 && /^\d*D/.test(w.damage || '') ? `${w.damage}+${(w.count - 1) * (parseInt(w.damage) || 1)}` : w.damage;
+      extra.push(...SX.autoExtra(s));
+      openRoll({ title: `${s.name}: fire ${w.name}${g ? ' (' + g.name + ')' : ''}`, ch: effective(g), skill: 'Gunner', spec: 'Turret', charKey: 'DEX', extra, damage: dmg, ship: true });
+    }
+  });
+}
+
+function shipRoll(s, kind) {
+  const P = crewFor(s, 'Pilot'), A = crewFor(s, 'Astrogator'), E = crewFor(s, 'Engineer'), S = crewFor(s, 'Sensor Operator') || A || P;
+  const name = s.name; const o = opts();
+  const au = SX.autoExtra(s);
+  if (kind === 'init') {
+    const pl = skillLevel(P, 'Pilot', 'Spacecraft').level; const d = nd(2); const tot = sum(d) + pl + (+s.thrust || 0);
+    modal(`${name}: initiative`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${tot}</div><div class="small muted">2D ${sum(d)} + Pilot ${sgn(pl)}${P ? ' (' + esc(P.name) + ')' : ' (no pilot assigned)'} + Thrust ${s.thrust || 0}. Add the Effect of a Tactics (naval) check if the captain makes one (Core p.165).</div></div></div>`);
+    logRoll({ label: `${name}: initiative`, total: tot, dice: d });
+  }
+  if (kind === 'plot') openRoll({ title: `${name}: plot jump-${s.jump}`, ch: effective(A), skill: 'Astrogation', charKey: 'EDU', difficulty: 4, extra: [[`Jump distance ${s.jump}`, -(+s.jump || 1)], ...au], ship: true });
+  if (kind === 'jump') {
+    const extra = [...au]; if (s.unrefined) extra.push(['Unrefined fuel', -2]); if (s.maintMonths) extra.push(['Maintenance overdue', -s.maintMonths]);
+    const m = openRoll({ title: `${name}: jump (failure = misjump)`, ch: effective(E), skill: 'Engineer', spec: 'J-drive', charKey: 'EDU', difficulty: 4, extra, ship: true,
+      after: r => {
+        const out = m.el.querySelector('#rf-out');
+        const dests = store.all('systems').filter(x => s.location?.hex && x.id !== s.location.hex);
+        const destSel = `<label class="inline">Destination <select id="ij-dest"><option value="">Not set</option>${dests.map(x => `<option value="${esc(x.id)}" ${x.id === s.plot?.dest ? 'selected' : ''}>${esc(x.id)} ${esc(x.name)}</option>`).join('')}</select></label>`;
+        const pax = '<label class="inline">Passengers <input id="ij-pax" class="short" type="number" min="0" value="0"></label>';
+        if (o.jumpSickness) out.insertAdjacentHTML('beforeend', `<div class="row wrap">${destSel}${pax}<button class="primary" id="ij-go">${r.success ? 'Roll entry sickness' : 'Misjump: roll entry sickness and the Bad Jump pair'}</button></div>`);
+        else if (!r.success) out.insertAdjacentHTML('beforeend', `<div class="row wrap">${pax}<button class="primary" id="ij-go">Misjump: roll the Bad Jump checks</button></div>`);
+        m.el.querySelector('#ij-go')?.addEventListener('click', ev => {
+          const fresh = store.get('ships', s.id); const id = Math.random().toString(36).slice(2, 9);
+          const pair = r.success ? null : 'bad'; const passengers = +m.el.querySelector('#ij-pax')?.value || 0;
+          const log = SX.rollSickness(fresh, { moments: o.jumpSickness ? ['entry'] : [], pair, stamps: { entry: now(), emergence: null }, jumpId: id, passengers });
+          if (o.jumpSickness) fresh.inJump = { id, at: now(), dest: m.el.querySelector('#ij-dest')?.value || '', pair: null, passengers };
+          SX.transponderLog(fresh, fresh.location?.hex, 'out');
+          store.put('ships', fresh, 0); ev.target.disabled = true;
+          out.insertAdjacentHTML('beforeend', `<ul class="small">${log.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${o.jumpSickness ? '<p class="small">Press Emergence on the Ship view when the ship leaves jump.</p>' : ''}`);
+        });
+      } });
+  }
+  if (kind === 'pilot') {
+    const sc = (s.shipConditions || []).filter(c => c.applies === 'takeoff');
+    openRoll({ title: `${name}: manoeuvre`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', extra: [...au, ...SX.windExtra(s, wind), ...sc.map(c => [c.note, c.dm])], ship: true,
+      after: () => { if (sc.length) { const f = store.get('ships', s.id); f.shipConditions = (f.shipConditions || []).filter(c => c.applies !== 'takeoff'); store.put('ships', f, 0); } } });
+  }
+  if (kind === 'sensors') openRoll({ title: `${name}: sensor scan`, ch: effective(S), skill: 'Electronics', spec: 'Sensors', charKey: 'INT', extra: [...(s.sensors?.dm ? [['Sensors', +s.sensors.dm]] : []), ...au], ship: true });
+  if (kind === 'repair') openRoll({ title: `${name}: repair`, ch: effective(E), skill: 'Mechanic', charKey: 'EDU', extra: au, ship: true });
+  if (kind === 'scoop') openRoll({ title: `${name}: skim fuel from a gas giant`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', difficulty: 10, extra: au, ship: true });
+}
