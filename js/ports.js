@@ -13,6 +13,7 @@ import { CRIMES } from './companion.js';
 export { TRADE_OPTIONS, PORT_OPTIONS, tradeOpts, setTradeOpt } from './tradeopts.js';
 import { tradeOpts } from './tradeopts.js';
 import { routeInfo } from './routes.js';
+import { unrepaired } from './damage.js';
 import { onXboat } from './xboat.js';
 
 // ---------- hex helpers ----------
@@ -222,7 +223,7 @@ export function inspection(ship) {
   return [
     ['Certificate valid', ['ok', 'soon'].includes(certState(ship).state)],
     ['Maintenance up to date', !(+ship.maintMonths > 0)],
-    ['No unrepaired critical hits', !(ship.crits || '').trim()],
+    ['No unrepaired critical hits', !unrepaired(ship)],
     ['Jump drive working', !ship.jdrive || ship.jdrive.state === 'ok'],
     ['Transponder not tampered with', !tp || !(tp.flags?.disconnect || tp.flags?.cracked || (id && id.real === false))],
   ];

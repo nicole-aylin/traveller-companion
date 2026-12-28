@@ -19,7 +19,7 @@ It adds five pieces of ***GURPS Traveller: Starports*** (index code `gports`), w
 
 - Main, Feeder and Minor route minimums now come from the computed routes when the `routes` option is on (built with spec 11, 2026-12-29).
 - The derived Xboat flag replaced the tick box when routes were built (2026-12-29, [03 The Xboat flag](03-sector-map-trade.md#the-xboat-flag)).
-- **Critical hits** in the Spot inspection read the ship's `crits` text until [13](13-ship-damage-repair.md) is built.
+- **Critical hits** in the Spot inspection now read the structured critical hits (built with spec 13, 2026-12-29: [02 Damage, repair and maintenance](02-crew-ship-dice.md#effects-on-other-features), D19).
 
 ## Open questions
 

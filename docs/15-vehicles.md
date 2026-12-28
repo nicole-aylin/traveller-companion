@@ -154,7 +154,7 @@ A **Collision** button: speed band at impact (both, for head-on), what was hit, 
 - **Hull repair:** in a facility with suitable maintenance capabilities, Average (8+) Mechanic, INT or EDU, 1D hours + 1 hour per point repaired, spare parts **Cr500 per point**. Logged in the owner's ledger (the carrying ship's, or a character's credits).
 - **Critical hit repair:** Average (8+) Mechanic, INT or EDU, 1D hours, DM − Severity. Success clears the location (as R-3 point 6 for ships). Destroyed weapons and equipment must be replaced at full cost.
 - **Failed repairs** spend the time but no money (as R-3 point 7; interpretation).
-- **Jury-rigging in a fight:** the book gives none for vehicles. The Repair dialog offers the ship rule (Average 8+ Mechanic, DM − Severity, lasting 1D hours; [13](13-ship-damage-repair.md) §2) as an option (interpretation).
+- **Jury-rigging in a fight:** the book gives none for vehicles. The Repair dialog offers the ship rule (Average 8+ Mechanic, DM − Severity, lasting 1D hours; [02 2.](02-crew-ship-dice.md#2-jury-rigging-the-repair-system-action-core-p172)) as an option (interpretation).
 - **Maintenance:** 0.5% of the vehicle's cost per month covers fuel and routine upkeep, except ammunition (VH p.3). A carried vehicle's maintenance is added to its ship's "Pay month" total as a separate line; others to a character's monthly costs. Every vehicle should spend a day in a well-equipped workshop each year (shown as a reminder, not enforced).
 
 ## 7. Sensors and detection (VH p.3)

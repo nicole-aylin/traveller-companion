@@ -1,13 +1,13 @@
 # 16. Space combat round tracker (specification)
 
-**Status: specification, not yet built.** Nothing in this document is in `app/js/` yet. It needs [13-ship-damage-repair.md](13-ship-damage-repair.md) (damage and critical hits) and works best with the campaign hour of [10](05-travel.md#02-shared-the-campaign-hour) §0.2. When it is built:
+**Status: specification, not yet built.** Nothing in this document is in `app/js/` yet. It needs ship damage and critical hits ([02 Damage, repair and maintenance](02-crew-ship-dice.md#damage-repair-and-maintenance), built 2026-12-29 from spec 13) and works best with the campaign hour of [10](05-travel.md#02-shared-the-campaign-hour) §0.2. When it is built:
 
 - move its sections into a new screen document for the Combat view;
 - add the `combats` record to [01-architecture.md](01-architecture.md#records);
 - move its interpretations into that document, marked "interpretation";
 - delete it here.
 
-This adds a **Combat** view that runs ship-to-ship combat round by round: detection, initiative, range bands between every pair of ships, Thrust allocation, attacks and reactions, missile salvoes in flight, the actions step, dogfights and boarding. It follows the **Core space combat rules** (Core p.164-175) with **High Guard** additions (HG; summarised in `campaign/MECHANICS.md` §6), and it writes damage to the player ship through the dialogs of [13](13-ship-damage-repair.md).
+This adds a **Combat** view that runs ship-to-ship combat round by round: detection, initiative, range bands between every pair of ships, Thrust allocation, attacks and reactions, missile salvoes in flight, the actions step, dogfights and boarding. It follows the **Core space combat rules** (Core p.164-175) with **High Guard** additions (HG; summarised in `campaign/MECHANICS.md` §6), and it writes damage to the player ship through the damage dialogs of [02](02-crew-ship-dice.md#damage-repair-and-maintenance).
 
 It closes open question 3 of [13-ship-damage-repair.md](13-ship-damage-repair.md#open-questions): leaks per round, "life support fails in 1D rounds" and jury-rig durations are now counted on the combat clock. Fleet battles (HG p.105-124) are left out.
 
@@ -66,7 +66,7 @@ The header shows the round, the elapsed time (6 minutes a round), the step, and 
 
 ### 3.1 Manoeuvre step (Core p.165-166)
 
-For each ship, the pilot allocates its **Thrust** (current Thrust: base, minus M-Drive critical effects from [13](13-ship-damage-repair.md) §1.4, plus 1 if an Overload Drive succeeded last round):
+For each ship, the pilot allocates its **Thrust** (current Thrust: base, minus M-Drive critical effects from [02 1.3](02-crew-ship-dice.md#13-critical-hit-effects-crit_effects-core-p170), plus 1 if an Overload Drive succeeded last round):
 
 - **Movement** against one or more opponents: each Thrust point is put towards closing or opening the range to a chosen ship.
 - **Combat manoeuvres**, 1 Thrust each, each at most once: **Aid gunners** (a Pilot check that starts a task chain for this ship's gunners this round), **Docking** (Pilot check; opposed, at DM−2 for the docking ship, if the other doesn't want it).
@@ -89,7 +89,7 @@ First, **salvoes arriving this round** (§4) attack, in initiative order of the 
 3. **Attack roll:** 2D + Gunner + DEX DM, with DMs filled in: range (Short +1, Long −2, Very Long −4, Distant −6), pulse laser +2, beam laser +4 (barbettes the same), target tons +1 per 1,000 (max +6), Fire Control or Advanced Fire Control (not both), sensor lock +2, Aid gunners chain DM, evasion, dogfight ±2, critical-hit DMs (Bridge, Sensors, Weapon), radiation DM on large ships (HG p.31), and the pilot's DM−2 if the pilot fires.
 4. **Damage:** dice + Effect + linked weapons (+1 per damage die per extra weapon) − armour (− Reflec +3 against lasers, − sand). **× damage multiple** (barbette 3, small bay 10, medium 20, large 100, spinal 1,000). **Angle Screens** (HG p.41) is offered for screens against the right weapons, after armour.
 5. **Ion weapons** (HG p.30) reduce Power instead (a timer until the target's next actions; D3 rounds on Effect 6+).
-6. **Apply:** opens the [13](13-ship-damage-repair.md) §1.1 Damage dialog for that ship with the damage, Effect and mount filled in, so critical hits, HG large-ship immunity and sustained damage are handled there. For an NPC ship the same dialog runs on the combat record.
+6. **Apply:** opens the [02 1.1](02-crew-ship-dice.md#11-the-damage-dialog-core-p168-169-hg-p27) Damage dialog for that ship with the damage, Effect and mount filled in, so critical hits, HG large-ship immunity and sustained damage are handled there. For an NPC ship the same dialog runs on the combat record.
 
 Missile racks and torpedo launchers create a **salvo** (§4) instead of rolling.
 
@@ -104,7 +104,7 @@ Each crew member makes one action for their duty. The tracker lists the actions 
 | Engineer | Offline System | Engineer (power), 1 round, EDU; frees Power from next round |
 | Engineer | Overload Drive | Difficult (10+) Engineer (m-drive), INT; +1 Thrust next round; Effect ≤ −6: M-Drive Severity 1; cumulative DM−2 |
 | Engineer | Overload Plant | Difficult (10+) Engineer (power), INT; +10% Power next round; Effect ≤ −6: Power Plant Severity 1; cumulative DM−2 |
-| Engineer | Repair System | [13](13-ship-damage-repair.md) §2 (jury-rig), including repair drones and Auto-Repair |
+| Engineer | Repair System | [02 2.](02-crew-ship-dice.md#2-jury-rigging-the-repair-system-action-core-p172) (jury-rig), including repair drones and Auto-Repair |
 | Gunner | Reload Turret | Turret can't attack this round |
 | Sensop | Sensor Lock | Electronics (sensors); DM+2 to this ship's attacks on that target until broken |
 | Sensop | Electronic Warfare | Opposed Electronics (comms) to jam, or (sensors) to break a lock; or against a salvo (§4) |
@@ -157,7 +157,7 @@ At Adjacent, after Docking or with a breaching tube, a ship's marines can start 
 ## Effects on other features
 
 - **Ship view:** a **Combat** button starts a combat with the current ship; the ship rolls table (Initiative, Fire weapon, Sensors) stays for quick one-off rolls.
-- **Ship damage** ([13](13-ship-damage-repair.md)): unchanged rules; the tracker calls its dialogs.
+- **Ship damage** ([02](02-crew-ship-dice.md#damage-repair-and-maintenance)): unchanged rules; the tracker calls its dialogs.
 - **Companion** ([10](10-companion-rules.md)): the jump action uses the jump sequence; transponder state feeds the detection DM (+6 when on); automation levels give the crew DMs for NPC ships.
 - **Sensors (HG)**: detection and stealth DMs are shared with the Ship view's Sensors roll.
 

@@ -1,0 +1,174 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><pre id=o>running</pre><div id=root hidden></div>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for ship damage, repair and maintenance (app/docs/02-crew-ship-dice.md, "Damage, repair and maintenance";
+// the "Tests to add" 1-10 of the former spec 13, plus checks of the effects, ports and inspection wiring)
+import * as store from '../js/store.js';
+import * as D from '../js/damage.js';
+import * as P from '../js/ports.js';
+import * as SHIP from '../js/ship.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+// forced dice: a queue of totals; '1Dn' picks are clamped to n; when empty, `def`
+const force = (q, def = 7) => D.setRoller(e => { const m = /^1D(\d+)$/.exec(e); const v = q.length ? q.shift() : def; return m ? Math.max(1, Math.min(+m[1], v)) : v; });
+const real = () => D.setRoller(null);
+const clock = (day, hour = 0) => store.put('meta', { id: 'travel', year: 1105, day, hour }, 0);
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, hull: { max: 80, cur: 80 }, armour: 2, thrust: 1, jump: 1, power: 60,
+  fuel: { max: 41, cur: 41 }, weapons: [{ mount: 'turret', name: 'Pulse Laser', count: 1 }, { mount: 'turret', name: 'Beam Laser', count: 1 }], crew: [], cargo: { cap: 80, lots: [] }, ledger: [], finance: { funds: 0 }, crits: '', maintMonths: 0, ...x });
+try {
+  await store.init({ local: true });
+  clock(10);
+  // 1. Severity
+  eq('1 Effect 6 → Severity 1', D.severityFor(6), 1); eq('1 Effect 9 → Severity 4', D.severityFor(9), 4);
+  // 2. Stacking
+  eq('2 Sev 2 on 3 → 4', D.stackSeverity(3, 2).sev, 4); eq('2 Sev 5 on 2 → 5', D.stackSeverity(2, 5).sev, 5); eq('2 at 6: extra', D.stackSeverity(6, 1), { sev: 6, extra: true });
+  { const s = ship({ critHits: [{ id: 'a', loc: 'Sensors', sev: 6, destroyed: [], source: 'combat' }] }); force([20]); D.hitLocation(s, 'Sensors', 1, 'combat', []); real();
+    eq('2 hit at 6 adds 6D damage', s.hull.cur, 60); eq('2 hit at 6 stays 6', D.hitAt(s, 'Sensors').sev, 6); }
+  { const s = ship(); D.hitLocation(s, 'Sensors', 3, 'combat', []); D.hitLocation(s, 'Sensors', 2, 'combat', []); eq('2 via hitLocation 3 then 2 → 4', D.hitAt(s, 'Sensors').sev, 4); eq('2 one record per location', D.hits(s).length, 1); }
+  // 3. Sustained damage
+  { const s = ship();
+    force([2, 12]); let log = D.applyDamage(s, { damage: 17 }); real();
+    eq('3 17 damage → two sustained hits', s.sustained, 2); eq('3 two records', D.hits(s).map(h => [h.loc, h.sev, h.source]), [['Sensors', 1, 'sustained'], ['Bridge', 1, 'sustained']]);
+    force([2]); log = D.applyDamage(s, { damage: 3 }); real(); eq('3 three more → none', s.sustained, 2); eq('3 still two records', D.hits(s).length, 2);
+    s.spares = 20; force([], 7); const hr = D.hullRepair(s, { points: 15, mod: 0 }); real();
+    eq('3 repaired to 75', s.hull.cur, 75); eq('3 sustained lowered', s.sustained, 0);
+    force([4]); D.applyDamage(s, { damage: 4 }); real(); eq('3 four damage → one again', s.sustained, 1); eq('3 hit at Fuel', D.hitAt(s, 'Fuel')?.sev, 1); }
+  // 4. High Guard
+  eq('4 3,000 t turret ignored', D.hgIgnores(3000, 'turret'), true); eq('4 3,000 t medium bay', D.hgIgnores(3000, 'medium bay'), false);
+  eq('4 200,000 t medium bay ignored', D.hgIgnores(200000, 'medium bay'), true); eq('4 200,000 t spinal', D.hgIgnores(200000, 'spinal'), false);
+  eq('4 12,000 t barbette ignored', D.hgIgnores(12000, 'barbette'), true); eq('4 12,000 t small bay ignored', D.hgIgnores(12000, 'small bay'), true); eq('4 1,000 t turret', D.hgIgnores(1000, 'turret'), false);
+  { const s = ship({ tons: 3000, hull: { max: 1200, cur: 1200 } }); force([2]); D.applyDamage(s, { damage: 10, effect: 7, mount: 'turret' }); real(); eq('4 turret on 3,000 t: no record', D.hits(s).length, 0);
+    force([2]); D.applyDamage(s, { damage: 10, effect: 7, mount: 'medium bay' }); real(); eq('4 medium bay on 3,000 t: Sensors 2', D.hitAt(s, 'Sensors')?.sev, 2); }
+  { const s = ship(); D.applyDamage(s, { damage: 0, effect: 8 }); eq('4 no damage past armour: no crit', D.hits(s).length, 0); D.applyDamage(s, { damage: 2, effect: 5, crit: true }); eq('4 Effect 5: no crit', D.hits(s).length, 0); }
+  // 5. Rerolls
+  { const s = ship({ jump: 0, weapons: [] }); force([5, 10, 5, 10, 8]); eq('5 forced 5,10 rerolled to M-Drive', D.rollLocation(s), 'M-Drive'); real();
+    let bad = 0; for (let i = 0; i < 400; i++) { const l = D.rollLocation(s); if (l === 'J-Drive' || l === 'Weapon') bad++; } eq('5 never J-Drive or Weapon', bad, 0);
+    const s2 = ship({ armour: 0 }); force([6, 7]); eq('5 Armour 0 rerolled (D1)', D.rollLocation(s2), 'Hull'); real(); }
+  // 6. Parts table
+  eq('6 Effect 4 Sev 1 → 0.6', D.partsFor(4, 1), 0.6); eq('6 Effect 2 Sev 3 → 1', D.partsFor(2, 3), 1); eq('6 Effect 8 Sev 1 → none', D.partsFor(8, 1), 0);
+  { const s = ship({ spares: 1 }); const h = D.hitLocation(s, 'M-Drive', 2, 'combat', []);
+    let r = D.repairResult(s, h, { success: true, effect: 4 }); eq('6 repair uses 0.8 t', [r.done, r.parts, s.spares], [true, 0.8, 0.2]); eq('6 location cleared', D.hits(s).length, 0);
+    const h2 = D.hitLocation(s, 'M-Drive', 2, 'combat', []); r = D.repairResult(s, h2, { success: true, effect: 1 }); eq('6 not enough parts: nothing used', [r.done, r.missing, s.spares, D.hits(s).length], [false, 0.8, 0.2, 1]);
+    r = D.repairResult(s, h2, { success: false, effect: -2 }); eq('6 failure: no parts', [r.done, s.spares], [false, 0.2]);
+    r = D.repairResult(s, h2, { success: true, effect: 1 }, { port: true }); eq('6 port repair uses no ship spares', [r.done, s.spares], [true, 0.2]); }
+  // 7. Hull repair
+  { const s = ship({ hull: { max: 80, cur: 70 }, spares: 2 }); force([7, 3, 7, 7, 7]); const r = D.hullRepair(s, { points: 5, mod: 0 }); real();
+    eq('7 stops after the second success', [r.restored, r.failures, r.hours, r.tons, s.spares, s.hull.cur], [2, 1, 3, 2, 0, 72]); ok('7 reason: spares', /spare/.test(r.stop), r.stop);
+    const s2 = ship({ hull: { max: 80, cur: 70 }, spares: 1 }); force([3]); const r2 = D.hullRepair(s2, { points: 1, mod: 0 }); real();
+    eq('7 a failure uses an hour and no parts', [r2.failures, r2.hours, s2.spares], [1, 2, 0]);
+    const w = ship({ hull: { max: 80, cur: 0 }, spares: 5 }); eq('7 wrecked: no repair', D.hullRepair(w, { points: 3 }).restored, 0); ok('7 wrecked flag', D.wrecked(w)); }
+  // 8. Maintenance
+  eq('8 MCr36.9405 → Cr3,078', D.maintFromCost(36.9405), 3078);
+  { const s = ship(); force([]); let r = D.maintenanceMonth(s, { skip: true }); real(); eq('8 skipping makes no roll', [r.roll, s.maintMonths], [null, 1]);
+    force([7, 9, 1]); r = D.maintenanceMonth(s, { skip: false }); real();
+    eq('8 1 behind rolls 2D+1', [r.roll.nat, r.roll.periods, r.roll.total, r.roll.hit], [7, 1, 8, true]);
+    eq('8 Poor Maintenance weapon hit', D.hits(s).map(h => [h.loc, h.sev, h.source]), [['Weapon', 1, 'maintenance']]); eq('8 paid: up to date', s.maintMonths, 0);
+    eq('8 weapon DM−1 state', D.weaponState(s, 0), 'dm');
+    s.maintMonths = 1; force([6]); r = D.maintenanceMonth(s, {}); real(); eq('8 2D 6+1 = 7: no hit', [r.roll.total, r.roll.hit, D.hits(s).length], [7, false, 1]);
+    const s2 = ship({ maintMonths: 2 }); force([8, 11, 3]); D.maintenanceMonth(s2, {}); real();
+    eq('8 power plant Sev 3 (D12)', D.hitAt(s2, 'Power Plant')?.sev, 3); eq('8 power −25%', D.effects(s2).power, 45); eq('8 1D damage', s2.hull.cur, 77);
+    const s3 = ship({ maintMonths: 1 }); force([9, 6, 2]); D.maintenanceMonth(s3, {}); real(); eq('8 drive: M-drive Sev 2', D.hitAt(s3, 'M-Drive')?.sev, 2); eq('8 Thrust −1', D.effects(s3).thrust, 0);
+    const s4 = ship({ maintMonths: 1 }); force([9, 3, 5]); D.maintenanceMonth(s4, {}); real(); eq('8 fuel leak: 50% of capacity', s4.fuel.cur, 20); eq('8 fuel recorded Sev 3 (D18)', D.hitAt(s4, 'Fuel')?.sev, 3);
+    const s5 = ship({ lastYard: { year: 1104, day: 1, hour: 0 } }); eq('8 yard overdue', D.yardState(s5).state, 'red'); force([7, 9, 1]); r = D.maintenanceMonth(s5, {}); real(); eq('8 overdue yard counts as a period (D10)', r.roll?.periods, 1);
+    eq('8 no yard record: not overdue (D20)', D.yardState(ship()).state, 'none'); }
+  // 9. Jury-rig
+  { clock(10, 0); const s = ship(); const h = D.hitLocation(s, 'Sensors', 1, 'combat', []);
+    eq('9 Sensors DM−2', D.rollExtra(s, 'sensors').map(x => x[1]), [-2]);
+    eq('9 DM −Severity', D.juryDM(h), -1); force([5]); D.juryResult(s, h, D.check(D.juryDM(h), 8)); real(); eq('9 failure counts the attempt', [h.tries, D.juryDM(h)], [1, 0]);
+    force([3]); D.juryResult(s, h, { success: true }); real();
+    eq('9 suspended', D.rollExtra(s, 'sensors'), []); ok('9 jury on', D.juryOn(h));
+    clock(10, 2); eq('9 still suspended at +2 h', D.rollExtra(s, 'sensors'), []);
+    clock(10, 3); eq('9 returns at +3 h', D.rollExtra(s, 'sensors').map(x => x[1]), [-2]);
+    eq('9 Hull, Armour, Cargo cannot be jury-rigged (D14)', ['Hull', 'Armour', 'Cargo'].map(l => D.canJury({ loc: l, sev: 1 })), [false, false, false]);
+    D.hitLocation(s, 'Sensors', 1, 'combat', []); eq('9 a new hit resets the attempts', D.hitAt(s, 'Sensors').tries, 0);
+    eq('9 drones: Engineer 1 or remote ops, lower', [D.droneLevel(3), D.droneLevel(0)], [1, 0]); }
+  // 10. Old data
+  { const old = { id: 'OLD1', name: 'Old Ship', cls: 'Free Trader', type: 'A', tl: 12, tons: 200, hull: { max: 80, cur: 80 }, armour: 2, thrust: 1, jump: 1, power: 60, fuel: { max: 41, cur: 41 },
+      weapons: [{ mount: 'Turret', name: 'Pulse Laser', count: 1, damage: '2D' }], crew: [], cargo: { cap: 81, lots: [] }, location: { hex: '' }, finance: { funds: 0 }, ledger: [], crits: 'Old damage notes', notes: '' };
+    store.put('ships', old, 0); SHIP.setCurrentShip('OLD1');
+    const root = document.getElementById('root'); SHIP.render(root); const html = root.innerHTML;
+    ok('10 crits shown as Damage notes', /Damage notes/.test(html) && html.includes('Old damage notes'));
+    ok('10 no critical hits', /No critical hits\./.test(html)); eq('10 no critHits', D.hits(store.get('ships', 'OLD1')), []);
+    ok('10 old mount kept selected', /<option value="turret" selected[^>]*>Turret/.test(html), 'mount select');
+    eq('10 inspection ignores the notes text', P.inspection(old).find(x => /critical/.test(x[0]))[1], true); }
+  // Effects and other wiring
+  { const s = ship(); force([2]); D.hitLocation(s, 'Armour', 3, 'combat', []); real(); eq('E armour −1D capped at armour', D.effects(s).armour, 0);
+    force([4]); D.hitLocation(s, 'J-Drive', 1, 'combat', []); real(); eq('E jump DM−2', D.rollExtra(s, 'jump').map(x => x[1]), [-2]);
+    D.hitLocation(s, 'J-Drive', 1, 'combat', []); ok('E jump refused at Sev 2', /disabled/.test(D.refusal(s, 'jump')));
+    force([], 1); D.hitLocation(s, 'J-Drive', 1, 'combat', []); real(); eq('E J-Drive Sev 3 destroyed', D.hitAt(s, 'J-Drive').destroyed, ['jump drive']); ok('E destroyed: no repair', !D.canRepair(D.hitAt(s, 'J-Drive')));
+    D.replaceItem(s, D.hitAt(s, 'J-Drive').id, 'jump drive'); eq('E replace clears (D15)', D.hitAt(s, 'J-Drive'), undefined);
+    D.hitLocation(s, 'Sensors', 3, 'combat', []); eq('E Sensors 3: out beyond Short', D.effects(s).sensorsMax, 'Short');
+    ok('E unrepaired: inspection fails', P.inspection(s).find(x => /critical/.test(x[0]))[1] === false);
+    const c = ship({ cargo: { cap: 80, lots: [{ good: 'A', tons: 10 }, { good: 'B', tons: 30 }] } }); force([3]); D.hitLocation(c, 'Cargo', 2, 'combat', []); real();
+    eq('E cargo 30% from the largest lot first (D3)', c.cargo.lots.map(l => l.tons), [10, 18]);
+    const bigS = ship({ tons: 8000, hull: { max: 3200, cur: 3200 }, cargo: { cap: 500, lots: [{ good: 'A', tons: 100 }] } }); D.hitLocation(bigS, 'Cargo', 2, 'combat', []); eq('E over 5,000 t: cargo left to the referee', bigS.cargo.lots[0].tons, 100);
+    const pp = ship(); force([8]); D.hitLocation(pp, 'Power Plant', 5, 'combat', []); real(); eq('E PP 5: Hull +1 → 1D damage', [D.hitAt(pp, 'Hull')?.sev, pp.hull.cur, D.effects(pp).power], [1, 72, 0]);
+    const ft = ship(); D.hitLocation(ft, 'Fuel', 4, 'combat', []); eq('E fuel tank destroyed: capacity 0, fuel lost (D16)', [D.effects(ft).fuelCap, ft.fuel.cur], [0, 0]);
+    eq('E cargo used includes spares (D8)', SHIP.cargoUsed({ cargo: { lots: [{ tons: 5 }] }, spares: 1.5 }), 6.5);
+    eq('E port bill', D.portBill({ tons: 0.6, hours: 5, weekly: 700 }), { parts: 60000, labour: 15000, berth: 100, days: 1, hours: 5, total: 75100 });
+    eq('E rush job', D.portBill({ tons: 0, hours: 30, rush: true, weekly: 0 }), { parts: 0, labour: 2000, berth: 0, days: 1, hours: 15, total: 2000 });
+    eq('E port classes', ['A', 'C', 'D', 'E'].map(D.portRepairs), ['all', 'all', 'hull', '']);
+    eq('E shipyards', [D.shipyardFits('A', 200000), D.shipyardFits('B', 200), D.shipyardFits('B', 50), D.shipyardFits('C', 50), D.shipyardFits('C', 200)], [true, true, false, true, false]);
+    eq('E Companion minor drive → J-Drive Sev 2 (D13)', D.companionDrive({ jdrive: { state: 'minor' } })?.sev, 2); eq('E major → 4', D.companionDrive({ jdrive: { state: 'major' } })?.sev, 4);
+    const w = ship(); D.applyDamage(w, { damage: 100 }); ok('E Hull 0 wrecked, no sustained loop', D.wrecked(w) && w.hull.cur === 0); }
+  // UI: the sheet card and dialogs, clicked through on the in-memory store
+  { const $ = q => document.querySelector(q); const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const set = (q, v) => { const el = $(q); el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const closeAll = () => document.querySelectorAll('.modal-wrap').forEach(x => x.remove());
+    clock(20, 0);
+    store.put('systems', { id: '0101', hex: '0101', name: 'Port', uwp: 'B564779-9' }, 0);
+    store.put('chars', { id: 'C1', name: 'Eng', chars: { STR: 7, DEX: 7, END: 7, INT: 9, EDU: 8, SOC: 7 }, skills: [{ name: 'Engineer', spec: 'J-drive', level: 2 }, { name: 'Mechanic', level: 1 }] }, 0);
+    const u = ship({ id: 'U1', name: 'UI Ship', crew: [{ role: 'Engineer', charId: 'C1' }], spares: 3, location: { hex: '0101' }, cost: 36.9405, finance: { funds: 1e6, maintenance: 0 } });
+    store.put('ships', u, 0); SHIP.setCurrentShip('U1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    const sh = () => store.get('ships', 'U1');
+    // Damage dialog: 17 damage, Effect 8 at Sensors, then two sustained hits at Sensors (forced 2s)
+    force([], 2); click(root.querySelector('[data-dm=damage]')); set('#dg-n', 17); set('#dg-e', 8); set('#dg-loc', 'Sensors');
+    ok('UI crit box ticks at Effect 6+', $('#dg-crit').checked); click($('#dg-go'));
+    eq('UI damage applied', [sh().hull.cur, sh().sustained, D.hitAt(sh(), 'Sensors')?.sev], [63, 2, 5]);
+    ok('UI damage log shown', /Critical hit: Sensors Severity 3/.test($('#dg-out').textContent), $('#dg-out').textContent); closeAll(); rr();
+    ok('UI card shows the effect', /Sensors out beyond Adjacent/.test(root.textContent));
+    ok('UI range list greyed', root.querySelector('#s-range option[value="1"]').disabled && !root.querySelector('#s-range option[value="0"]').disabled);
+    // jury-rig (forced success, 1D = 6 hours)
+    force([], 6); click(root.querySelector('[data-dm=jury]')); ok('UI jury DM shown', /Severity 5/.test($('#w-dm').textContent), $('#w-dm').textContent);
+    force([12], 6); click($('#jr-go')); ok('UI jury-rigged', D.juryOn(D.hitAt(sh(), 'Sensors'))); closeAll(); rr();
+    ok('UI jury tag', /jury-rigged until/.test(root.textContent));
+    // proper repair: 1D hours forced 3, 2D 12 → big Effect, no parts
+    force([3, 12], 7); click(root.querySelector('[data-dm=repair]')); click($('#rp-go'));
+    eq('UI Sensors repaired', D.hitAt(sh(), 'Sensors'), undefined); ok('UI repair advanced the clock 3 h', /Clock \+3 h/.test(JSON.stringify(JSON.parse(localStorage.getItem('trav-app:rolls') || '[]').slice(0, 8))));
+    closeAll(); rr();
+    // hull repair: two points, forced successes
+    force([], 9); click(root.querySelector('[data-dm=hull]')); set('#hr-n', 2); click($('#hr-go'));
+    eq('UI repair used 1 t (Effect 6 − Sev 5), hull +2 used 2 t', [sh().hull.cur, sh().spares], [65, 0]); closeAll(); rr();
+    // buy spares
+    click(root.querySelector('[data-dm=spares]')); set('#sp-t', 1.5); click($('#sp-go'));
+    eq('UI spares bought', [sh().spares, sh().ledger.at(-1).amount], [1.5, -150000]); rr();
+    // port repair of a J-Drive hit at a Class B port (the 1 damage also gives a sustained hit, forced to J-Drive: Sev 2)
+    force([10], 2); D.applyDamage(sh(), { damage: 1, effect: 6, loc: 'J-Drive' }); store.put('ships', sh(), 0); rr();
+    force([4, 12], 7); click(root.querySelector('[data-dm=repair]')); const on = $('#pr-on'); on.checked = true; on.dispatchEvent(new Event('change', { bubbles: true }));
+    set('#pr-berth', 700); ok('UI port mechanics picked', $('#w-ch').value === 'port'); click($('#rp-go'));
+    eq('UI port repair: J-Drive cleared, spares kept', [D.hitAt(sh(), 'J-Drive'), sh().spares], [undefined, 1.5]);
+    ok('UI port labour charged', sh().ledger.some(l => /Port labour/.test(l.desc) && l.amount === -10000) && sh().ledger.some(l => /Port spare parts: 0.4 tons/.test(l.desc) && l.amount === -40000), JSON.stringify(sh().ledger.slice(-3)));
+    ok('UI berthing charged', sh().ledger.some(l => /Berthing: 1 day/.test(l.desc) && l.amount === -100)); closeAll(); rr();
+    // maintenance: set from cost, then skip a month
+    click(root.querySelector('[data-dm=setmaint]')); eq('UI set from cost', sh().finance.maintenance, 3078); rr();
+    const funds = sh().finance.funds; root.querySelector('#s-skipmaint').checked = true; click(root.querySelector('[data-act=paymonth]'));
+    eq('UI skipped: 1 behind, nothing charged', [sh().maintMonths, sh().finance.funds], [1, funds]); rr();
+    force([7, 9, 1], 7); click(root.querySelector('[data-act=paymonth]'));
+    eq('UI paid while behind: roll and hit', [sh().maintMonths, D.hitAt(sh(), 'Weapon')?.source, sh().finance.funds], [0, 'maintenance', funds - 3078]); closeAll(); rr();
+    ok('UI weapon tag', /DM−1 \(critical hit\)/.test(root.textContent), JSON.stringify([D.weaponState(sh(), 0), D.hitAt(sh(), 'Weapon'), root.querySelector('.sweapon')?.textContent.replace(/\s+/g, ' ')]));
+    // the Repair ship action opens the chooser
+    click(root.querySelector('[data-roll=repair]')); ok('UI chooser', /Repair Weapon/.test(document.querySelector('.modal-wrap')?.textContent || '') && /Repair hull/.test(document.querySelector('.modal-wrap')?.textContent || '')); closeAll();
+    // yard visit
+    click(root.querySelector('[data-dm=yard]')); eq('UI annual maintenance recorded', sh().lastYard?.day, 20);
+    real(); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+real();
+document.getElementById('o').textContent = `ship-damage: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

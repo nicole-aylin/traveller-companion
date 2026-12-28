@@ -9,6 +9,7 @@ import { nd, sum, rollExpr } from './dice.js';
 import { $, esc, sgn, cr, modal, toast, logRoll, quickCheck, resultHTML, skillLevel, confirmBox, taskRoll, diceHTML } from './ui.js';
 import { opts, now, advance, addCondition, rollKinds, conditionDMs } from './campaign.js';
 import { stampStr, addHours } from './travel.js';
+import * as D from './damage.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
@@ -102,6 +103,7 @@ export function emergence(ship) {
 // ---------- the jump sequence (§1.1) ----------
 export async function jumpDialog(ship, { from = null } = {}) {
   const o = opts();
+  const noJump = D.refusal(ship, 'jump'); if (noJump) { toast(noJump); return; }
   if (ship.jdrive && ship.jdrive.state && ship.jdrive.state !== 'ok') { if (!(await confirmBox(`The jump drive state is "${ship.jdrive.state}"${ship.jdrive.note ? ': ' + ship.jdrive.note : ''}. Jump anyway?`, 'Jump anyway'))) return; }
   const here = ship.location?.hex;
   const J = +ship.jump || 1;
@@ -156,7 +158,7 @@ export async function jumpDialog(ship, { from = null } = {}) {
         if (!plotFresh(dest)) decayed = true;
         ea = ship.plot.ea; aOk = ship.plot.aOk ?? ea >= 0; lines.push(`Stored plot reused: Effect ${sgn(ea)}${decayed ? ' (decayed: it has passed its decay time)' : ''}`);
       } else { const r = doPlot(dest); ea = r.effect; aOk = r.success; lines.push(`Astrogation ${r.total} vs 4+: Effect ${sgn(ea)}`); }
-      const extra = []; if (ship.unrefined) extra.push(['unrefined fuel', -2]); if (ship.maintMonths) extra.push(['maintenance overdue', -ship.maintMonths]);
+      const extra = D.rollExtra(ship, 'jump'); if (ship.unrefined) extra.push(['unrefined fuel', -2]); if (ship.maintMonths) extra.push(['maintenance overdue', -ship.maintMonths]);
       const gw = C.JUMP_FROM[fromK].dm; if (gw) extra.push([C.JUMP_FROM[fromK].label, gw]);
       const ed = taskDM(E, 'Engineer', 'J-drive', 'EDU');
       const eTot = ed.dm + extra.reduce((s, [, v]) => s + v, 0) + autoDM(ship);
@@ -326,12 +328,12 @@ export function inputAction(el, s, save) {
   return false;
 }
 // Pay month with escrow (§4.3)
-export function payMonth(s, monthly, addLedger) {
+export function payMonth(s, monthly, addLedger, { skipMaint = false } = {}) {
   const f = s.finance = s.finance || {};
   const mort = +f.mortgage || 0; const others = monthly - mort;
-  const markup = piracyMarkup(s);
+  const markup = skipMaint ? 0 : piracyMarkup(s);
   const maint = (+f.maintenance || 0) * markup / 100;
-  addLedger(s, `Monthly costs (not the mortgage)${maint ? `, maintenance +${markup}% piracy` : ''}`, -(others + maint));
+  addLedger(s, `Monthly costs (not the mortgage)${skipMaint ? ', maintenance skipped' : ''}${maint ? `, maintenance +${markup}% piracy` : ''}`, -(others + maint));
   if (mort) {
     if ((+f.funds || 0) >= mort) { f.funds -= mort; f.escrow = (+f.escrow || 0) + mort; s.ledger.push({ at: Date.now(), desc: `Mortgage ${cr(mort)} into escrow`, amount: 0 }); }
     else { f.missed = (+f.missed || 0) + 1; s.ledger.push({ at: Date.now(), desc: `Mortgage missed (funds short); ${f.missed} months behind`, amount: 0 }); }

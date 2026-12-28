@@ -84,24 +84,189 @@ If no character is assigned, the roll is made as an unskilled average person (ch
 
 | Roll | Check |
 |---|---|
-| Initiative | 2D + Pilot (spacecraft) + Thrust. The captain may add the Effect of a Tactics (naval) check (Core p.165). |
+| Initiative | 2D + Pilot (spacecraft) + Thrust (effective Thrust, after M-Drive critical hits). The captain may add the Effect of a Tactics (naval) check (Core p.165). |
 | Plot jump | Astrogation (EDU), Easy 4+, DM −jump distance |
-| Jump | Engineer (j-drive) (EDU), Easy 4+. DM−2 for unrefined fuel and −1 per month of overdue maintenance. Failure is a misjump. |
-| Manoeuvre | Pilot (spacecraft) (DEX) |
-| Sensors | Electronics (sensors) (INT) + the sensor DM. Uses the Sensor Operator, or else the Astrogator or Pilot. |
-| Repair | Mechanic (EDU) |
-| Skim fuel | Pilot (spacecraft) (DEX), Difficult 10+ |
-| Fire weapon | Gunner (turret) (DEX) + range DM + weapon DM. Range DMs (Core p.168): Adjacent 0, Close 0, Short +1, Medium 0, Long −2, Very Long −4, Distant −6. Each extra weapon in the same mount adds +1 per damage die: two 2D weapons roll 2D+2, three roll 2D+4. |
+| Jump | Engineer (j-drive) (EDU), Easy 4+. DM−2 for unrefined fuel, −1 per month of overdue maintenance (Core p.157) and −2 for a J-Drive critical hit of Severity 1. Refused while the J-Drive hit is Severity 2 or more. Failure is a misjump. |
+| Manoeuvre | Pilot (spacecraft) (DEX). DM−1 for an M-Drive critical hit of Severity 1-4. |
+| Sensors | Electronics (sensors) (INT) + the sensor DM. Uses the Sensor Operator, or else the Astrogator or Pilot. DM−2 for a Sensors critical hit of Severity 1; refused at Severity 6. |
+| Repair | Opens a chooser: jury-rig a critical hit, repair a hit, or repair the hull ([Damage, repair and maintenance](#damage-repair-and-maintenance)). |
+| Skim fuel | Pilot (spacecraft) (DEX), Difficult 10+. DM−1 for an M-Drive critical hit of Severity 1-4. |
+| Fire weapon | Gunner (turret) (DEX) + range DM + weapon DM. Range DMs (Core p.168): Adjacent 0, Close 0, Short +1, Medium 0, Long −2, Very Long −4, Distant −6. Each extra weapon in the same mount adds +1 per damage die: two 2D weapons roll 2D+2, three roll 2D+4. DM−1 for a weapon a critical hit made faulty; a disabled or destroyed weapon can't fire, and range bands beyond a Sensors hit's limit are greyed out. |
 
-**Weapons** chosen from the Core ship weapon list fill in damage, DM and range automatically.
+**Weapons** chosen from the Core ship weapon list fill in damage, DM and range automatically. Each weapon's **mount** is a list: turret, barbette, small bay, medium bay, large bay or spinal mount. An older free-text mount loads lower-cased if it matches one of those, and otherwise stays as its own entry.
 
-**Cargo** is a list of lots: good, tons, price paid, origin. Freight lots can be added by hand. Speculative cargo is added by the Trade view. Used tonnage is the sum of the lots.
+**Cargo** is a list of lots: good, tons, price paid, origin. Freight lots can be added by hand. Speculative cargo is added by the Trade view. Used tonnage is the sum of the lots plus the spare parts aboard (`spares`, interpretation D8), and the Trade view's free space follows it.
 
 **Finances:**
 
 - Funds, mortgage, maintenance, crew pay, life support and other monthly costs.
-- "Pay month" logs the sum of the monthly costs.
+- "Pay month" logs the sum of the monthly costs. A tick box beside it, **Skip maintenance this month**, leaves maintenance (and any piracy markup on it) out. Every press also runs the maintenance step: see [6. Maintenance](#6-maintenance-core-p154-p183).
+- **Set from cost**, beside "Maintenance / month", fills it from the purchase price (`cost`).
 - The ledger records every purchase, sale, refuel and manual entry, and keeps funds up to date.
+
+## Damage, repair and maintenance
+
+Mongoose 2e Core with High Guard, built 2026-12-29 from spec 13 (`js/damage.js` for the rules, `js/damage-ui.js` for the card and dialogs). These are core rules, so there is no option switch. Interpretations D1-D13 are the confirmed ruling R-3 in `campaign/HOUSE_RULES.md`; D14-D28, added when it was built, are listed under [Interpretations](#ship-damage-and-repair) and are provisional (R-6). Each roll-log line that applies one says "interpretation".
+
+**The card.** "Damage and repair", under Status on the Ship view:
+
+- the buttons **Damage**, **Repair hull** (when Hull is below its maximum and the ship isn't wrecked) and **Buy spares**, and the count of Sustained hits taken;
+- an **In effect** line with what active hits change: effective Thrust, Power and Armour, fuel capacity 0, the sensor limit or DM, the control DM, the jump DM or refusal, leaks;
+- the **Critical hits** table: one row per location with Severity, effect, source, any destroyed items, "jury-rigged until …", the attempt count, and the buttons Jury-rig, Repair, Replace (one per destroyed item) and ✕ (remove the record without repairing it, a referee correction);
+- the fields spare parts (tons), workshops, Auto-Repair software (none, /1, /2), purchase price (MCr) and repair drones;
+- the annual shipyard maintenance line with **Annual maintenance done**;
+- **Damage notes**: the old free-text `crits` box, kept as notes.
+
+A ship at Hull 0 shows **Wrecked**: inoperable and beyond economic repair (Core p.168). The app doesn't delete it. Old ships load unchanged: their `crits` text shows as Damage notes and they have no `critHits`.
+
+**Time.** Repairs advance the campaign clock by the hours taken ([05 §0.2](05-travel.md#02-shared-the-campaign-hour)), with an "Advance the clock" tick box, on by default. A jury-rig takes one combat round and doesn't move the clock; it lasts 1D hours of clock time.
+
+**Who rolls.** Every repair dialog has a Who list (the ship's crew, the Engineer by default, or nobody: unskilled), the skills the book allows and the characteristics it allows. It shows each DM: skill, characteristic, active conditions, and the dialog's own DMs. Engineer uses the speciality that matches the location (M-drive, J-drive, Power for the power plant, Life Support for Crew), and otherwise the best one (D28). All dice go through a roller tests can force (`setRoller`).
+
+### 1. Recording damage
+
+#### 1.1 The Damage dialog (Core p.168-169; HG p.27)
+
+1. **Damage after armour** comes off `hull.cur`, never below 0.
+2. **Attack Effect.** Typing 6 or more ticks **Critical hit**. A critical hit needs Effect 6+ and damage past the armour (Core p.168). **Severity** = Effect − 5 (Core p.169).
+3. **High Guard, large ships** (HG p.27). On a ship over 2,000 tons the dialog asks the attacking weapon's mount, and ignores the critical hit when:
+   - the target is over 2,000 tons and the weapon is a turret or barbette;
+   - over 10,000 tons, and the weapon is anything but a medium bay, large bay or spinal mount;
+   - over 100,000 tons, and the weapon is anything but a large bay or spinal mount.
+
+   Spinal mounts always cause critical hits. "Not known" applies the hit.
+4. **Location** (`CRIT_LOCATION`, Core p.169): rolled on 2D, or picked for a called shot (DM−2 to the attack at Short range or closer, Core p.169). A location the ship doesn't have is rerolled and can't be picked: Weapon with no weapons, J-Drive with `jump` 0, Cargo with `cargo.cap` 0, Armour with `armour` 0 (D1).
+5. **Stacking** (`stackSeverity`, Core p.169). A hit on a location that already has one sets its Severity to the higher of the new Severity and the old + 1, never above 6. A location at 6 takes **6D extra damage**, ignoring armour, and stays at 6. A new hit ends any jury-rig there and resets the attempt count (D23).
+6. **Apply** applies what the app tracks (§1.3), runs the Sustained check (§1.2), and writes every step to the roll log and the dialog.
+
+#### 1.2 Sustained damage (Core p.169)
+
+Each time total damage reaches another 10% of the starting Hull (`hull.max`), the ship takes a Severity 1 hit at a random location, stacking as above. This applies to ships of every size (HG p.27).
+
+```
+thresholds = floor( (hull.max − hull.cur) × 10 / hull.max )
+```
+
+While `thresholds` > `sustained`, the app adds one to `sustained` and rolls a hit. Hits that cause damage can set off more. Hull repair lowers `sustained` to the current `thresholds`, so a repaired ship can take those hits again (D2). Nothing more is rolled once the ship is wrecked.
+
+#### 1.3 Critical hit effects (`CRIT_EFFECTS`, Core p.170)
+
+The table is paraphrased in `CRIT_EFFECTS`. "Hull Severity +1" (or +1D) raises the Hull location's Severity by that much and applies the Hull effect for the new Severity: that many D of damage, ignoring armour. A Hull location already at 6 takes 6D instead (D26).
+
+**One-off effects** happen when a Severity is reached: damage, fuel lost, cargo lost, armour lost, weapons hit. Only the new Severity's effect applies, not those of any Severity skipped. **Ongoing effects** follow the current Severity: a higher Severity's effect replaces a lower one, it doesn't add to it (D17).
+
+| Location | What the app applies |
+|---|---|
+| Sensors | Sev 1: DM−2 on the Sensors roll. Sev 2-5: out beyond Medium, Short, Close, Adjacent; the Fire weapon range list greys out the bands beyond. Sev 6: the Sensors roll is refused |
+| Power Plant | Effective Power: −10% at Sev 1-2, −50% at 3, 0 at 4-6 |
+| Fuel | Sev 1-2: the leak is shown; the user takes the fuel off. Sev 3: 1D × 10% of `fuel.cur` lost. Sev 4+: tank destroyed, the fuel in it lost (D16), capacity shown as 0 |
+| Weapon | Sev 1: a random weapon DM−1 on its Fire roll. Sev 2: a random weapon disabled. Sev 3: one destroyed; 4: one explodes; 5: D3; 6: 1D. Disabled and destroyed weapons can't fire. Weapons are picked from those not already destroyed and named in the record by position and name; if that weapon is later removed or renamed, the hit stops applying to it |
+| Armour | −1, −D3, −1D, −1D, −2D, −2D, never below 0; shown as effective Armour |
+| Hull | 1D to 6D damage at once |
+| M-Drive | Sev 1-4: DM−1 on Manoeuvre and Skim fuel. Sev 2-4: Thrust −1. Sev 5-6: Thrust 0. Initiative uses effective Thrust |
+| Cargo | 10%, 1D × 10%, 2D × 10%, then all of the cargo lots, taken from the largest lots first (D3), with a ledger note. Spare parts aren't counted or lost (D25) |
+| J-Drive | Sev 1: DM−2 on the Jump roll. Sev 2: disabled. Sev 3+: destroyed. The Jump roll, and the Companion jump sequence, are refused at Sev 2+ |
+| Crew | The dice are rolled (occupants hit, hours or rounds until life support fails) and shown as text; the referee applies them |
+| Bridge | Text, with the occupant's 1D × 1D damage rolled. A destroyed bridge station (Sev 4, 6) and the computer (Sev 5) are recorded as destroyed |
+
+**Ships over 5,000 tons** (HG p.27). Cargo and Weapon hits show High Guard's Cargo and Weapons Severity table (2D% disabled; D3 × 10% disabled; 1D × 10% destroyed; all remaining destroyed; and Hull +1 at 5-6), and Crew hits its Crew table (1% to 25% of the crew lost, with DMs and life support failure). The app shows the text and doesn't remove cargo or pick weapons; Hull +1 still applies (D24).
+
+**Jury-rigged hits** don't apply their effects until `jury.until` passes. Destroyed items always count.
+
+#### 1.4 Critical hit records
+
+```
+critHits: [ { id, loc, sev, at, source: 'combat' | 'sustained' | 'maintenance', jury: null | { until }, tries,
+              destroyed: [ 'fuel tank' | 'jump drive' | 'bridge station' | 'computer' | 'weapon N' ],
+              weapons: [ { i, name, state: 'dm' | 'disabled' | 'destroyed' } ], armourLoss, note } ]
+```
+
+One record per location; stacking changes `sev` and `source` on it. `tries` counts jury-rig attempts on it.
+
+### 2. Jury-rigging: the Repair System action (Core p.172)
+
+- **Check:** Engineer, Average 8+, INT or EDU, 1 round. DM −Severity, and DM+1 for each earlier attempt on the same hit (`tries`).
+- **Success:** the effects stop for **1D hours**. The count resets.
+- **Limits** (`canJury`): only the effects of critical hits can be jury-rigged. Not Hull, Armour or Cargo hits, fuel already lost (Fuel Sev 3+), a destroyed jump drive (Sev 3+) or computer (Bridge Sev 5) (D14). A Weapon hit can be while any weapon it hit isn't destroyed. These need the ship out of combat (§3, §4).
+- **Repair drones** (Core p.160; HG p.54). With `repairDrones` on, the Skill list offers the drones: a Traveller with Electronics (remote ops) makes the attempt, with an Engineer level of 1 or their Electronics (remote ops) level, whichever is lower. Under High Guard that is an extra Repair System action; the dialog says so.
+- **Auto-Repair** (Core p.161, with repair drones). Level 1 or 2 is offered as a DM of 0 up to the level; the rest is shown as extra attempts this round, made by pressing Roll again.
+
+### 3. Proper repair of a critical hit (Core p.159)
+
+- **Check:** Engineer or Mechanic, Average 8+ (D4), EDU or INT, **1D hours**.
+- **Workshop** (HG p.63): DM+2 on Mechanic when `workshops` is 1 or more.
+- **Spare parts** (`CRIT_REPAIR_PARTS`): looked up by Effect − Severity, with 0 or less read as 1 (D5): 1 or less 1 ton, 2 0.8, 3 0.6, 4 0.4, 5 0.2, 6+ none.
+- **Success with enough `spares`:** the parts are used and the whole location is cleared (D6).
+- **Success without enough parts:** the dialog says how many tons are missing and nothing is used (D7).
+- **Failure:** the hours pass, no parts are used and the hit stays (D7).
+- **Destroyed items** can't be repaired with spare parts (Core p.159). **Replace** asks the cost, which the referee enters, writes a ledger entry and removes the item. Replacing the last destroyed item at a location clears the hit (D15). It warns when the port has no shipyard for the ship's size (§5.2).
+- **The Companion's drive damage** (`jdrive` "minor" or "major", [05 §1.5](05-travel.md)) shows as a row and is repaired here as a J-Drive hit of Severity 2 or 4 (D13). Success sets the drive state to OK.
+
+### 4. Hull repair (Core p.159)
+
+- **Each Hull point:** Mechanic, Routine 6+, INT or EDU, **1 hour** and **1 ton** of spare parts. Workshop DM+2 applies.
+- **The dialog** asks how many points to try, with **Roll one point** and **Roll them all**. It rolls them one at a time and stops when the points are done, the hull is full or the spares run out, and reports points restored, failures, hours and tons.
+- **A failure** costs the hour but no parts (D7).
+- Restored points raise `hull.cur` and may lower `sustained` (§1.2).
+- **A wrecked ship** (Hull 0) can't be repaired (Core p.168).
+
+### 5. Spare parts and starports
+
+#### 5.1 Spare parts (Core p.159)
+
+- **Cr100,000 a ton.** Buy spares takes the tons and writes the ledger entry.
+- **Storage:** spares take cargo space (D8).
+- **Where:** Class A-C ports have Repair facilities and plenty of parts (Core p.258). Elsewhere the dialog warns but still allows it.
+
+#### 5.2 Starport repairs (Core p.257-258)
+
+- **Class A, B and C** (Repair): any damage and critical hit. **Class D** (Limited Repair): Hull only. **Class E and X:** none. The port box in each repair dialog says what the port can't do instead of offering it.
+- **Shipyards** replace destroyed items: Class A for all ships, Class B for spacecraft of 100-5,000 tons, Class C for small craft under 100 tons.
+- **Port repairs** (house rule R-3.9). Ticking "Use the port's mechanics" picks them in the Who list. They roll Mechanic 2, with no characteristic DM and no workshop DM (D27), and the parts come from the port, not the ship's spares. The bill (`portBill`) is written to the ledger as separate entries:
+  - parts at Cr100,000 a ton;
+  - labour, 25% of the parts cost, minimum Cr1,000, editable;
+  - berthing for each day the work takes (days = hours ÷ 24, rounded up, at least 1). Core gives berthing as a **weekly** fee (p.258), so a day costs the weekly fee ÷ 7 (D21). The fee is typed in, or rolled (1D × Cr1,000, 500, 100 or 10 by class) and kept on the system record as `berthing`, since the book says to roll it once per port.
+  - **Rush job:** labour doubled, time halved (rounded up).
+  - A failed attempt costs the time, the berthing and the minimum labour, and no parts (D22).
+
+### 6. Maintenance (Core p.154, p.183)
+
+#### 6.1 Monthly cost
+
+```
+maintenance per month = purchase price / 12,000      (0.1% a year ÷ 12, Core p.154; carried craft left out, Core p.183)
+```
+
+**Set from cost** fills `finance.maintenance` from `cost` (MCr). The Core free trader, MCr36.9405, gives Cr3,078 (`maintFromCost`).
+
+#### 6.2 Annual shipyard maintenance
+
+- Once a year at a shipyard (Core p.154). **Annual maintenance done** sets `lastYard` to now, after a warning when the ship isn't at a Class A-C port.
+- The line shows the date: amber after 11 months, red after 12. A ship with no visit recorded shows "No yard visit recorded" and isn't overdue (D20).
+- An overdue visit counts as one skipped period for the Poor Maintenance roll until it is done (D10).
+
+#### 6.3 Skipped maintenance and the Poor Maintenance table (`POOR_MAINT`, Core p.154)
+
+Each **Pay one month** press:
+
+1. **The roll.** Periods behind = `maintMonths` + 1 if the yard visit is overdue. With 1 or more, the app rolls 2D + periods; on **8+** the ship takes a Poor Maintenance hit, shown in a dialog and the roll log. An overdue yard visit alone is enough for the roll (D20).
+2. **Pay or skip.** Skipping adds 1 to `maintMonths` and charges no maintenance. Paying sets `maintMonths` to 0 and charges only this month (D11).
+
+| 2D | Result | Recorded as (D12, D18) |
+|---|---|---|
+| 2-4 | Fuel leak: lose 1D × 10% of fuel capacity | Fuel Severity 3 (D18), without the Sev 3 loss |
+| 5-7 | Drive damaged. 1D: 1-3 M-drive (Thrust −1, Pilot DM−1); 4-6 J-drive disabled | M-Drive Severity 2 or J-Drive Severity 2 |
+| 8-9 | Weapon faulty: a random weapon DM−1 | Weapon Severity 1 |
+| 10-12 | Power plant: Power −25%, 1D damage ignoring armour, all crew 2D × 10 rads a week | Power Plant Severity 3, shown as −25% while its last hit was Poor Maintenance |
+
+Records have `source: 'maintenance'` and stack like any hit, so §2-§4 repair them. The radiation is shown on each crew member as a condition with no DM ("Radiation leak aboard …"), removed when the power plant hit is repaired or cleared. The app doesn't track rads. The Jump roll keeps its DM−1 per month behind (Core p.157).
+
+### Effects on other features
+
+- **Ship rolls:** see the table above. The Companion jump sequence ([05 §1.1](05-travel.md)) takes the same J-Drive DM and refusal.
+- **Finances:** Buy spares, Replace, the port bill and Pay one month write ledger entries.
+- **Cargo:** used tonnage includes `spares`; Cargo hits remove tonnage from lots.
+- **Spot inspection** ([Starports, 3](#3-ship-certification)): any critical hit record counts as unrepaired, jury-rigged or not (D19). The Damage notes text no longer counts.
 
 ## Companion rules: crew and ship
 
@@ -654,7 +819,7 @@ Starports p.29. Ship view. Option `certification`.
 - **Spot inspections.** Inspectors can check any Imperial-registered ship at any time, though they rarely do unless something draws their attention. The book gives no odds, so the app doesn't roll for them. A "Spot inspection" button runs a compliance list for the referee:
   - the certificate is valid;
   - maintenance isn't overdue (`maintMonths` 0);
-  - there are no unrepaired critical hits (`crits` empty);
+  - there are no unrepaired critical hits: no `critHits` records, jury-rigged ones included ([Damage, repair and maintenance](#effects-on-other-features), D19);
   - the jump drive state is `ok` (Companion §1.5, when on);
   - the transponder isn't tampered (Companion §4, when on).
 
@@ -699,6 +864,39 @@ Posting bail and hiring an advocate cuts one day of detention per point of Effec
 - *Built:* an **Arrest and detention** button on the Wanted card (shown when the Companion `law` option is on as well). The advocate can be any character or a hired NPC (skill and EDU DM typed in). A record marked `reported` counts as wanted on every Imperial world (§5) for the map badge and the system panel.
 
 ## Interpretations
+
+### Ship damage and repair
+
+D1-D13 came with spec 13 and were confirmed by the user: they are the ruling R-3 in `campaign/HOUSE_RULES.md`. D14-D28 were added when it was built (2026-12-29) and are provisional, under R-6.
+
+D1. **Armour 0** counts as a location the ship doesn't have, so it is rerolled (§1.1).
+D2. **Sustained hits come back** after hull repair lowers the damage below a threshold (§1.2).
+D3. **Cargo losses** are taken from the largest lots first (§1.3).
+D4. **Proper repair difficulty** is Average 8+, as for the Repair System action (§3).
+D5. **Parts lookup** uses Effect − Severity, with 0 or less read as 1 (§3).
+D6. **A proper repair clears the whole location** (§3).
+D7. **No parts are used** on a failed repair, a repair without enough parts, or a failed hull point (§3, §4).
+D8. **Spares take cargo space** (§5.1).
+D9. **Port mechanics** roll Mechanic 2; labour is 25% of the parts cost, minimum Cr1,000, plus berthing for the days taken; a rush job doubles labour and halves the time (house rule) (§5.2).
+D10. **An overdue yard visit** counts as a skipped period for the Poor Maintenance roll (§6.2).
+D11. **Paying maintenance clears arrears** without charging the missed months (§6.3).
+D12. **Poor Maintenance results** are recorded as critical hits: M-drive Severity 2, J-drive 2, Weapon 1, Power Plant 3 (§6.3).
+D13. **Companion drive damage** is repaired as a J-Drive hit of Severity 2 (minor) or 4 (major) (§3).
+D14. **What can be jury-rigged:** not Hull, Armour or Cargo hits (their effects are losses, not malfunctions), fuel already lost (Fuel Sev 3+), a destroyed jump drive (J-Drive Sev 3+) or a destroyed computer (Bridge Sev 5) (§2).
+D15. **Replacing the last destroyed item** at a location clears the whole hit (§3).
+D16. **A destroyed fuel tank** loses the fuel in it: `fuel.cur` goes to 0 (§1.3).
+D17. **Ongoing effects follow the current Severity** and don't add up: Power −10% at Severity 1 and 2, Thrust −1 at 2-4. One-off effects (damage, fuel, cargo, armour, weapons) happen once for each Severity reached; a Severity skipped by stacking gives none (§1.3).
+D18. **A Poor Maintenance fuel leak** is recorded as a Fuel hit of Severity 3 (the Core Severity that loses a share of the fuel), so it is repaired like the other four results (§6.3).
+D19. **The Spot inspection** counts every critical hit record, jury-rigged or not, as unrepaired; the Damage notes text doesn't count (Effects on other features).
+D20. **No yard visit recorded** means not overdue, so old ships don't start rolling. An overdue yard visit with no months skipped still triggers the roll, at 2D+1 (§6.2, §6.3).
+D21. **Berthing for port repairs** is the weekly fee (Core p.258) ÷ 7 per day taken; R-3.9 speaks of a daily fee, which the book doesn't have (§5.2).
+D22. **A failed port repair** costs the time, the berthing and the minimum labour (Cr1,000), and no parts (§5.2).
+D23. **A new hit on a jury-rigged location** ends the jury-rig and resets the attempt count (§1.1; Core p.172 says the engineer starts again).
+D24. **Ships over 5,000 tons:** Cargo, Weapon and Crew hits use High Guard's tables as text; the app removes no cargo and picks no weapons, but applies Hull +1 (§1.3).
+D25. **Cargo hits** take their share of the cargo lots only; spare parts aren't counted or lost (§1.3).
+D26. **A Hull Severity increase** on a Hull location already at 6 does 6D, as for stacking (§1.3).
+D27. **Port mechanics** add no characteristic DM and no workshop DM: Mechanic 2 is the whole DM (§5.2).
+D28. **Engineer speciality** for a repair is the one matching the location (M-drive, J-drive, Power, Life Support for Crew); other locations use the best speciality (§1).
 
 ### Companion rules
 

@@ -1317,7 +1317,7 @@ When a lot is damaged, the terms of shipping say whose loss it is:
 - **Particular average:** cargo damaged directly by an emergency is its owner's loss.
 - **General average:** cargo lost to save the ship (jettisoned, or flooded to put out a fire) is shared by every owner with cargo aboard, in proportion to its value.
 
-This settles who pays for SoG trouble results (§4.3) and ship damage (`crits`) that hit freight. The app offers the split as a calculation; the referee confirms.
+This settles who pays for SoG trouble results (§4.3) and ship damage (Cargo critical hits, [02](02-crew-ship-dice.md#damage-repair-and-maintenance)) that hit freight. The app offers the split as a calculation; the referee confirms.
 
 #### 11.6 Crew, shares and working passage (FT p.70-71)
 

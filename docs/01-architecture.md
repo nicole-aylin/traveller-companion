@@ -86,15 +86,20 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   hull: { max, cur }, armour, thrust, jump, power,
   fuel: { max, cur }, unrefined: false, streamlined: true, fuelProc: 0, maintMonths: 0,
   computer, software, sensors: { type, dm },
-  weapons: [ { mount, name, count, damage, dm, range, gunner } ],
+  weapons: [ { mount: 'turret' | 'barbette' | 'small bay' | 'medium bay' | 'large bay' | 'spinal', name, count, damage, dm, range, gunner } ],
   crew: [ { role, charId } ], staterooms, lowBerths,
   cargo: { cap, lots: [ { good, tons, paid, from, fromName, at } ] },
   location: { hex },
   finance: { funds, mortgage, maintenance, crewPay, life, other },
-  ledger: [ { at, desc, amount } ], crits, notes }
+  ledger: [ { at, desc, amount } ], crits, notes,
+  // damage, repair and maintenance (02 "Damage, repair and maintenance"); all optional, empty on old ships
+  cost, spares, workshops, repairDrones, autoRepair, lastYard,
+  sustained, critHits: [ { id, loc, sev, at, source, jury: { until } | null, tries, destroyed: [], weapons: [ { i, name, state } ], armourLoss, note } ] }
 ```
 - `streamlined` and `fuelProc` (tons of fuel processor) are used by the refuelling options in the travel panel.
 - Adding a ledger entry also adds its amount to `finance.funds`.
+- `crits` is free text, shown as "Damage notes". Before ship damage was built it was the only damage record; it is now notes only.
+- Damage fields: `cost` purchase price in MCr (empty: unknown), `spares` tons of spare parts aboard (they count as cargo), `workshops` (HG p.63), `repairDrones` (boolean), `autoRepair` 0-2, `lastYard` campaign stamp of the last annual shipyard maintenance, `sustained` how many 10% thresholds have given a Sustained hit, `critHits` one record per hit location. `maintMonths` and `hull` are as before. A mount typed before the list existed loads lower-cased if it matches one, else as its own text.
 - The "current ship" is the one picked in this session, or else the first ship.
 
 ### System (`systems`)
@@ -105,6 +110,7 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   wbh: <full WBH system object, present only if made or detailed in the wizard> }
 ```
 `pbg` is Population multiplier, Planetoid belts, Gas giants (one digit each). `stars` is a TravellerMap-style stellar string.
+`berthing` (optional, Cr a week) is the starport's berthing fee, rolled once per port as Core p.258 says, or typed in; port repairs use it ([02 5.2](02-crew-ship-dice.md#52-starport-repairs-core-p257-258)).
 
 ### Route (`routes`)
 ```

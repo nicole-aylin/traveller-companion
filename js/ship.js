@@ -11,6 +11,8 @@ import * as C from './companion.js';
 import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
 import * as B from './biz.js';
+import * as D from './damage.js';
+import * as DU from './damage-ui.js';
 
 let wind = 'none';
 
@@ -29,7 +31,8 @@ const BLANK = () => ({
   finance: { funds: 0, mortgage: 0, maintenance: 0, crewPay: 0, life: 0, other: 0 }, ledger: [], crits: '', notes: ''
 });
 
-export const cargoUsed = s => (s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0);
+// Spare parts take cargo space (interpretation D8)
+export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0)) * 10) / 10;
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
 const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
 
@@ -82,8 +85,8 @@ function sheet(s) {
         <button data-act="burnjump">Jump: burn ${jumpFuel} tons</button>
         <button class="ghost" data-act="refuel">Refuel to full</button>
       </div>
-      <label>Critical hits and damage notes<textarea id="s-crits" data-k="crits" rows="2">${esc(s.crits)}</textarea></label>
     </section>
+    ${DU.cardHTML(s)}
 
     <section class="card">
       <h3>Ship actions <span class="hint">Rolls use the skills of whoever holds each crew station</span></h3>
@@ -102,15 +105,16 @@ function sheet(s) {
 
     <section class="card">
       <h3>Weapons</h3>
-      <label class="inline">Range to target <select id="s-range">${SHIP_RANGES.map(([r, dm], i) => `<option value="${i}" ${i === rangeIdx ? 'selected' : ''}>${r} (${sgn(dm)})</option>`).join('')}</select></label>
+      <label class="inline">Range to target <select id="s-range">${SHIP_RANGES.map(([r, dm], i) => `<option value="${i}" ${i === rangeIdx ? 'selected' : ''} ${outOfSensors(s, i) ? 'disabled' : ''}>${r} (${sgn(dm)})${outOfSensors(s, i) ? ' · beyond the sensors' : ''}</option>`).join('')}</select></label>
       ${(s.weapons || []).map((w, i) => `<div class="item-row sweapon">
-        <input id="s-w${i}-mount" data-k="weapons.${i}.mount" value="${esc(w.mount)}" placeholder="Mount" aria-label="Mount" class="short">
+        <select id="s-w${i}-mount" data-k="weapons.${i}.mount" aria-label="Mount" class="short">${mountOpts(w.mount)}</select>
         <select id="s-w${i}-name" data-k="weapons.${i}.name" aria-label="Weapon">${SHIP_WEAPONS.map(x => `<option ${x.name === w.name ? 'selected' : ''}>${x.name}</option>`).join('')}<option ${!SHIP_WEAPONS.some(x => x.name === w.name) ? 'selected' : ''}>Other</option></select>
         <label class="short">Count<input id="s-w${i}-count" data-k="weapons.${i}.count" type="number" min="1" value="${esc(w.count || 1)}"></label>
         <input id="s-w${i}-dmg" data-k="weapons.${i}.damage" value="${esc(w.damage)}" aria-label="Damage" class="short">
         <select id="s-w${i}-gunner" data-k="weapons.${i}.gunner" aria-label="Gunner"><option value="">Gunner: none</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === w.gunner ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         ${o.law ? `<span class="small tag" title="Weapon category (Companion p.135)">Cat ${esc(w.cat ?? C.shipWeaponCat(w.name) ?? '?')}</span>` : ''}
-        <div class="row tight"><button class="primary" data-fire="${i}">Fire</button><button class="icon" data-del="weapons.${i}" aria-label="Remove weapon">✕</button></div>
+        ${D.weaponState(s, i) ? `<span class="tag ${D.weaponState(s, i) === 'dm' ? 'warn' : 'red'}">${D.weaponState(s, i) === 'dm' ? 'DM−1 (critical hit)' : esc(D.weaponState(s, i))}</span>` : ''}
+        <div class="row tight"><button class="primary" data-fire="${i}" ${['disabled', 'destroyed'].includes(D.weaponState(s, i)) ? 'disabled' : ''}>Fire</button><button class="icon" data-del="weapons.${i}" aria-label="Remove weapon">✕</button></div>
       </div>`).join('') || '<p class="muted">No weapons fitted.</p>'}
       <button data-act="addweapon">Add weapon</button>
     </section>
@@ -133,7 +137,7 @@ function sheet(s) {
     </div>
 
     <section class="card">
-      <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used · ${Math.max(0, (s.cargo?.cap || 0) - used)} free</span></h3>
+      <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used${+s.spares ? ` (${+s.spares} t of spare parts)` : ''} · ${Math.max(0, Math.round(((s.cargo?.cap || 0) - used) * 10) / 10)} free</span></h3>
       <div class="bar cargo"><span style="width:${s.cargo?.cap ? Math.min(100, used / s.cargo.cap * 100) : 0}%"></span></div>
       ${n('cargo.cap', 'Cargo capacity (tons)')}
       <table class="stack"><thead><tr><th>Goods</th><th>Tons</th><th>Paid / ton</th><th>Bought at</th><th></th></tr></thead><tbody>
@@ -147,8 +151,8 @@ function sheet(s) {
 
     <section class="card">
       <h3>Finances <span class="hint">Monthly costs ${cr(monthly(s.finance))}${SX.piracyMarkup(s) ? ` · maintenance here +${SX.piracyMarkup(s)}% (piracy): ${cr((+s.finance?.maintenance || 0) * (1 + SX.piracyMarkup(s) / 100))}` : ''}${o.transponder && s.finance?.mortgage ? ' · the mortgage goes into escrow' : ''}</span></h3>
-      <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
-      <div class="row wrap"><button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s))}${B.loansMonthly(s) ? ', loans included' : ''})</button>
+      <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}<button class="ghost" data-dm="setmaint" title="Purchase price ÷ 12,000 (0.1% a year, Core p.154)">Set from cost${+s.cost > 0 ? ` (${cr(D.maintFromCost(s.cost))})` : ''}</button>${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
+      <div class="row wrap"><label class="check"><input type="checkbox" id="s-skipmaint"> Skip maintenance this month</label><button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s))}${B.loansMonthly(s) ? ', loans included' : ''})</button>
         <input id="led-desc" placeholder="Ledger entry" aria-label="Ledger description"><input id="led-amt" type="number" inputmode="numeric" placeholder="+/- Cr" class="short" aria-label="Amount"><button data-act="ledger">Add entry</button></div>
       <table class="stack"><thead><tr><th>When</th><th>Entry</th><th>Amount</th></tr></thead><tbody>
       ${(s.ledger || []).slice(-12).reverse().map(l => `<tr><td>${esc(new Date(l.at).toLocaleDateString())}</td><td>${esc(l.desc)}</td><td class="${l.amount < 0 ? 'neg' : 'pos'}">${cr(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No entries yet.</td></tr>'}
@@ -160,6 +164,9 @@ function sheet(s) {
     <div class="row end"><button class="danger ghost" data-act="delete">Delete ship</button></div>
   </article>`;
 }
+// Range bands beyond a Sensors critical hit's limit (Core p.170)
+const outOfSensors = (s, i) => { const mx = D.effects(s).sensorsMax; return !!mx && i > D.RANGE_ORDER.indexOf(mx); };
+const mountOpts = m => { const v = String(m || '').toLowerCase(); const known = D.MOUNTS.includes(v); return `${!known && m ? `<option value="${esc(m)}" selected>${esc(m)}</option>` : ''}${!m ? '<option value="" selected>Mount</option>' : ''}${D.MOUNTS.map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${D.MOUNT_NAMES[k]}</option>`).join('')}`; };
 const getv = (o, k) => k.split('.').reduce((x, p) => (x == null ? '' : x[p]), o) ?? '';
 
 export function addLedger(s, desc, amount) {
@@ -199,25 +206,30 @@ export function bind(root, rerender) {
     if (!s) return;
     if (b.dataset.sx) { await SX.action(b, s, save, rerender, wind); return; }
     if (b.dataset.px) { await P.shipAction(b, s, save, rerender, addLedger); return; }
+    if (b.dataset.dm) { await DU.action(b, s, save, rerender, addLedger); return; }
     if (b.dataset.bz) { await B.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }
     if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; rerender(); } return; }
-    if (act === 'addweapon') { (s.weapons = s.weapons || []).push({ mount: 'Turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2, range: 'Long', gunner: '' }); save(s, 0); rerender(); }
+    if (act === 'addweapon') { (s.weapons = s.weapons || []).push({ mount: 'turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2, range: 'Long', gunner: '' }); save(s, 0); rerender(); }
     if (act === 'addcrew') { (s.crew = s.crew || []).push({ role: 'Gunner', charId: '' }); save(s, 0); rerender(); }
     if (act === 'addlot') { s.cargo = s.cargo || { cap: 0, lots: [] }; s.cargo.lots.push({ good: 'Freight', tons: 10, paid: 0, from: s.location?.hex || '' }); save(s, 0); rerender(); }
     if (b.dataset.del) { const parts = b.dataset.del.split('.'); const i = +parts.pop(); const arr = parts.reduce((o, k) => o[k], s); arr.splice(i, 1); save(s, 0); rerender(); }
     if (act === 'burnjump') { const f = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1)); s.fuel.cur = Math.max(0, (+s.fuel.cur || 0) - f); save(s, 0); rerender(); }
     if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -need * (s.unrefined ? 100 : 500) * (1 + mk / 100)); save(s, 0); rerender(); }
-    if (act === 'paymonth') { for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance), addLedger); else { const pm = SX.piracyMarkup(s); addLedger(s, `Monthly costs${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
+    if (act === 'paymonth') { const skip = !!$('#s-skipmaint', root)?.checked; const mskip = skip ? (+s.finance?.maintenance || 0) : 0; DU.maintenanceStep(s, skip); for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance) - mskip, addLedger, { skipMaint: skip }); else { const pm = skip ? 0 : SX.piracyMarkup(s); addLedger(s, `Monthly costs${skip ? ', maintenance skipped' : ''}${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) - mskip + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
     if (act === 'ledger') { const d = $('#led-desc', root).value || 'Entry', a = +$('#led-amt', root).value || 0; if (a) { addLedger(s, d, a); save(s, 0); rerender(); } }
     if (b.dataset.roll) shipRoll(s, b.dataset.roll);
     if (b.dataset.fire) {
-      const w = s.weapons[+b.dataset.fire]; const g = w.gunner ? store.get('chars', w.gunner) : crewFor(s, 'Gunner');
+      const wi = +b.dataset.fire; const ws = D.weaponState(s, wi);
+      if (ws === 'disabled' || ws === 'destroyed') { toast(`Weapon ${wi + 1} is ${ws} (critical hit)`); return; }
+      if (D.refusal(s, 'sensors')) { toast('The sensors are disabled: no targeting (critical hit)'); }
+      if (outOfSensors(s, rangeIdx)) { toast(`Sensors are out beyond ${D.effects(s).sensorsMax} range (critical hit)`); return; }
+      const w = s.weapons[wi]; const g = w.gunner ? store.get('chars', w.gunner) : crewFor(s, 'Gunner');
       const [rn, rdm] = SHIP_RANGES[rangeIdx];
       const extra = [[`${rn} range`, rdm]]; if (w.dm) extra.push([w.name, w.dm]);
       const dmg = w.count > 1 && /^\d*D/.test(w.damage || '') ? `${w.damage}+${(w.count - 1) * (parseInt(w.damage) || 1)}` : w.damage;
-      extra.push(...SX.autoExtra(s));
+      extra.push(...SX.autoExtra(s)); if (ws === 'dm') extra.push(['Weapon critical hit (Core p.170)', -1]);
       openRoll({ title: `${s.name}: fire ${w.name}${g ? ' (' + g.name + ')' : ''}`, ch: effective(g), skill: 'Gunner', spec: 'Turret', charKey: 'DEX', extra, damage: dmg, ship: true });
     }
   });
@@ -227,14 +239,17 @@ function shipRoll(s, kind) {
   const P = crewFor(s, 'Pilot'), A = crewFor(s, 'Astrogator'), E = crewFor(s, 'Engineer'), S = crewFor(s, 'Sensor Operator') || A || P;
   const name = s.name; const o = opts();
   const au = SX.autoExtra(s);
+  const no = D.refusal(s, kind); if (no) { toast(no); return; }
+  const dx = D.rollExtra(s, kind);
   if (kind === 'init') {
-    const pl = skillLevel(P, 'Pilot', 'Spacecraft').level; const d = nd(2); const tot = sum(d) + pl + (+s.thrust || 0);
-    modal(`${name}: initiative`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${tot}</div><div class="small muted">2D ${sum(d)} + Pilot ${sgn(pl)}${P ? ' (' + esc(P.name) + ')' : ' (no pilot assigned)'} + Thrust ${s.thrust || 0}. Add the Effect of a Tactics (naval) check if the captain makes one (Core p.165).</div></div></div>`);
+    const th = D.effects(s).thrust;
+    const pl = skillLevel(P, 'Pilot', 'Spacecraft').level; const d = nd(2); const tot = sum(d) + pl + th;
+    modal(`${name}: initiative`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${tot}</div><div class="small muted">2D ${sum(d)} + Pilot ${sgn(pl)}${P ? ' (' + esc(P.name) + ')' : ' (no pilot assigned)'} + Thrust ${th}${th !== (+s.thrust || 0) ? ' (effective, critical hit)' : ''}. Add the Effect of a Tactics (naval) check if the captain makes one (Core p.165).</div></div></div>`);
     logRoll({ label: `${name}: initiative`, total: tot, dice: d });
   }
   if (kind === 'plot') openRoll({ title: `${name}: plot jump-${s.jump}`, ch: effective(A), skill: 'Astrogation', charKey: 'EDU', difficulty: 4, extra: [[`Jump distance ${s.jump}`, -(+s.jump || 1)], ...au], ship: true });
   if (kind === 'jump') {
-    const extra = [...au]; if (s.unrefined) extra.push(['Unrefined fuel', -2]); if (s.maintMonths) extra.push(['Maintenance overdue', -s.maintMonths]);
+    const extra = [...au, ...dx]; if (s.unrefined) extra.push(['Unrefined fuel', -2]); if (s.maintMonths) extra.push(['Maintenance overdue', -s.maintMonths]);
     const m = openRoll({ title: `${name}: jump (failure = misjump)`, ch: effective(E), skill: 'Engineer', spec: 'J-drive', charKey: 'EDU', difficulty: 4, extra, ship: true,
       after: r => {
         const out = m.el.querySelector('#rf-out');
@@ -256,10 +271,10 @@ function shipRoll(s, kind) {
   }
   if (kind === 'pilot') {
     const sc = (s.shipConditions || []).filter(c => c.applies === 'takeoff');
-    openRoll({ title: `${name}: manoeuvre`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', extra: [...au, ...SX.windExtra(s, wind), ...sc.map(c => [c.note, c.dm])], ship: true,
+    openRoll({ title: `${name}: manoeuvre`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', extra: [...au, ...dx, ...SX.windExtra(s, wind), ...sc.map(c => [c.note, c.dm])], ship: true,
       after: () => { if (sc.length) { const f = store.get('ships', s.id); f.shipConditions = (f.shipConditions || []).filter(c => c.applies !== 'takeoff'); store.put('ships', f, 0); } } });
   }
-  if (kind === 'sensors') openRoll({ title: `${name}: sensor scan`, ch: effective(S), skill: 'Electronics', spec: 'Sensors', charKey: 'INT', extra: [...(s.sensors?.dm ? [['Sensors', +s.sensors.dm]] : []), ...au], ship: true });
-  if (kind === 'repair') openRoll({ title: `${name}: repair`, ch: effective(E), skill: 'Mechanic', charKey: 'EDU', extra: au, ship: true });
-  if (kind === 'scoop') openRoll({ title: `${name}: skim fuel from a gas giant`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', difficulty: 10, extra: au, ship: true });
+  if (kind === 'sensors') openRoll({ title: `${name}: sensor scan`, ch: effective(S), skill: 'Electronics', spec: 'Sensors', charKey: 'INT', extra: [...(s.sensors?.dm ? [['Sensors', +s.sensors.dm]] : []), ...au, ...dx], ship: true });
+  if (kind === 'repair') DU.openRepair(s, (x, d) => store.put('ships', x, d), () => {}, addLedger);
+  if (kind === 'scoop') openRoll({ title: `${name}: skim fuel from a gas giant`, ch: effective(P), skill: 'Pilot', spec: 'Spacecraft', charKey: 'DEX', difficulty: 10, extra: [...au, ...dx], ship: true });
 }
