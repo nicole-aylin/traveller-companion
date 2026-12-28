@@ -1,0 +1,99 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the passenger list (app/docs/20-captains-log.md §7 and §10, test/manifest.html)
+import * as store from '../js/store.js';
+import * as M from '../js/manifest.js';
+import * as SD from '../js/shipdesign.js';
+import * as LG from '../js/log.js';
+import * as D from '../js/damage.js';
+import * as SHIP from '../js/ship.js';
+import { setClock } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, tl: 12, hull: { max: 80, cur: 80 }, fuel: { max: 41, cur: 41 }, weapons: [], crew: [],
+  cargo: { cap: 81, lots: [] }, ledger: [], finance: { funds: 0 }, staterooms: 10, lowBerths: 20, location: { hex: '0101' }, ...x });
+const kinds = () => (LG.getDay('1105-042')?.entries || []).map(e => e.kind);
+const wipe = () => { for (const d of store.all('log')) store.del('log', d.id); };
+const add = (s, cls, n, o = {}) => { for (let i = 0; i < n; i++) M.addPassenger(s, { cls, ...o }); };
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 42, hour: 9 });
+  store.put('systems', { id: '0101', hex: '0101', name: 'Regina', uwp: 'A788899-C' }, 0); store.put('systems', { id: '0102', hex: '0102', name: 'Jenghe', uwp: 'B544754-9' }, 0);
+  for (const [id, sk] of [['C1', 2], ['C2', 1], ['C3', 0], ['C4', 0]]) store.put('chars', { id, name: id, chars: { INT: 7, END: 7 }, skills: sk ? [{ name: 'Steward', level: sk }] : [] }, 0);
+  const crew4 = [{ role: 'Captain', charId: 'C1' }, { role: 'Pilot', charId: 'C1' }, { role: 'Steward', charId: 'C2' }, { role: 'Engineer', charId: 'C3' }, { role: 'Medic', charId: 'C4' }];
+  // staterooms: crew of 4 (one in two roles), 2 High, 3 Middle, 3 Basic shared
+  { const s = ship({ crew: crew4 }); SD.ensureDesign(s); add(s, 'high', 2); add(s, 'middle', 3); add(s, 'basic', 3);
+    eq('staterooms 4 + 2 + 3 + 2', M.spaceUsed(s).rooms, 11); ok('warns over 10', M.warnings(s).some(w => /^Staterooms/.test(w)));
+    const t = ship({ crew: crew4 }); SD.ensureDesign(t); add(t, 'high', 2); add(t, 'middle', 3); add(t, 'basic', 3, { berth: 'cargo' });
+    eq('basic in the hold: 9 staterooms', M.spaceUsed(t).rooms, 9); eq('basic in the hold: 6 t of cargo', Math.round((M.cargoTons(t) - M.baggage(t)) * 100) / 100, 6); }
+  // baggage
+  { const s = ship(); add(s, 'high', 2); add(s, 'middle', 3); eq('baggage 2.3 t', M.baggage(s), 2.3); eq('cargo used includes baggage', SHIP.cargoUsed(s), 2.3); }
+  // stewards (P5)
+  { const s = ship({ crew: crew4 }); add(s, 'high', 11); add(s, 'middle', 5); eq('steward need 2 + 1', M.stewardNeed(s), 3); eq('steward levels add up', M.stewardHave(s), 3); eq('chief steward', M.chiefSteward(s), 2); }
+  // booking: one ledger line, one pax entry, no money entry
+  wipe();
+  { const s = ship({ finance: { funds: 0 } });
+    const r = M.book(s, { dest: '0102', destName: 'Jenghe', counts: { high: 1, middle: 2 }, fares: { high: M.fare('high', 2), middle: M.fare('middle', 2) }, addLedger: SHIP.addLedger });
+    eq('booking fares Cr34,000', r.total, 34000); eq('one ledger line', s.ledger.map(l => l.amount), [34000]); eq('one pax entry, no money', kinds(), ['pax']);
+    ok('pax text', /Took on 3 passengers for Jenghe: 1 High, 2 Middle\. Fares Cr34,000/.test(LG.getDay('1105-042').entries[0].text));
+    eq('rows share a group', new Set(r.rows.map(p => p.group)).size, 1); eq('rows paid', r.rows.every(p => p.paid && p.dest === '0102'), true); }
+  // revival
+  wipe();
+  { const s = ship({ tl: 12 }); add(s, 'low', 1, { name: 'Ana' }); const t = ship({ tl: 11 }); add(t, 'low', 1, { name: 'Zed' }); M.list(t)[0].species = 'Vargr';
+    D.setRoller(e => (e === '2D' ? 5 : 3));
+    const a = M.revive(s, [M.list(s)[0].id], { medicDM: 0 }); ok('END 0 at TL12 survives on 5 (5 + 1 = 6)', a.out[0].ok); ok('awake after revival', !M.isFrozen(M.list(s)[0]));
+    const b = M.revive(t, [M.list(t)[0].id], { medicDM: 0 }); ok('non-human at TL11 fails', !b.out[0].ok); eq('dead row removed', M.list(t).length, 0);
+    ok('death logged', LG.getDay('1105-042').entries.some(e => /Zed died on revival/.test(e.text)));
+    D.setRoller(null); }
+  // lottery: 6 low passengers
+  wipe();
+  { const s = ship(); const r = M.book(s, { dest: '0102', destName: 'Jenghe', counts: { low: 6 }, fares: { low: 0 }, lottery: true, addLedger: SHIP.addLedger });
+    eq('lottery stake Cr60 at booking', s.ledger.map(l => l.amount), [-60]);
+    eq('prize', M.lotteryPrize(s, r.rows, SHIP.addLedger), 60); eq('prize in the ledger', s.ledger.map(l => l.amount), [-60, 60]); eq('no money entries', kinds().filter(k => k === 'money'), []); }
+  // disembarking short of the destination
+  wipe();
+  { const s = ship(); add(s, 'middle', 1, { dest: '0102', fare: 10000, name: 'Bo' });
+    const r = M.disembark(s, [M.list(s)[0].id], { hexName: 'Regina', refund: 10000, addLedger: SHIP.addLedger });
+    ok('marked not their destination', /\(not their destination\)/.test(r.text)); eq('refund in the ledger', s.ledger.map(l => l.amount), [-10000]); eq('row gone', M.list(s).length, 0); eq('one pax entry', kinds(), ['pax']); }
+  // arrived
+  { const s = ship(); add(s, 'high', 1, { dest: '0101' }); add(s, 'high', 1, { dest: '0102' }); eq('arrived at 0101', M.arrived(s).length, 1); }
+  // P9 random occupant never frozen
+  { const s = ship(); add(s, 'low', 3, { name: 'Ice' }); add(s, 'middle', 1, { name: 'Awake' }); ok('random occupant is awake', [0, 0.5, 0.99].every(r => M.randomOccupant(s, () => r) === 'Awake')); }
+  // old ship with no manifest
+  { const s = ship({ cargo: { cap: 81, lots: [{ tons: 10 }] } }); delete s.manifest; eq('old ship cargo used unchanged', SHIP.cargoUsed(s), 10); eq('nobody aboard', M.list(s).length, 0); }
+  // UI: book from the stateroom card
+  wipe();
+  { const s = ship({ id: 'UI1', name: 'Beowulf', crew: crew4 }); store.put('ships', s, 0); SHIP.setCurrentShip('UI1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    click(root.querySelector('[data-pl=book]')); const m = [...document.querySelectorAll('.modal')].at(-1);
+    m.querySelector('#bk-dest').value = '0102'; m.querySelector('#bk-dest').dispatchEvent(new Event('change', { bubbles: true }));
+    eq('UI fare from the passage table', +m.querySelector('#bk-f-high').value, 9000);
+    m.querySelector('#bk-n-high').value = 1; m.querySelector('#bk-n-low').value = 2; m.querySelector('#bk-names').checked = false; m.querySelector('#bk-lot').checked = true;
+    click(m.querySelector('#bk-go'));
+    const sh = store.get('ships', 'UI1');
+    eq('UI booked rows', M.list(sh).map(p => [p.cls, p.name]), [['high', 'High passenger 1'], ['low', 'Low passenger 1'], ['low', 'Low passenger 2']]);
+    eq('UI ledger: fares and stake', sh.ledger.map(l => l.amount), [9000 + 1400, -20]);
+    ok('UI card lists the booking', /High passenger 1/.test(root.querySelector('#sd-rooms').innerHTML));
+    // move the ship to Jenghe: the passengers have arrived
+    sh.location = { hex: '0102' }; store.put('ships', sh, 0); rr();
+    ok('UI arrived block', /Arrived at Jenghe/.test(root.textContent));
+    D.setRoller(e => (e === '2D' ? 8 : 3));
+    click(root.querySelector('[data-pl=revive]')); const rv = [...document.querySelectorAll('.modal')].at(-1); click(rv.querySelector('#rv-go'));
+    eq('UI revived both', M.frozen(store.get('ships', 'UI1')).length, 0);
+    D.setRoller(null);
+    rr(); click(root.querySelector('[data-pl=dis]')); const ds = [...document.querySelectorAll('.modal')].at(-1); click(ds.querySelector('#ds-go'));
+    eq('UI disembarked all', M.list(store.get('ships', 'UI1')).length, 0);
+    eq('UI log: booked, revived, set down', kinds(), ['pax', 'pax', 'pax']);
+    ok('UI today link on the sheet', /Today's log \(3 entries\)/.test(root.textContent)); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `manifest: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

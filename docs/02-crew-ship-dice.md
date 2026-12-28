@@ -102,7 +102,8 @@ If no character is assigned, the roll is made as an unskilled average person (ch
 - Funds, mortgage, maintenance, crew pay, life support and other monthly costs.
 - "Pay month" logs the sum of the monthly costs. A tick box beside it, **Skip maintenance this month**, leaves maintenance (and any piracy markup on it) out. Every press also runs the maintenance step: see [6. Maintenance](#6-maintenance-core-p154-p183).
 - **Set from cost**, beside "Maintenance / month", fills it from the purchase price (`cost`).
-- The ledger records every purchase, sale, refuel and manual entry, and keeps funds up to date.
+- The ledger records every purchase, sale, refuel and manual entry, and keeps funds up to date. Each line also goes in the captain's log ([20](20-captains-log.md)).
+- A **Today's log (N entries)** link under the class line opens the Log view.
 
 ## Ship design details
 
@@ -121,16 +122,16 @@ Module `js/shipdesign.js`. It shows the parts of a ship's design that the sheet 
 | Smaller bridge | DM−1 on Initiative, Plot jump (also in the jump sequence), Manoeuvre, Skim fuel and Wilderness landing (HG p.19, interpretation SD1) |
 | Holographic controls | DM+2 on Initiative (Core p.186; HG p.52) |
 
-**Staterooms, berths and passengers card.** Passengers are rows of the ship's passenger list (`manifest`, `js/manifest.js`), the record the captain's log spec defines ([18 §7](18-captains-log.md#7-the-passenger-list-shipmanifest)); this card is where it is shown and edited. The rooms only say who sleeps where.
+**Staterooms, berths and passengers card.** Passengers are rows of the ship's passenger list (`manifest`, `js/manifest.js`), the record of the captain's log and passenger list ([20 §7](20-captains-log.md#7-the-passenger-list-shipmanifest)); this card is where it is shown and edited. The rooms only say who sleeps where.
 
 - One row per stateroom (`rooms`): type (Standard 4 t, High 6 t, Luxury 10 t), a **double** tick box, and one or two beds. A bed holds a character (`{ charId }`), a passenger already on the list (`{ paxId }`), or **New … passenger**, which adds a row to the list and puts them there. Picking someone moves them from any other room. `staterooms` is kept equal to the number of rooms.
-- A summary line: characters aboard, passengers by class (frozen ones apart), staterooms used of the total (18 §7.3), free beds, low berths used, and DM+1 (High) or DM+2 (Luxury) for finding high passengers (Core p.186). Over the staterooms or low berths, a warning (P6).
+- A summary line: characters aboard, passengers by class (frozen ones apart), staterooms used of the total (20 §7.3), free beds, low berths used, and DM+1 (High) or DM+2 (Luxury) for finding high passengers (Core p.186). Over the staterooms or low berths, a warning (P6).
 - **Not placed in a room yet:** crew-station characters and passengers who aren't in a room are listed; each still counts as the stateroom they need.
 - **Passenger list:** name, class (High, Middle, Basic, Working, Guest, Low), room and note for each passenger awake, with ✕ to remove them (the bed is emptied). **Add passenger** puts the new row in the first free bed. Changing a passenger to Low freezes them and takes them out of their room.
 - **Low berths:** the count, and the frozen passengers (Low rows of the list) by name and note. **Add a low passenger** adds one, up to the count.
-- **Life support:** the ship's one monthly figure from Core p.154 (SD2, 18 P8), with its parts, and **Set life support** to copy it to the finances.
-- The jump dialogs' "Passengers aboard" box starts at the number of passengers awake (18 P7).
-- Booking with fares, baggage, steward needs, disembarking and revival are in spec 18 and not built yet.
+- **Life support:** the ship's one monthly figure from Core p.154 (SD2, 20 P8), with its parts, and **Set life support** to copy it to the finances.
+- The jump dialogs' "Passengers aboard" box starts at the number of passengers awake (20 P7).
+- Booking with fares, baggage, steward levels, the Arrived block, disembarking, revival, the low lottery and **Make a character** are described in [20 §7](20-captains-log.md#7-the-passenger-list-shipmanifest).
 
 **Components and craft card:**
 
@@ -938,7 +939,7 @@ D28. **Engineer speciality** for a repair is the one matching the location (M-dr
 Added when the ship design details were built (2026-12-29); provisional, under R-6.
 
 SD1. **Smaller bridge.** HG p.19's DM−1 on "spacecraft operations made from within the bridge (for example, Astrogation and Pilot checks)" is applied to the Pilot and Astrogation rolls: Initiative, Plot jump, Manoeuvre, Skim fuel and Wilderness landing. Not to the Engineer's jump check, sensor scans or gunnery.
-SD2. **Life support** is Core p.154 in full: each stateroom's cost (Cr1,000 standard; High Cr3,000 and Luxury Cr5,000 from HG p.51, in place of the Cr1,000), plus Cr1,000 for each person awake aboard (every character in a crew station or a room, and every passenger on the list who isn't frozen, whether placed in a room or not), plus Cr100 per frozen passenger, plus brig, barracks and cabin space (HG p.50-51), less Cr1,000 for two people per ton of biosphere (HG p.59). It is the only life support figure: spec 18's P8 was changed to match, so passengers aren't added again on top.
+SD2. **Life support** is Core p.154 in full: each stateroom's cost (Cr1,000 standard; High Cr3,000 and Luxury Cr5,000 from HG p.51, in place of the Cr1,000), plus Cr1,000 for each person awake aboard (every character in a crew station or a room, and every passenger on the list who isn't frozen, whether placed in a room or not), plus Cr100 per frozen passenger, plus brig, barracks and cabin space (HG p.50-51), less Cr1,000 for two people per ton of biosphere (HG p.59). It is the only life support figure: the passenger list's P8 ([20](20-captains-log.md#interpretations)) was changed to match, so passengers aren't added again on top.
 SD3. **Medical bay patients:** HG p.62 says three patients per bay, Core p.186 five; the app shows High Guard's.
 SD4. **Old fields stay the source:** workshops (`workshops`), fuel processor tons (`fuelProc`) and repair drones (`repairDrones`, taken as 1% of the hull, minimum 1 ton) are shown in the component list but stored where the damage and refuelling rules already read them.
 SD5. **Airlocks:** one per full 100 tons (HG p.25), none under 100 tons unless fitted. HG p.58 says "every full 100 tons or part of"; the step rule on p.25 is used.

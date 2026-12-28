@@ -9,6 +9,7 @@ import { openWorld } from './wmview.js';
 import { opts, advance } from './campaign.js';
 import { jumpDialog } from './shipx.js';
 import { JUMP_FROM } from './companion.js';
+import * as LG from './log.js';
 
 const STAR_COL = { O: '#9bb0ff', B: '#aabfff', A: '#cad7ff', F: '#f8f7ff', G: '#fff1c9', K: '#ffd2a1', M: '#ffb46b' };
 const SPECIAL_COL = { 'Brown Dwarf': '#a0522d', 'White Dwarf': '#e8eef8', 'Neutron Star': '#9cf', Pulsar: '#9cf', 'Black Hole': '#111' };
@@ -187,7 +188,9 @@ export function openSystem(rec) {
     if (b.dataset.pick) { state.sel = b.dataset.pick; redraw(); }
     if (b.dataset.setfrom) { state.from = b.dataset.setfrom; redraw(); }
     if (b.dataset.step) { state.st = { ...state.st, ...T.addHours(state.st, +b.dataset.step) }; saveSettings(state.st); redraw(); }
-    if (b.dataset.travel) { const to = bodies.find(x => x.key === b.dataset.travel); advance(+b.dataset.h, `${rec.name}: ${bodies.find(x => x.key === state.from)?.name} to ${to?.name}`); state.st = settings(); state.from = b.dataset.travel; state.sel = b.dataset.travel; moveShip(to); redraw(); }
+    if (b.dataset.travel) { const to = bodies.find(x => x.key === b.dataset.travel); const fr = bodies.find(x => x.key === state.from); const sh = store.get('ships', currentShipId());
+      if (sh && sh.location?.hex === rec.id) LG.chronicle('move', `Travelled from ${fr?.name || 'here'} to ${to?.name || 'there'} in ${rec.name || rec.id}, ${T.fmtTime(+b.dataset.h * 3600)}.`, { shipId: sh.id, hex: rec.id, data: { from: fr?.name, to: to?.name, hours: +b.dataset.h } });
+      advance(+b.dataset.h, `${rec.name}: ${bodies.find(x => x.key === state.from)?.name} to ${to?.name}`); state.st = settings(); state.from = b.dataset.travel; state.sel = b.dataset.travel; moveShip(to); redraw(); }
     if (b.dataset.tojp) { advance(+b.dataset.tojp, `${rec.name}: to the jump point`); state.st = settings(); redraw(); toast('At the jump point'); }
     if (b.dataset.jumpfrom) { const ship = store.get('ships', currentShipId()); if (ship) { m.close(); jumpDialog(ship, { from: b.dataset.jumpfrom }); } }
     if (b.dataset.worldmap) { const bb = bodies.find(x => x.key === b.dataset.worldmap); if (bb) openWorld(rec, sys, bb); }

@@ -17,6 +17,9 @@ import * as SD from './shipdesign.js';
 import * as CU from './combat-ui.js';
 import * as V from './vehicles.js';
 import * as VU from './vehicles-ui.js';
+import * as LG from './log.js';
+import * as M from './manifest.js';
+import * as MU from './manifest-ui.js';
 
 let wind = 'none';
 let view = 'sheet'; // 'sheet', 'combat' (the space combat tracker) or 'vehicles'
@@ -37,7 +40,7 @@ const BLANK = () => ({
 });
 
 // Spare parts take cargo space (interpretation D8), and so do carried vehicles not in a bay (15 V6)
-export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0) + V.cargoTons(s.id)) * 10) / 10;
+export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) => t + (+l.tons || 0), 0) + (+s.spares || 0) + V.cargoTons(s.id) + M.cargoTons(s)) * 10) / 10;
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
 const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
 
@@ -68,7 +71,8 @@ function sheet(s) {
   <article class="sheet">
     <section class="card hero">
       <div class="hero-main"><div class="name-row"><input class="name-input" id="s-name" data-k="name" value="${esc(s.name)}" aria-label="Ship name">${nameBtn('ship', 's-name')}</div>
-        <div class="upp">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} tons · TL${esc(s.tl)}</div></div>
+        <div class="upp">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} tons · TL${esc(s.tl)}</div>
+        <a href="#log" class="small">Today's log (${LG.getDay(LG.dayId(now()))?.entries.length || 0} entr${LG.getDay(LG.dayId(now()))?.entries.length === 1 ? 'y' : 'ies'})</a></div>
       <div class="grid4">${t('cls', 'Class')}${t('type', 'Type')}${n('tons', 'Tons')}${n('tl', 'TL')}</div>
       <p class="small">Location: <b>${loc ? esc(loc.name) + ' (' + esc(loc.hex) + ')' : s.location?.hex ? esc(s.location.hex) + ' (no system recorded' + (s.location.hex.includes(',') ? ', outside the mapped sector' : '') + ')' : 'not set'}${s.location?.body ? ' · at ' + esc(s.location.body) : ''}</b> <a href="#map">set on the map</a></p>
       ${SX.jumpStateHTML(s)}
@@ -178,9 +182,11 @@ const outOfSensors = (s, i) => { const mx = D.effects(s).sensorsMax; return !!mx
 const mountOpts = m => { const v = String(m || '').toLowerCase(); const known = D.MOUNTS.includes(v); return `${!known && m ? `<option value="${esc(m)}" selected>${esc(m)}</option>` : ''}${!m ? '<option value="" selected>Mount</option>' : ''}${D.MOUNTS.map(k => `<option value="${k}" ${k === v ? 'selected' : ''}>${D.MOUNT_NAMES[k]}</option>`).join('')}`; };
 const getv = (o, k) => k.split('.').reduce((x, p) => (x == null ? '' : x[p]), o) ?? '';
 
-export function addLedger(s, desc, amount) {
+// Every ledger line is also a `money` log entry, unless the action that wrote it logs itself ({ logged: true }, L6)
+export function addLedger(s, desc, amount, { logged = false } = {}) {
   s.ledger = s.ledger || []; s.ledger.push({ at: Date.now(), t: now(), desc, amount: Math.round(amount) });
   s.finance = s.finance || {}; s.finance.funds = Math.round((+s.finance.funds || 0) + amount);
+  if (!logged && Math.round(amount)) LG.chronicle('money', `${desc}, ${cr(amount)}.`, { shipId: s.id, hex: s.location?.hex || null, data: { amount: Math.round(amount), funds: s.finance.funds } });
 }
 
 export function bind(root, rerender) {
@@ -199,7 +205,9 @@ export function bind(root, rerender) {
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
+    if (s && MU.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && SD.change(e.target, s)) { save(s, 0); rerender(); return; }
+    if (s && /^crew\.\d+\.(charId|role)$/.test(e.target.dataset.k || '')) { const c = s.crew[+e.target.dataset.k.split('.')[1]]; const ch = c?.charId && store.get('chars', c.charId); if (ch) LG.chronicle('crew', `${ch.name || 'A crew member'} ${e.target.dataset.k.endsWith('role') ? 'took the post of' : 'signed on as'} ${c.role} aboard ${s.name}.`, { shipId: s.id, data: { charId: ch.id, role: c.role } }); }
     if (s && (e.target.dataset.bzk || e.target.dataset.share != null)) {
       const r = B.shipChange(e.target, s);
       if (r && typeof r === 'object') { const w = store.get('systems', r.hex); if (!B.money(s, w, -r.cost, r.desc, addLedger)) { toast(`Not enough funds for ${r.desc} (${cr(r.cost)})`); } else r.then(); }
@@ -225,6 +233,7 @@ export function bind(root, rerender) {
     if (b.dataset.px) { await P.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.dm) { await DU.action(b, s, save, rerender, addLedger); return; }
     if (b.dataset.bz) { await B.shipAction(b, s, save, rerender, addLedger); return; }
+    if (b.dataset.pl) { await MU.click(b, s, { save, rerender, addLedger }); return; }
     if (b.dataset.sd) { if (SD.action(b, s)) { save(s, 0); rerender(); } return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }
@@ -234,8 +243,8 @@ export function bind(root, rerender) {
     if (act === 'addlot') { s.cargo = s.cargo || { cap: 0, lots: [] }; s.cargo.lots.push({ good: 'Freight', tons: 10, paid: 0, from: s.location?.hex || '' }); save(s, 0); rerender(); }
     if (b.dataset.del) { const parts = b.dataset.del.split('.'); const i = +parts.pop(); const arr = parts.reduce((o, k) => o[k], s); arr.splice(i, 1); save(s, 0); rerender(); }
     if (act === 'burnjump') { const f = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1)); s.fuel.cur = Math.max(0, (+s.fuel.cur || 0) - f); save(s, 0); rerender(); }
-    if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -need * (s.unrefined ? 100 : 500) * (1 + mk / 100)); save(s, 0); rerender(); }
-    if (act === 'paymonth') { const skip = !!$('#s-skipmaint', root)?.checked; const mskip = skip ? (+s.finance?.maintenance || 0) : 0; DU.maintenanceStep(s, skip); for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance) - mskip, addLedger, { skipMaint: skip }); else { const pm = skip ? 0 : SX.piracyMarkup(s); addLedger(s, `Monthly costs${skip ? ', maintenance skipped' : ''}${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) - mskip + (+s.finance?.maintenance || 0) * pm / 100)); } for (const x of V.carried(s.id)) if (V.maintMonthly(x)) addLedger(s, `Vehicle maintenance: ${x.name} (VH p.3)`, -V.maintMonthly(x)); save(s, 0); rerender(); }
+    if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) { const c = need * (s.unrefined ? 100 : 500) * (1 + mk / 100); addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -c, { logged: true }); LG.chronicle('fuel', `Refuelled ${need} t ${s.unrefined ? 'unrefined' : 'refined'} fuel, ${cr(c)}.`, { shipId: s.id, hex: s.location?.hex || null, data: { tons: need, refined: !s.unrefined, cost: Math.round(c) } }); } save(s, 0); rerender(); }
+    if (act === 'paymonth') { const skip = !!$('#s-skipmaint', root)?.checked; const mskip = skip ? (+s.finance?.maintenance || 0) : 0; DU.maintenanceStep(s, skip); for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance) - mskip, addLedger, { skipMaint: skip }); else { const pm = skip ? 0 : SX.piracyMarkup(s); const mc = monthly(s.finance) - mskip + (+s.finance?.maintenance || 0) * pm / 100; addLedger(s, `Monthly costs${skip ? ', maintenance skipped' : ''}${pm ? `, maintenance +${pm}% piracy` : ''}`, -mc, { logged: true }); LG.chronicle('maint', `Paid the month's costs, ${cr(mc)}${skip ? ', maintenance skipped' : ', maintenance included'}.`, { shipId: s.id, data: { amount: Math.round(mc), skipped: skip } }); } for (const x of V.carried(s.id)) if (V.maintMonthly(x)) addLedger(s, `Vehicle maintenance: ${x.name} (VH p.3)`, -V.maintMonthly(x)); save(s, 0); rerender(); }
     if (act === 'ledger') { const d = $('#led-desc', root).value || 'Entry', a = +$('#led-amt', root).value || 0; if (a) { addLedger(s, d, a); save(s, 0); rerender(); } }
     if (b.dataset.roll) shipRoll(s, b.dataset.roll);
     if (b.dataset.fire) {
@@ -282,6 +291,8 @@ function shipRoll(s, kind) {
           const log = SX.rollSickness(fresh, { moments: o.jumpSickness ? ['entry'] : [], pair, stamps: { entry: now(), emergence: null }, jumpId: id, passengers });
           if (o.jumpSickness) fresh.inJump = { id, at: now(), dest: m.el.querySelector('#ij-dest')?.value || '', pair: null, passengers };
           SX.transponderLog(fresh, fresh.location?.hex, 'out');
+          const dHex = m.el.querySelector('#ij-dest')?.value || ''; const fromHex = fresh.location?.hex || '';
+          LG.chronicle('jump', `Jumped from ${store.get('systems', fromHex)?.name || fromHex || 'an unknown place'}${fromHex ? ` (${fromHex})` : ''}${dHex ? ` for ${store.get('systems', dHex)?.name || dHex} (${dHex})` : ''}. Engineer ${r.total}, ${r.success ? 'success' : 'failure: misjump'}.`, { shipId: fresh.id, hex: fromHex || null, data: { from: fromHex, to: dHex, misjump: !r.success } });
           store.put('ships', fresh, 0); ev.target.disabled = true;
           out.insertAdjacentHTML('beforeend', `<ul class="small">${log.map(l => `<li>${esc(l)}</li>`).join('')}</ul>${o.jumpSickness ? '<p class="small">Press Emergence on the Ship view when the ship leaves jump.</p>' : ''}`);
         });

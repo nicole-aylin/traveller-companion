@@ -6,7 +6,7 @@
   Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
 </script>
 <script type=module>
-// Tests for the ship design details (app/docs/02-crew-ship-dice.md, "Ship design details"; the passenger list part of app/docs/18 §7)
+// Tests for the ship design details (app/docs/02-crew-ship-dice.md, "Ship design details"; the passenger list part of app/docs/20 §7)
 import * as store from '../js/store.js';
 import * as SD from '../js/shipdesign.js';
 import * as M from '../js/manifest.js';
@@ -31,7 +31,7 @@ try {
   // hardpoints and airlocks (HG p.26, 25)
   eq('hardpoints 200 t', SD.hardpoints(ship({ weapons: [{ mount: 'turret' }, { mount: 'large bay' }] })), { max: 2, used: 6, spinal: 0, firm: false });
   eq('firmpoints 40 t', SD.hardpoints(ship({ tons: 40 })).max, 2); eq('airlocks 250 t', SD.airlocks(ship({ tons: 250 })), 2);
-  // passengers live on the manifest; rooms point at them (docs/18 §7, SD2, P4, P7, P8)
+  // passengers live on the manifest; rooms point at them (docs/20 §7, SD2, P4, P7, P8)
   store.put('chars', { id: 'C1', name: 'Ana', chars: {}, skills: [] }, 0); store.put('chars', { id: 'C2', name: 'Bo', chars: {}, skills: [] }, 0);
   { const s = ship({ staterooms: 0, crew: [{ role: 'Pilot', charId: 'C1' }, { role: 'Engineer', charId: 'C2' }, { role: 'Captain', charId: 'C1' }],
       manifest: [{ id: 'p1', name: 'Pax', cls: 'basic', berth: 'shared', state: 'aboard' }, { id: 'p2', name: 'Lady X', cls: 'high', berth: 'stateroom', state: 'aboard' }, { id: 'p3', name: 'Frozen', cls: 'low', berth: 'low', state: 'frozen' }],

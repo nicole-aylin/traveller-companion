@@ -1,0 +1,117 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the captain's log (app/docs/20-captains-log.md §10, test/log.html)
+import * as store from '../js/store.js';
+import * as LG from '../js/log.js';
+import * as LU from '../js/log-ui.js';
+import { setClock, now, advance } from '../js/campaign.js';
+import { addHours } from '../js/travel.js';
+import { addLedger } from '../js/ship.js';
+import { cargoMoney } from '../js/trade.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const wipe = () => { for (const d of store.all('log')) store.del('log', d.id); };
+const kinds = id => (LG.getDay(id)?.entries || []).map(e => e.kind);
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 42, hour: 9 });
+  // day ids
+  eq('dayId pads', LG.dayId({ year: 1105, day: 7 }), '1105-007');
+  eq('day 365 23:00 +1 h', LG.dayAfter({ year: 1105, day: 365, hour: 23 }, 1), '1106-001');
+  // chronicle creates the day and appends; sorted by hour then at
+  wipe();
+  ok('no day yet', !LG.getDay('1105-042'));
+  LG.chronicle('move', 'Second at 9');
+  LG.addEntry({ text: 'Early', kind: 'note' }, { year: 1105, day: 42, hour: 3 });
+  LG.chronicle('move', 'Third at 9');
+  eq('day created, three entries', LG.getDay('1105-042').entries.length, 3);
+  eq('sorted by hour then at', LG.sorted(LG.getDay('1105-042')).map(e => e.text), ['Early', 'Second at 9', 'Third at 9']);
+  // the auto switch
+  LG.setSetting('auto', false);
+  ok('auto off: chronicle adds nothing', LG.chronicle('money', 'x') === null);
+  ok('auto off: notes still work', !!LG.addNote('A note'));
+  LG.setSetting('auto', true);
+  // a jump of 168 hours from day 42 (L3)
+  wipe();
+  { const start = now(); LG.chronicle('jump', 'Jumped', { stamp: start }); const end = advance(168, 'jump'); LG.chronicle('arrive', 'Emerged', { stamp: end });
+    eq('jump on day 42', kinds('1105-042'), ['jump']); eq('arrival on day 49', kinds('1105-049'), ['arrive']); ok('nothing between', !LG.getDay('1105-045')); }
+  setClock({ year: 1105, day: 42, hour: 9 });
+  // money: a plain ledger line is logged; one that belongs to a logged action is not (L6)
+  wipe();
+  { const s = { id: 'SH1', name: 'Beowulf', finance: { funds: 100000 }, ledger: [], location: { hex: '' } };
+    addLedger(s, 'Berthing fee', -500); eq('ledger line logged as money', kinds('1105-042'), ['money']);
+    ok('money text', /Berthing fee, −Cr500/.test(LG.getDay('1105-042').entries[0].text));
+    addLedger(s, 'Fares', 1000, { logged: true }); eq('logged flag skips money', kinds('1105-042'), ['money']);
+    wipe(); cargoMoney(s, null, -18000, 'Bought 12t Electronics on Regina');
+    eq('buying cargo: one cargo entry, no money', kinds('1105-042'), ['cargo']); eq('cargo ledger line written', s.ledger.length, 3); eq('funds', s.finance.funds, 100000 - 500 + 1000 - 18000); }
+  // editing, summary basis, redo
+  wipe();
+  { const a = LG.chronicle('move', 'Original'); const n = LG.addNote('Mine');
+    LG.editEntry(n.id, { text: 'Mine, changed' }); ok('user edit not marked', !LG.findEntry(n.id).e.edited);
+    LG.setSummary('1105-042', 'We moved.'); ok('fresh summary up to date', !LG.outOfDate(LG.getDay('1105-042')));
+    LG.editEntry(a.id, { text: 'Changed' }); ok('app edit marked edited', LG.findEntry(a.id).e.edited);
+    ok('summary out of date after change', LG.outOfDate(LG.getDay('1105-042')));
+    LG.setSummary('1105-042', 'We moved again.'); ok('redo clears out of date', !LG.outOfDate(LG.getDay('1105-042'))); }
+  // deleting the last entry of a day with no summary or title removes it
+  wipe();
+  { const e = LG.addNote('Only'); LG.deleteEntry(e.id); ok('empty day deleted', !LG.getDay('1105-042'));
+    const f = LG.addNote('Kept'); LG.setTitle('1105-042', 'A title'); LG.deleteEntry(f.id); ok('day with a title kept', !!LG.getDay('1105-042')); }
+  // export then import
+  wipe();
+  LG.addEntry({ text: 'Emerged at Jenghe', source: 'app', kind: 'arrive' }, { year: 1105, day: 42, hour: 6 });
+  LG.addEntry({ text: 'The broker knew our name.\nNot a good sign.', kind: 'note' }, { year: 1105, day: 42, hour: 14 });
+  LG.addEntry({ text: 'A cutter shadowed us', source: 'claude', kind: 'note' }, { year: 1105, day: 43, hour: 22 });
+  LG.setTitle('1105-042', 'Arrival at Jenghe'); LG.setSummary('1105-042', 'We came out of jump.');
+  { const shape = () => LG.days().map(id => { const d = LG.getDay(id); return [id, d.title, d.summary?.text || null, LG.sorted(d).map(e => [e.id, e.hour, e.source, e.kind, e.text])]; });
+    const before = shape(); const md = LG.exportMarkdown({ ship: 'Beowulf (Type A)' });
+    ok('export has heading and comment ids', /^# Captain's log: Beowulf/.test(md) && /## 1105-042 · Arrival at Jenghe/.test(md) && /<!-- id:/.test(md));
+    ok('multi-line text indented', /\n {2}Not a good sign\./.test(md));
+    wipe(); const r = LG.importMarkdown(md);
+    eq('import restores everything', shape(), before); eq('import counts', [r.added, r.days], [3, 2]);
+    ok('imported summary up to date', !LG.outOfDate(LG.getDay('1105-042')));
+    const r2 = LG.importMarkdown(md); eq('importing twice adds nothing', [r2.added, r2.skipped], [0, 3]); eq('still three entries', LG.days().reduce((t, id) => t + LG.getDay(id).entries.length, 0), 3); }
+  // paste
+  wipe();
+  { const xs = LG.addPaste('[14:00] Shots fired\n\nWe ran.'); eq('paste: two Claude entries', xs.map(x => [x.source, x.hour, x.text]), [['claude', 14, 'Shots fired'], ['claude', 9, 'We ran.']]); }
+  // summary prompt
+  { const d = LG.getDay('1105-042'); LG.addEntry({ text: 'Bought <b>12t</b> of goods', source: 'app', kind: 'cargo' }, { year: 1105, day: 42, hour: 10 });
+    const p = LG.summaryPrompt(LG.getDay('1105-042'), 'captain', { ship: 'Beowulf', state: { hull: '40/40', fuel: '20/41 t', funds: 'Cr1,000', crits: '', cargo: '12/81 t' }, aboard: [{ name: 'Ana Dorn', cls: 'High', dest: 'Regina' }] });
+    ok('prompt has every entry', LG.sorted(LG.getDay('1105-042')).every(e => p.includes(e.text)));
+    ok('prompt has hull, fuel, funds and passengers', /hull 40\/40/.test(p) && /fuel 20\/41 t/.test(p) && /funds Cr1,000/.test(p) && /Ana Dorn \(High, bound for Regina\)/.test(p));
+    ok('prompt adds no HTML', !/<(?!b>|\/b>)[a-z]/i.test(p)); }
+  // L11 cap
+  wipe();
+  { for (let i = 0; i < LG.CAP; i++) LG.addEntry({ text: 'n' + i, kind: 'note' }); LG.chronicle('money', 'a'); LG.chronicle('money', 'b');
+    eq('over the cap, money merged', LG.getDay('1105-042').entries.length, LG.CAP + 1); ok('merged text', /And 2 more ledger entries/.test(LG.getDay('1105-042').entries.at(-1).text)); }
+  // UI: the Log view
+  wipe();
+  { const root = document.getElementById('root'); let n = 0; const rr = () => { n++; LU.render(root); };
+    LU.bind(root, rr, () => {}); LU.render(root);
+    ok('UI heading', /Captain's log, 1105-042/.test(root.textContent));
+    root.querySelector('#lg-text').value = 'Docked at the highport.'; click(root.querySelector('[data-lg=add]'));
+    eq('UI note added', LG.getDay('1105-042')?.entries.map(e => [e.source, e.text]), [['user', 'Docked at the highport.']]);
+    ok('UI entry shown', /Docked at the highport/.test(root.querySelector('.log-list').textContent));
+    LG.chronicle('fuel', 'Refuelled 40 t');
+    click(root.querySelector('[data-lgf=events]')); ok('UI events filter', /Refuelled/.test(root.querySelector('.log-list').textContent) && !/Docked/.test(root.querySelector('.log-list').textContent));
+    click(root.querySelector('[data-lgf=all]'));
+    root.querySelector('#lg-y').value = 1105; root.querySelector('#lg-d').value = 40; click(root.querySelector('[data-lg=go]'));
+    ok('UI other day asks for the hour', !!root.querySelector('#lg-hour'));
+    root.querySelector('#lg-text').value = 'Filled in later'; root.querySelector('#lg-hour').value = 8; click(root.querySelector('[data-lg=add]'));
+    eq('UI note on another day', LG.getDay('1105-040')?.entries.map(e => e.hour), [8]);
+    click(root.querySelector('[data-lg=next]')); ok('UI next day with entries', /Captain's log, 1105-042/.test(root.textContent));
+    click(root.querySelector('[data-lge]')); const md = document.querySelector('.modal'); md.querySelector('#le-text').value = 'Docked, berth 12.'; click(md.querySelector('#le-ok'));
+    ok('UI edit entry', LG.sorted(LG.getDay('1105-042')).some(e => e.text === 'Docked, berth 12.'));
+    LU.quickLog(() => {}); const q = [...document.querySelectorAll('.modal')].at(-1); q.querySelector('#ql-text').value = 'Quick one'; click(q.querySelector('#ql-add'));
+    ok('UI quick log', LG.getDay('1105-042').entries.some(e => e.text === 'Quick one')); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `log: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

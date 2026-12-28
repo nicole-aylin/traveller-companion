@@ -1,5 +1,5 @@
 import * as store from './store.js';
-import { GOODS, purchasePct, salePct, PASSAGE, freightDice, trafficDice, parseUWP, tradeCodes, TRADE_CODE_NAMES, charDM } from './rules.js';
+import { GOODS, purchasePct, salePct, PASSAGE, freightDice, trafficDice, trafficDMs, parseUWP, tradeCodes, TRADE_CODE_NAMES, charDM } from './rules.js';
 import { distribution, rollExpr, nd, sum, d66, d6, d10 } from './dice.js';
 import { $, esc, sgn, cr, renderInto, modal, toast, diceHTML, logRoll, skillLevel, quickCheck, resultHTML, askClaude, claudeHTML } from './ui.js';
 import { currentShipId, setCurrentShip, cargoUsed, addLedger } from './ship.js';
@@ -14,6 +14,16 @@ import { tradeOpts } from './tradeopts.js';
 import { routeInfo, routeOpts } from './routes.js';
 import { bandText, big, goodName, currencyOf } from './econ-ui.js';
 import * as B from './biz.js';
+import * as LG from './log.js';
+import * as MU from './manifest-ui.js';
+
+// A cargo deal's money is logged once, as a `cargo` entry (L6)
+const ledgerL = (s, d, a) => addLedger(s, d, a, { logged: true });
+export function cargoMoney(ship, here, amt, desc) {
+  const ok = B.money(ship, here, amt, desc, ledgerL);
+  if (ok !== false) LG.chronicle('cargo', `${desc}, ${amt < 0 ? 'paid' : 'received'} ${cr(Math.abs(amt))}.`, { shipId: ship.id, hex: here?.id || null, data: { amount: Math.round(amt) } });
+  return ok;
+}
 
 // Starport trade effects (Companion p.129-130), only with portDetail and portTrade on and port detail rolled
 const portEff = s => { const o = opts(); return o.portDetail && o.portTrade && s?.port ? C.portTradeEffects(s.port) : null; };
@@ -70,16 +80,6 @@ function available(sys, market) {
 }
 
 // Freight and passenger expectations (Core p.239-241)
-function trafficDMs(a, b, pc, kind) {
-  let dm = 0;
-  for (const s of [a, b]) {
-    const u = parseUWP(s?.uwp) || {};
-    if (kind === 'freight') { dm += u.pop <= 1 ? -4 : u.pop >= 8 ? 4 : u.pop >= 6 ? 2 : 0; dm += u.tl <= 6 ? -1 : u.tl >= 9 ? 2 : 0; dm += s?.zone === 'A' ? -2 : s?.zone === 'R' ? -6 : 0; }
-    else { dm += u.pop <= 1 ? -4 : u.pop >= 8 ? 3 : u.pop >= 6 ? 1 : 0; dm += s?.zone === 'A' ? 1 : s?.zone === 'R' ? -4 : 0; }
-    dm += { A: 2, B: 1, E: -1, X: -3 }[u.port] || 0;
-  }
-  return dm - Math.max(0, pc - 1);
-}
 const D2 = [...distribution(2)];
 const expDice = (dm, fn) => D2.reduce((s, [t, p]) => s + fn(t + dm) * 3.5 * p, 0);
 function freightEstimate(a, b, pc) {
@@ -184,8 +184,8 @@ function sogButtons(here, market) {
 }
 
 function coreTrafficHTML(here, dests) {
-  return `<div class="scroll"><table><thead><tr><th class="name">Destination</th><th>pc</th><th>UWP</th><th>Freight ~tons</th><th>Freight Cr/t</th><th>Pax H/M/B/L ~</th><th>High fare</th></tr></thead><tbody>
-    ${dests.map(d => { const f = freightEstimate(here, d.s, d.pc); return `<tr><td class="name"><button class="link" data-dest="${esc(d.s.id)}">${esc(d.s.name)}</button></td><td>${d.pc}</td><td>${esc(d.s.uwp)}</td><td>${Math.round(f.tons)}${f.newMarket ? ' <span class="tag" title="New market: ×3 at a higher rate">new</span>' : ''}</td><td>${cr(f.rate)}</td><td>${['high', 'middle', 'basic', 'low'].map(k => Math.round(f.pax[k])).join(' / ')}</td><td>${cr(f.fares.high)}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No worlds within range.</td></tr>'}
+  return `<div class="scroll"><table><thead><tr><th class="name">Destination</th><th>pc</th><th>UWP</th><th>Freight ~tons</th><th>Freight Cr/t</th><th>Pax H/M/B/L ~</th><th>High fare</th><th></th></tr></thead><tbody>
+    ${dests.map(d => { const f = freightEstimate(here, d.s, d.pc); return `<tr><td class="name"><button class="link" data-dest="${esc(d.s.id)}">${esc(d.s.name)}</button></td><td>${d.pc}</td><td>${esc(d.s.uwp)}</td><td>${Math.round(f.tons)}${f.newMarket ? ' <span class="tag" title="New market: ×3 at a higher rate">new</span>' : ''}</td><td>${cr(f.rate)}</td><td>${['high', 'middle', 'basic', 'low'].map(k => Math.round(f.pax[k])).join(' / ')}</td><td>${cr(f.fares.high)}</td><td><button class="ghost" data-bookpax="${esc(d.s.id)}">Book passengers…</button></td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No worlds within range.</td></tr>'}
     </tbody></table></div>
     <p class="small muted">Expected values from the traffic tables with world DMs and −1 per parsec past the first (Core p.239-241), before the Effect of a Broker or Streetwise check.</p>`;
 }
@@ -329,6 +329,7 @@ export function bind(root, rerender) {
     if (act === 'ftLook' && here) ftLook(here, rerender);
     if (act === 'whSell' && here) warehouseSell(here, ship, rerender);
     if (b.dataset.contracts && here) contractsDialog(here, ship, b.dataset.contracts, rerender);
+    if (b.dataset.bookpax && ship) { if (ship.location?.hex !== here?.id) toast(`${ship.name} is not at ${here?.name}: fares are booked from where the ship is`); MU.bookDialog(ship, { save: (x, d) => store.put('ships', x, d), rerender, addLedger, dest: b.dataset.bookpax }); }
     if (b.dataset.forecast && here) forecast(here, b.dataset.forecast, rerender);
     if (b.dataset.ftbuy && here && ship) ftBuy(here, ship, +b.dataset.ftbuy, rerender);
     if (b.dataset.ftask && here) ftAsk(here, +b.dataset.ftask, root, rerender);
@@ -336,7 +337,7 @@ export function bind(root, rerender) {
     if (b.dataset.dest) { const s = store.get('systems', b.dataset.dest); toast(`${s.name}: ${s.uwp} ${codesOf(s).join(' ')}`); }
     if (b.dataset.buy && ship && here) buyDialog(GOODS.find(g => g.d === +b.dataset.buy), here, ship, rerender);
     if (b.dataset.sell && ship && here) sellDialog(+b.dataset.sell, here, ship, rerender);
-    if (b.dataset.deliver && ship) { const l = ship.cargo.lots[+b.dataset.deliver]; ship.cargo.lots.splice(+b.dataset.deliver, 1); if (l?.freight && l.fee) addLedger(ship, `Freight delivered: ${l.tons} t`, l.fee); store.put('ships', ship, 0); rerender(); }
+    if (b.dataset.deliver && ship) { const l = ship.cargo.lots[+b.dataset.deliver]; ship.cargo.lots.splice(+b.dataset.deliver, 1); if (l?.freight) { if (l.fee) addLedger(ship, `Freight delivered: ${l.tons} t`, l.fee, { logged: true }); LG.chronicle('freight', `Delivered ${l.tons} t of freight${l.fromName ? ` from ${l.fromName}` : ''}${l.fee ? `, paid ${cr(l.fee)}` : ''}.`, { shipId: ship.id, hex: ship.location?.hex || null, data: { tons: l.tons, pay: l.fee || 0 } }); } store.put('ships', ship, 0); rerender(); }
     if (b.dataset.bz && ship) B.shipAction(b, ship, (x, d) => store.put('ships', x, d), rerender, addLedger);
   });
 }
@@ -435,7 +436,7 @@ function buyDialog(g, here, ship, rerender) {
     if (!rf && t > free) { toast(`Only ${free} tons free in the hold`); return; }
     if (avail != null && t > avail) { toast(`The supplier only has ${avail} tons`); return; }
     const cost = t * p + f + po.fees;
-    if (!B.money(ship, here, -cost, `Bought ${t}t ${g.name} on ${here.name}`, addLedger)) { toast(currencyOf(here) ? `Not enough ${currencyOf(here).name}: change money on the Ship tab first` : `Not enough ship funds (${cr(ship.finance?.funds)}). Update funds on the Ship tab.`); return; }
+    if (!cargoMoney(ship, here, -cost, `Bought ${t}t ${g.name} on ${here.name}`)) { toast(currencyOf(here) ? `Not enough ${currencyOf(here).name}: change money on the Ship tab first` : `Not enough ship funds (${cr(ship.finance?.funds)}). Update funds on the Ship tab.`); return; }
     if (trouble?.kind === 'loss') t = Math.max(0, Math.round(t * (1 - Math.min(100, trouble.v * 10) / 100)));
     if (trouble?.kind === 'delay') applyDelay(ship, here, trouble.v);
     if (po.hours) { const ip = ship.finance.inPort; if (ip?.hex === here.id) ip.loadHours = (+ip.loadHours || 0) + po.hours; if ($('#po-clock', m.el)?.checked) advance(po.hours, `Loading ${g.name}`); }
@@ -507,7 +508,7 @@ function sellDialog(i, here, ship, rerender) {
     if (trouble?.kind === 'delay') applyDelay(ship, here, trouble.v);
     if (po.hours) { const ip = ship.finance.inPort; if (ip?.hex === here.id) ip.loadHours = (+ip.loadHours || 0) + po.hours; if ($('#po-clock', m.el)?.checked) advance(po.hours, `Discharging ${g.name}`); }
     ship.cargo.lots.splice(i, 1);
-    B.money(ship, here, net, `Sold ${lot.tons}t ${g.name} on ${here.name}`, addLedger);
+    cargoMoney(ship, here, net, `Sold ${lot.tons}t ${g.name} on ${here.name}`);
     const shares = B.payShares(ship, net - lot.paid * lot.tons, addLedger);
     if (here.trade?.schemeCredit === 'waive' && $('#df-waive', m.el)?.checked) { delete here.trade.schemeCredit; store.put('systems', here, 0); }
     B.applyExposures(here, exposed);
@@ -549,6 +550,7 @@ function contractsDialog(here, ship, destHex, rerender) {
   m.el.addEventListener('click', e => {
     const i = e.target.dataset.take; if (i == null) return; const l = lots[+i];
     const free = Math.max(0, (+ship.cargo?.cap || 0) - cargoUsed(ship)); if (l.tons > free) { toast(`Only ${free} tons free`); return; }
+    LG.chronicle('freight', `Loaded ${l.tons} t of freight for ${p.s.name}, ${cr(Math.round(l.tons * rate))} on delivery.`, { shipId: ship.id, hex: here.id, data: { tons: l.tons, dest: destHex, pay: Math.round(l.tons * rate) } });
     ship.cargo.lots.push({ good: `Freight for ${p.s.name}`, tons: l.tons, paid: 0, freight: true, dest: destHex, fee: Math.round(l.tons * rate), special: l.special || undefined, from: here.id, fromName: here.name, at: Date.now(), ...(leadWeeks ? { departs: addHours(now(), leadWeeks * 168) } : {}), ...(T().portOps ? { terms: 'CIF', packing: 'container' } : {}) });
     const mk2 = mk(here); mk2.taken = { ...(mk2.taken || {}), [`${destHex}:${wk}`]: [...taken, +i] }; taken.push(+i); store.put('markets', mk2, 0); store.put('ships', ship, 0);
     e.target.replaceWith('taken'); rerender();
@@ -600,7 +602,7 @@ async function ftAsk(here, i, root, rerender) {
 function ftBuy(here, ship, i, rerender) {
   const market = mk(here); const l = market.ftLots[i]; const free = Math.max(0, (+ship.cargo?.cap || 0) - cargoUsed(ship));
   if (l.tons > free) { toast(`Only ${free} tons free`); return; }
-  if (!B.money(ship, here, -l.origin * l.tons, `Bought ${l.tons}t ${l.name} on ${here.name} (FT lot)`, addLedger)) { toast('Not enough funds'); return; }
+  if (!cargoMoney(ship, here, -l.origin * l.tons, `Bought ${l.tons}t ${l.name} on ${here.name} (FT lot)`)) { toast('Not enough funds'); return; }
   ship.cargo.lots.push({ good: l.name, code: l.code, tons: l.tons, paid: l.origin, origin: l.origin, risk: l.risk, affinity: l.affinity, type: 'ft', swindle: l.swindle || undefined, desc: l.desc || undefined, from: here.id, fromName: here.name, at: Date.now() });
   market.ftLots.splice(i, 1); store.put('markets', market, 0); store.put('ships', ship, 0); rerender();
 }
@@ -616,7 +618,7 @@ function ftSell(i, here, ship, rerender) {
   const price = Math.round(lot.origin * re.pct / 100);
   const m = modal(`Sell ${lot.tons}t of ${lot.good}`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${re.pct}%</div><div>${esc(re.name)}${lot.swindle ? ' (swindled)' : ''}</div><div class="small muted">3D ${sum(d)} ${parts.map(([v, k]) => `${k} ${sgn(v)}`).join(', ')} (FT p.39; Broker 1+ +1, 3+ +2, house)</div></div></div>
     <p>Offer ${cr(price)} a ton, ${cr(price * lot.tons)} in all (paid ${cr(lot.paid * lot.tons)}). Refusing means waiting at least a month for a better buyer.</p><div class="row end"><button class="primary" id="fs-ok">Accept</button></div>`);
-  $('#fs-ok', m.el).onclick = () => { ship.cargo.lots.splice(i, 1); B.money(ship, here, price * lot.tons, `Sold ${lot.tons}t ${lot.good} on ${here.name} (FT lot)`, addLedger); B.payShares(ship, (price - lot.paid) * lot.tons, addLedger); store.put('ships', ship, 0); m.close(); rerender(); };
+  $('#fs-ok', m.el).onclick = () => { ship.cargo.lots.splice(i, 1); cargoMoney(ship, here, price * lot.tons, `Sold ${lot.tons}t ${lot.good} on ${here.name} (FT lot)`); B.payShares(ship, (price - lot.paid) * lot.tons, addLedger); store.put('ships', ship, 0); m.close(); rerender(); };
 }
 function warehouseSell(here, ship, rerender) {
   const bz = B.bizAt(here.id); const w = bz?.warehouse || []; if (!w.length) return;
@@ -625,7 +627,7 @@ function warehouseSell(here, ship, rerender) {
     const i = e.target.dataset.wh; if (i == null) return; const x = w[+i]; const g = GOODS.find(y => y.name === x.good); if (!g) return;
     const d = nd(3); const mod = sellMod(g, codesOf(here), here); const pct = salePct(sum(d) + mod); const gross = Math.round(g.price * pct / 100 * x.tons);
     logRoll({ label: `Factor sells ${x.good} on ${here.name}`, total: sum(d) + mod, dice: d });
-    B.money(ship, here, gross, `Factor sold ${x.tons}t ${x.good} on ${here.name}`, addLedger); w.splice(+i, 1); store.put('business', bz, 0); store.put('ships', ship, 0);
+    cargoMoney(ship, here, gross, `Factor sold ${x.tons}t ${x.good} on ${here.name}`); w.splice(+i, 1); store.put('business', bz, 0); store.put('ships', ship, 0);
     $('#wh-out', m.el).innerHTML = `<p>Sold at ${pct}% for ${cr(gross)}.</p>`; rerender();
   });
 }

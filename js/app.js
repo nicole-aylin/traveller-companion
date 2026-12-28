@@ -12,6 +12,9 @@ import * as TO from './tradeopts.js';
 import { stampStr } from './travel.js';
 import * as NU from './names-ui.js';
 import { seedDefaults } from './names.js';
+import * as logui from './log-ui.js';
+import { chronicle } from './log.js';
+import { hoursBetween } from './travel.js';
 
 const VIEWS = {
   crew: { label: 'Crew', icon: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0"/>', mod: crew },
@@ -19,6 +22,7 @@ const VIEWS = {
   map: { label: 'Map', icon: '<path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/>', mod: map },
   create: { label: 'Create', icon: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3"/>', mod: wizard },
   trade: { label: 'Trade', icon: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>', mod: trade },
+  log: { label: 'Log', icon: '<path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/>', mod: logui },
 };
 let current = 'crew';
 const roots = {};
@@ -68,6 +72,9 @@ function syncStatus() {
 // Campaign settings: Companion option switches and the clock (spec 10 §0.3, §0.2)
 function settingsDialog() {
   const m = modal('Campaign settings', '<div id="st"></div>', { wide: true });
+  // A hand change of the clock over a day goes in the captain's log (L12)
+  const clockLog = (before, why) => { const after = now(); const h = hoursBetween(before, after); if (Math.abs(h) > 24) chronicle('clock', `Clock ${h > 0 ? 'advanced' : 'set back'} ${fmtH(Math.abs(h))} by hand (${stampStr(before)} → ${stampStr(after)})${why ? ': ' + why : ''}.`, { data: { from: before, to: after } }); };
+  const fmtH = h => (h >= 48 ? `${+(h / 24).toFixed(1)} days` : `${h} hours`);
   const draw = () => {
     const o = opts(); const t = now();
     $('#st', m.el).innerHTML = `
@@ -127,9 +134,9 @@ function settingsDialog() {
     const k = e.target.dataset.opt; if (k) { setOpt(k, e.target.checked); setTimeout(draw, 0); return; }
     const tk = e.target.dataset.topt; if (tk) { P.setTradeOpt(tk, e.target.type === 'checkbox' ? e.target.checked : e.target.value); setTimeout(draw, 0); return; }
     if (e.target.dataset.tpreset && TO.ECON_PRESETS[e.target.value]) { TO.setTradeOpts(TO.ECON_PRESETS[e.target.value].set); setTimeout(draw, 0); return; }
-    if (['st-y', 'st-d', 'st-h'].includes(e.target.id)) { setClock({ year: +$('#st-y', m.el).value || 0, day: Math.min(365, Math.max(1, +$('#st-d', m.el).value || 1)), hour: Math.min(23, Math.max(0, +$('#st-h', m.el).value || 0)) }); setTimeout(() => { draw(); syncStatus(); }, 0); }
+    if (['st-y', 'st-d', 'st-h'].includes(e.target.id)) { const before = now(); setTimeout(() => clockLog(before), 0); setClock({ year: +$('#st-y', m.el).value || 0, day: Math.min(365, Math.max(1, +$('#st-d', m.el).value || 1)), hour: Math.min(23, Math.max(0, +$('#st-h', m.el).value || 0)) }); setTimeout(() => { draw(); syncStatus(); }, 0); }
   });
-  m.el.addEventListener('click', e => { const ta = e.target.closest('[data-alltopts]')?.dataset.alltopts; if (ta) { for (const x of P.PORT_OPTIONS) P.setTradeOpt(x.key, ta === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const all = e.target.closest('[data-allopts]')?.dataset.allopts; if (all) { for (const x of OPTIONS) setOpt(x.key, all === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const h = e.target.closest('[data-adv]')?.dataset.adv; if (h) { advance(+h, 'set by hand'); setTimeout(() => { draw(); syncStatus(); }, 0); } });
+  m.el.addEventListener('click', e => { const ta = e.target.closest('[data-alltopts]')?.dataset.alltopts; if (ta) { for (const x of P.PORT_OPTIONS) P.setTradeOpt(x.key, ta === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const all = e.target.closest('[data-allopts]')?.dataset.allopts; if (all) { for (const x of OPTIONS) setOpt(x.key, all === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const h = e.target.closest('[data-adv]')?.dataset.adv; if (h) { const before = now(); advance(+h, 'set by hand'); clockLog(before); setTimeout(() => { draw(); syncStatus(); }, 0); } });
   draw();
 }
 
@@ -161,6 +168,7 @@ async function boot() {
     VIEWS[k].mod.bind(el, () => { if (current === k) render(k); }, go);
   }
   $('#dice-btn').addEventListener('click', rollLogDialog);
+  $('#log-btn')?.addEventListener('click', () => logui.quickLog(go));
   $('#settings-btn')?.addEventListener('click', settingsDialog);
   $('#clock-btn')?.addEventListener('click', settingsDialog);
   store.onChange(schedule);

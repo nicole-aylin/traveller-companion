@@ -6,6 +6,7 @@
 import * as store from './store.js';
 import { esc, sgn, cr, toast } from './ui.js';
 import * as M from './manifest.js';
+import * as MU from './manifest-ui.js';
 
 const PAGE = { core: p => `Core p.${p}`, hg: p => `HG p.${p}` };
 
@@ -269,6 +270,7 @@ export function accommodationHTML(s) {
     <h3>Staterooms, berths and passengers <span class="hint">Core p.154, 158, 183, 238; High Guard p.24, 51</span></h3>
     <p class="small">Aboard: ${a.chars} character${a.chars === 1 ? '' : 's'}${cls.length ? ', passengers ' + cls.join(', ') : ', no passengers'}${frozen.length ? ` (${frozen.length} frozen)` : ''}. Staterooms ${sp.rooms} / ${sp.have} used · ${a.free} bed${a.free === 1 ? '' : 's'} free · low berths ${sp.low} / ${sp.lowHave}${highDM ? ` · DM+${highDM} seeking high passengers (Core p.186)` : ''}</p>
     ${over ? `<p class="small warn-box">More people than ${sp.rooms > sp.have ? 'staterooms' : 'low berths'}: the referee decides what crowding costs (P6).</p>` : ''}
+    ${MU.headerHTML(s)}${MU.arrivedHTML(s)}
     ${a.unplaced.length ? `<p class="small muted">Not placed in a room yet (each counted as the stateroom they need): ${a.unplaced.map(esc).join(', ')}.</p>` : ''}
     <table class="stack rooms"><thead><tr><th>Room</th><th>Type</th><th>Double</th><th>Occupants</th><th></th></tr></thead><tbody>
     ${s.rooms.map((r, i) => `<tr><td>${i + 1}</td>
@@ -279,12 +281,12 @@ export function accommodationHTML(s) {
     </tbody></table>
     <div class="row wrap"><button data-sd="addroom">Add stateroom</button><span class="small muted">Double occupancy costs nothing, but cramped quarters wear on a crew over time (HG p.24). Basic passengers share.</span></div>
     <h4>Passenger list</h4>
-    ${awake.map(p => { const i = idx(p.id); return `<div class="item-row pax"><input id="sd-pn-${i}" data-k="manifest.${i}.name" value="${esc(p.name || '')}" placeholder="Name" aria-label="Passenger name">${clsSel(p, i)}${roomSel(p)}<input id="sd-pnote-${i}" data-k="manifest.${i}.note" value="${esc(p.note || '')}" placeholder="Note (destination, business…)" aria-label="Note"><button class="icon" data-sd="delpax" data-id="${esc(p.id)}" aria-label="Remove ${esc(paxLabel(p))} from the list">✕</button></div>`; }).join('') || '<p class="muted small">No passengers awake aboard.</p>'}
-    <div class="row wrap"><select id="sd-newcls" aria-label="Class of the new passenger">${Object.entries(M.CLASSES).filter(([k]) => k !== 'low').map(([k, c]) => opt(k, 'middle', c.name)).join('')}</select><button data-sd="addpax">Add passenger</button><span class="small muted">Booking with fares, disembarking and revival come with the passenger list spec (docs/18 §7).</span></div>
+    ${awake.map(p => { const i = idx(p.id); return `<div class="item-row pax"><input id="sd-pn-${i}" data-k="manifest.${i}.name" value="${esc(p.name || '')}" placeholder="Name" aria-label="Passenger name">${clsSel(p, i)}${roomSel(p)}<input id="sd-pnote-${i}" data-k="manifest.${i}.note" value="${esc(p.note || '')}" placeholder="Note (business, story…)" aria-label="Note">${MU.rowExtras(s, p)}<button class="icon" data-sd="delpax" data-id="${esc(p.id)}" aria-label="Remove ${esc(paxLabel(p))} from the list">✕</button></div>`; }).join('') || '<p class="muted small">No passengers awake aboard.</p>'}
+    <div class="row wrap"><select id="sd-newcls" aria-label="Class of the new passenger">${Object.entries(M.CLASSES).filter(([k]) => k !== 'low').map(([k, c]) => opt(k, 'middle', c.name)).join('')}</select><button data-sd="addpax">Add passenger</button><button class="primary" data-pl="book">Book passengers…</button><span class="small muted">Booking finds passengers, takes fares into the ledger and logs it (Core p.238-239).</span></div>
     <h4>Low berths</h4>
     <div class="row wrap"><label class="inline">Low berths <input id="s-lowBerths" class="short" data-k="lowBerths" type="number" min="0" value="${esc(s.lowBerths || 0)}"></label>
       <span class="small muted">Half a ton each, 1 Power per 10 (HG p.24). Frozen passengers are on the passenger list as Low.</span></div>
-    ${frozen.map(p => { const i = idx(p.id); return `<div class="item-row lowocc"><input id="sd-low-${i}" data-k="manifest.${i}.name" value="${esc(p.name || '')}" placeholder="Sleeper's name" aria-label="Low passenger name"><input id="sd-lown-${i}" data-k="manifest.${i}.note" value="${esc(p.note || '')}" placeholder="Note (destination, revival…)" aria-label="Note"><button class="icon" data-sd="delpax" data-id="${esc(p.id)}" aria-label="Remove sleeper">✕</button></div>`; }).join('')}
+    ${frozen.map(p => { const i = idx(p.id); return `<div class="item-row lowocc"><input id="sd-low-${i}" data-k="manifest.${i}.name" value="${esc(p.name || '')}" placeholder="Sleeper's name" aria-label="Low passenger name"><input id="sd-lown-${i}" data-k="manifest.${i}.note" value="${esc(p.note || '')}" placeholder="Note" aria-label="Note">${MU.rowExtras(s, p)}<button class="icon" data-sd="delpax" data-id="${esc(p.id)}" aria-label="Remove sleeper">✕</button></div>`; }).join('')}
     <button data-sd="addlow" ${frozen.length >= (+s.lowBerths || 0) ? 'disabled' : ''}>Add a low passenger</button>
     <h4>Life support</h4>
     <p class="small">${cr(ls.total)} a month${ls.parts.length ? ': ' + ls.parts.map(esc).join(' + ') : ''} (Core p.154). Now on the finances: ${cr(+s.finance?.life || 0)}. <button class="ghost" data-sd="setlife">Set life support to ${cr(ls.total)}</button></p>

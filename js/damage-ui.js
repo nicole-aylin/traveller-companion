@@ -6,6 +6,8 @@ import { charDM } from './rules.js';
 import { $, esc, sgn, cr, modal, toast, logRoll, skillLevel, confirmBox } from './ui.js';
 import { now, advance, rollKinds, conditionDMs, fmtHours } from './campaign.js';
 import { stampStr } from './travel.js';
+import * as LG from './log.js';
+import { randomOccupant } from './manifest.js';
 
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
@@ -107,6 +109,13 @@ function bindPort(m, pb, s) {
 const portOpts = m => ({ on: !!$('#pr-on', m.el)?.checked, rush: !!$('#pr-rush', m.el)?.checked, weekly: +$('#pr-berth', m.el)?.value || 0, labour: $('#pr-lab', m.el)?.value === '' || !$('#pr-lab', m.el) ? null : +$('#pr-lab', m.el).value });
 
 // ---------- dialogs ----------
+// One `damage` log entry for a hit: hull lost and the critical hits it caused
+function damageEntry(s, hull0, log) {
+  const lost = hull0 - (+s.hull?.cur || 0); const crits = log.filter(l => /Severity|critical/i.test(l));
+  if (!lost && !crits.length) return;
+  LG.chronicle('damage', `${lost ? `Took ${lost} hull damage (hull ${s.hull.cur}/${s.hull.max}).` : ''}${crits.length ? ' ' + crits.join('. ') + '.' : ''}`.trim(), { shipId: s.id, hex: s.location?.hex || null, data: { hull: s.hull?.cur, lost } });
+}
+export { damageEntry };
 function damageDialog(s, save, rerender) {
   const tons = +s.tons || 0;
   const m = modal(`${s.name}: damage`, `
@@ -121,8 +130,11 @@ function damageDialog(s, save, rerender) {
   eIn.addEventListener('input', () => { cb.checked = +eIn.value >= 6; });
   $('#dg-go', m.el).onclick = () => {
     s = store.get('ships', s.id) || s;
-    const log = D.applyDamage(s, { damage: +$('#dg-n', m.el).value || 0, effect: eIn.value, crit: cb.checked, mount: $('#dg-mount', m.el)?.value || '', loc: $('#dg-loc', m.el).value || null });
+    const hull0 = +s.hull?.cur || 0;
+    const log = D.applyDamage(s, { damage: +$('#dg-n', m.el).value || 0, effect: eIn.value, crit: cb.checked, mount: $('#dg-mount', m.el)?.value || '', loc: $('#dg-loc', m.el).value || null })
+      .map(l => /^A random occupant takes/.test(l) && randomOccupant(s) ? `${l} (rolled: ${randomOccupant(s)}, P9)` : l);
     for (const l of log) logRoll({ label: `${s.name}: ${l}`, total: 0 });
+    damageEntry(s, hull0, log);
     save(s, 0); rerender();
     $('#dg-out', m.el).innerHTML = listHTML(log.length ? log : ['No damage']); $('#dg-go', m.el).disabled = true;
   };
@@ -140,6 +152,7 @@ function juryDialog(s, h, save, rerender) {
     const fresh = store.get('ships', s.id) || s; const hh = D.hits(fresh).find(x => x.id === h.id); if (!hh) return;
     const c = w.calc(); const r = D.check(c.dm, 8); const log = D.juryResult(fresh, hh, r);
     logCheck(`${fresh.name}: jury-rig ${hh.loc} (${c.name})`, r); for (const l of log) logRoll({ label: `${fresh.name}: ${l}`, total: 0 });
+    LG.chronicle('repair', `${r.success ? 'Jury-rigged' : 'Failed to jury-rig'} the ${hh.loc}${r.success ? ' (lasts 1D hours)' : ''}. ${c.name} ${r.total}.`, { shipId: fresh.id, data: { loc: hh.loc, kind: 'jury', ok: r.success } });
     save(fresh, 0); rerender();
     $('#jr-out', m.el).innerHTML = rollLine(r, 'Engineer') + listHTML(log);
     h.tries = hh.tries; w.calc();
@@ -167,14 +180,15 @@ function repairDialog(s, h, save, rerender, addLedger) {
     if (port) {
       const bill = D.portBill({ tons: res.done ? res.parts : 0, hours, rush: po.rush, weekly: po.weekly, labour: po.labour });
       hours = bill.hours;
-      if (bill.parts) addLedger(fresh, `Port spare parts: ${res.parts} tons (${hh.loc})`, -bill.parts);
-      addLedger(fresh, `Port labour: ${hh.loc}${po.rush ? ' (rush job)' : ''}${res.done ? '' : ' (failed attempt, interpretation D22)'}`, -bill.labour);
-      if (bill.berth) addLedger(fresh, `Berthing: ${bill.days} day${bill.days > 1 ? 's' : ''} for repairs`, -bill.berth);
+      if (bill.parts) addLedger(fresh, `Port spare parts: ${res.parts} tons (${hh.loc})`, -bill.parts, { logged: true });
+      addLedger(fresh, `Port labour: ${hh.loc}${po.rush ? ' (rush job)' : ''}${res.done ? '' : ' (failed attempt, interpretation D22)'}`, -bill.labour, { logged: true });
+      if (bill.berth) addLedger(fresh, `Berthing: ${bill.days} day${bill.days > 1 ? 's' : ''} for repairs`, -bill.berth, { logged: true });
       lines.push(`Port bill: parts ${cr(bill.parts)}, labour ${cr(bill.labour)}, berthing ${cr(bill.berth)} = ${cr(bill.total)}`);
     }
     lines.push(`Time: ${hours} hours`);
     if ($('#rp-clock', m.el).checked) advance(hours, `${fresh.name}: repair ${hh.loc}`);
     logCheck(`${fresh.name}: repair ${hh.loc} (${c.name})`, r); logRoll({ label: `${fresh.name}: ${res.msg}`, total: res.parts || 0 });
+    LG.chronicle('repair', `${res.msg} ${c.name} ${r.total}, ${hours} hours.${port ? ' ' + lines.find(l => /^Port bill/.test(l)) + '.' : ''}`, { shipId: fresh.id, data: { loc: hh.loc, kind: 'proper', ok: !!res.done } });
     save(fresh, 0); rerender();
     $('#rp-out', m.el).innerHTML = rollLine(r, c.port ? 'Port mechanics' : 'Repair') + listHTML(lines);
     if (res.done) $('#rp-go', m.el).disabled = true;
@@ -197,13 +211,14 @@ function hullDialog(s, save, rerender, addLedger) {
     let hours = res.hours; const lines = [`${res.restored} points restored, ${res.failures} failed, ${res.hours} hours, ${port ? res.tons + ' tons bought from the port' : res.tons + ' tons of spares used'}; stopped: ${res.stop}`];
     if (port && res.hours) {
       const bill = D.portBill({ tons: res.tons, hours: res.hours, rush: po.rush, weekly: po.weekly, labour: po.labour }); hours = bill.hours;
-      if (bill.parts) addLedger(fresh, `Port spare parts: ${res.tons} tons (hull)`, -bill.parts);
-      addLedger(fresh, `Port labour: hull repair${po.rush ? ' (rush job)' : ''}`, -bill.labour);
-      if (bill.berth) addLedger(fresh, `Berthing: ${bill.days} day${bill.days > 1 ? 's' : ''} for repairs`, -bill.berth);
+      if (bill.parts) addLedger(fresh, `Port spare parts: ${res.tons} tons (hull)`, -bill.parts, { logged: true });
+      addLedger(fresh, `Port labour: hull repair${po.rush ? ' (rush job)' : ''}`, -bill.labour, { logged: true });
+      if (bill.berth) addLedger(fresh, `Berthing: ${bill.days} day${bill.days > 1 ? 's' : ''} for repairs`, -bill.berth, { logged: true });
       lines.push(`Port bill: parts ${cr(bill.parts)}, labour ${cr(bill.labour)}, berthing ${cr(bill.berth)} = ${cr(bill.total)}`);
     }
     if (hours && $('#hr-clock', m.el).checked) advance(hours, `${fresh.name}: hull repair`);
     for (const r of res.rolls) logCheck(`${fresh.name}: hull repair point (${c.name})`, r);
+    LG.chronicle('repair', `Hull repair: ${res.restored} point${res.restored === 1 ? '' : 's'} restored (hull ${fresh.hull.cur}/${fresh.hull.max}), ${res.hours} hours.${port ? ' ' + (lines.find(l => /^Port bill/.test(l)) || '') : ''}`.trim(), { shipId: fresh.id, data: { loc: 'Hull', kind: 'hull', ok: res.restored > 0 } });
     logRoll({ label: `${fresh.name}: hull repair: ${lines[0]}`, total: res.restored });
     save(fresh, 0); rerender();
     $('#hr-out', m.el).innerHTML = `<div class="row wrap">${res.rolls.map(r => `<span class="die ${r.success ? '' : 'drop'}" title="${r.total} vs 6+">${r.nat}</span>`).join('')}</div>${listHTML(lines)}<p class="small">Hull now ${fresh.hull.cur} / ${fresh.hull.max}.</p>`;
@@ -269,6 +284,7 @@ export async function action(b, s, save, rerender, addLedger) {
 // Pay one month's Poor Maintenance step; returns the log lines (shown as a toast and in the roll log)
 export function maintenanceStep(s, skip) {
   const res = D.maintenanceMonth(s, { skip });
+  if (res.roll) LG.chronicle('maint', `Maintenance missed: ${res.log.join('. ')}.`, { shipId: s.id, data: { result: res.roll.total } });
   for (const l of res.log) logRoll({ label: `${s.name}: ${l}`, total: res.roll?.total ?? 0 });
   if (res.roll) modal(`${s.name}: poor maintenance`, listHTML(res.log));
   return res;

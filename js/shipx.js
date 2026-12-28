@@ -11,6 +11,7 @@ import { opts, now, advance, addCondition, rollKinds, conditionDMs } from './cam
 import { stampStr, addHours } from './travel.js';
 import * as D from './damage.js';
 import * as SD from './shipdesign.js';
+import * as LG from './log.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
@@ -227,6 +228,9 @@ export async function jumpDialog(ship, { from = null } = {}) {
       if (r.intrusion) { ship.hull.cur = Math.max(0, (+ship.hull.cur || 0) - r.intrusion); (ship.ledger = ship.ledger || []).push({ at: Date.now(), desc: `Jumpspace intrusions: ${r.intrusion} Hull lost; major rebuild needed`, amount: 0 }); }
       const known = store.get('systems', r.destHex);
       if (known) arrive(ship, known);
+      const fromName = store.get('systems', here)?.name || here, destName = known?.name || r.destHex;
+      LG.chronicle('jump', `Jumped from ${fromName} (${here}) for ${store.get('systems', r.dest)?.name || r.dest} (${r.dest}), Jump-${r.dist}, ${fuel} t of fuel. ${r.lines.find(l => /^Astrogation/.test(l)) || ''}`.trim(), { shipId: ship.id, hex: here, stamp: start, data: { from: here, to: r.dest, j: r.dist, fuel, misjump: r.destHex !== r.dest } });
+      LG.chronicle('arrive', r.destHex !== r.dest ? `Misjumped: emerged at ${destName} (${r.destHex}), not ${store.get('systems', r.dest)?.name || r.dest}, after ${r.hours} hours.` : `Emerged at ${destName} (${r.destHex}) after ${r.hours} hours.${r.intrusion ? ` Jumpspace intrusions: ${r.intrusion} Hull lost.` : ''}`, { shipId: ship.id, hex: r.destHex, stamp: end, data: { hex: r.destHex, hours: r.hours, misjump: r.destHex !== r.dest } });
       store.put('ships', ship, 0);
       logRoll({ label: `${ship.name}: ${C.JUMP_KIND_NAMES[r.kind]} to ${r.destHex}, ${r.hours} h, ${fuel} t fuel`, total: r.hours });
       $('#jq-out', m.el).innerHTML = `<p>Applied. Now ${stampStr(end)} at ${esc(known?.name || r.destHex)}.</p>${log.length ? `<ul class="small">${log.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`;
@@ -311,8 +315,10 @@ export async function action(b, s, save, rerender, wind) {
   const done = () => { save(s, 0); rerender(); };
   if (a === 'driveok') { s.jdrive = { state: 'ok', days: 0, note: '' }; return done(); }
   if (a === 'emerge') {
-    const dest = s.inJump?.dest; const log = emergence(s);
-    if (dest && await confirmBox(`Set ${s.name}'s location to ${store.get('systems', dest)?.name || dest}?`, 'Set location')) { s.location = { hex: dest }; const sys = store.get('systems', dest); if (sys) arrive(s, sys); }
+    const dest = s.inJump?.dest; const since = s.inJump?.at; const log = emergence(s);
+    const hrs = since ? Math.round(T.hoursBetween(since, now())) : null; let moved = false;
+    if (dest && await confirmBox(`Set ${s.name}'s location to ${store.get('systems', dest)?.name || dest}?`, 'Set location')) { s.location = { hex: dest }; const sys = store.get('systems', dest); if (sys) arrive(s, sys); moved = true; }
+    LG.chronicle('arrive', `Emerged from jump${moved ? ` at ${store.get('systems', dest)?.name || dest} (${dest})` : ''}${hrs != null ? ` after ${hrs} hours` : ''}.`, { shipId: s.id, hex: moved ? dest : s.location?.hex || null, data: { hex: moved ? dest : null, hours: hrs } });
     toast(log.length ? `${log.length} emergence checks rolled` : 'Emerged'); return done();
   }
   if (a === 'delsc') { s.shipConditions.splice(i, 1); return done(); }
@@ -335,7 +341,8 @@ export function payMonth(s, monthly, addLedger, { skipMaint = false } = {}) {
   const mort = +f.mortgage || 0; const others = monthly - mort;
   const markup = skipMaint ? 0 : piracyMarkup(s);
   const maint = (+f.maintenance || 0) * markup / 100;
-  addLedger(s, `Monthly costs (not the mortgage)${skipMaint ? ', maintenance skipped' : ''}${maint ? `, maintenance +${markup}% piracy` : ''}`, -(others + maint));
+  addLedger(s, `Monthly costs (not the mortgage)${skipMaint ? ', maintenance skipped' : ''}${maint ? `, maintenance +${markup}% piracy` : ''}`, -(others + maint), { logged: true });
+  LG.chronicle('maint', `Paid the month's costs, ${cr(others + maint)}${skipMaint ? ', maintenance skipped' : ', maintenance included'}${mort ? `; mortgage ${cr(mort)} ${(+f.funds || 0) >= mort ? 'into escrow' : 'missed'}` : ''}.`, { shipId: s.id, data: { amount: Math.round(others + maint), skipped: skipMaint } });
   if (mort) {
     if ((+f.funds || 0) >= mort) { f.funds -= mort; f.escrow = (+f.escrow || 0) + mort; s.ledger.push({ at: Date.now(), desc: `Mortgage ${cr(mort)} into escrow`, amount: 0 }); }
     else { f.missed = (+f.missed || 0) + 1; s.ledger.push({ at: Date.now(), desc: `Mortgage missed (funds short); ${f.missed} months behind`, amount: 0 }); }

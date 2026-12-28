@@ -219,6 +219,18 @@ export const PASSAGE = {
   low: [700, 1300, 2200, 3900, 7200, 27000],
   freight: [1000, 1600, 2600, 4400, 8500, 32000],
 };
+// World DMs for the freight and passenger traffic tables (Core p.239-241), both ends, −1 per parsec past the first
+export function trafficDMs(a, b, pc, kind) {
+  let dm = 0;
+  for (const s of [a, b]) {
+    const u = parseUWP(s?.uwp) || {};
+    if (kind === 'freight') { dm += u.pop <= 1 ? -4 : u.pop >= 8 ? 4 : u.pop >= 6 ? 2 : 0; dm += u.tl <= 6 ? -1 : u.tl >= 9 ? 2 : 0; dm += s?.zone === 'A' ? -2 : s?.zone === 'R' ? -6 : 0; }
+    else { dm += u.pop <= 1 ? -4 : u.pop >= 8 ? 3 : u.pop >= 6 ? 1 : 0; dm += s?.zone === 'A' ? 1 : s?.zone === 'R' ? -4 : 0; }
+    dm += { A: 2, B: 1, E: -1, X: -3 }[u.port] || 0;
+  }
+  return dm - Math.max(0, pc - 1);
+}
+
 // Core p.239 / p.241 traffic tables: 2D result -> dice of passengers / lots
 export function trafficDice(r) {
   if (r <= 1) return 0;

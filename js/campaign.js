@@ -5,6 +5,7 @@ import { defaultOptions } from './companion.js';
 import { defaultSettings, nowStamp, addHours, stampCmp, stampStr } from './travel.js';
 import { setExtendedDM } from './rules.js';
 import { logRoll } from './ui.js';
+import { chronicle } from './log.js';
 
 // ---------- options ----------
 export const opts = () => ({ ...defaultOptions(), ...(store.get('meta', 'companion') || {}) });
@@ -34,6 +35,7 @@ export function addCondition(ch, c) {
   ch.conditions = ch.conditions || [];
   const cond = { id: Math.random().toString(36).slice(2, 9), name: 'Condition', source: '', dm: 0, applies: 'all', stat: null, statLoss: 0, start: now(), until: null, note: '', ...c };
   ch.conditions.push(cond);
+  chronicle('condition', `${ch.name}: ${cond.name}${cond.dm ? ` (DM ${cond.dm >= 0 ? '+' : ''}${cond.dm}${cond.applies && cond.applies !== 'all' ? ' ' + cond.applies : ''})` : ''}${cond.stat ? ` (−${cond.statLoss} ${cond.stat})` : ''}${cond.until ? `, until ${stampStr(cond.until)}` : ''}.`, { data: { charId: ch.id, dm: cond.dm, until: cond.until } });
   logRoll({ label: `${ch.name}: condition added: ${cond.name}${cond.dm ? ` (DM ${cond.dm >= 0 ? '+' : ''}${cond.dm} ${cond.applies})` : ''}${cond.stat ? ` (−${cond.statLoss} ${cond.stat})` : ''}${cond.until ? ` until ${stampStr(cond.until)}` : ''}`, total: cond.dm || -(cond.statLoss || 0) });
   return cond;
 }

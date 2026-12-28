@@ -14,6 +14,7 @@ import * as SX from './shipx.js';
 import { opts } from './campaign.js';
 import { wantedHexes } from './crewx.js';
 import { nameBtn } from './names-ui.js';
+import * as LG from './log.js';
 import * as XB from './xboat.js';
 import * as XU from './xboat-ui.js';
 
@@ -290,7 +291,8 @@ export function bind(root, rerender, go) {
     if (b.dataset.here) { const sh = store.get('ships', currentShipId()); if (!sh) { toast('Add a ship first (Ship tab)'); return; } const to = b.dataset.here; if (sh.location?.hex === to) { toast(`${sh.name} is already here`); return; }
       const warn = [...MX.arrivalWarnings(to), ...P.arrivalWarnings(to, sh)]; if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;
       if (sh.location?.hex) SX.transponderLog(sh, sh.location.hex, 'out');
-      sh.location = { hex: to }; const sys = store.get('systems', to); if (sys) SX.arrive(sh, sys); store.put('ships', sh, 0); rerender(); toast(`${sh.name} is now at ${sys?.name}`); }
+      const was = sh.location?.hex; sh.location = { hex: to }; const sys = store.get('systems', to); if (sys) SX.arrive(sh, sys); store.put('ships', sh, 0);
+      LG.chronicle('move', `${sh.name} placed at ${sys?.name || to} (${to}) by hand${was ? `, from ${store.get('systems', was)?.name || was}` : ''}.`, { shipId: sh.id, hex: to, data: { from: was || null, to } }); rerender(); toast(`${sh.name} is now at ${sys?.name}`); }
     if (b.dataset.mx) { const s = store.get('systems', selected); if (s) MX.action(b, s, rerender); return; }
     if (b.dataset.ea) { const s = store.get('systems', selected); if (s) EU.action(b, s, sysSave, rerender); return; }
     if (b.dataset.sysmap) { openSystem(store.get('systems', b.dataset.sysmap)); return; }

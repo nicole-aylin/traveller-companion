@@ -417,3 +417,18 @@ td .name-row { flex: none; }
 .bar.small-bar { height: 5px; margin-top: 3px; }
 button.ghost.on { border-color: var(--ok); color: var(--ok); }
 .combat-ships td { vertical-align: top; }
+
+/* Captain's log (docs/18) */
+.top-actions .log-btn { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 10px; background: transparent; color: #eee; border: 1px solid #555; }
+.top-actions .log-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+@media (max-width: 420px) { .top-actions .log-btn span { display: none; } }
+.log-head .small-title { font-size: 1.05rem; margin: 4px 0 6px; }
+.log-list { list-style: none; padding: 0; margin: 10px 0; }
+.log-entry { display: grid; grid-template-columns: 3.4em 1.6em 1fr auto; gap: 6px; align-items: start; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.log-entry .log-h { font: 600 .85rem var(--body); color: var(--muted); padding-top: 2px; }
+.log-entry .log-i { text-align: center; color: var(--muted); }
+.log-entry .log-t { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-entry.src-user .log-i { color: var(--red); }
+.tag.claude { border-color: #8a5a2b; color: #8a5a2b; }
+.log-write textarea, .modal textarea#ql-text { width: 100%; }
+.card-inset { border: 1px solid var(--line-strong); padding: 6px 10px; margin: 6px 0; }

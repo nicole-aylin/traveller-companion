@@ -7,6 +7,7 @@ import { $, esc, sgn, cr, modal, toast, logRoll, confirmBox, saveFile } from './
 import { now, advance, opts } from './campaign.js';
 import { stampStr } from './travel.js';
 import { SHIP_WEAPONS } from './rules.js';
+import * as LG from './log.js';
 
 let open = null;          // the combat shown
 const STEPS = [['setup', 'Setup'], ['manoeuvre', 'Manoeuvre'], ['attack', 'Attack'], ['actions', 'Actions']];
@@ -451,6 +452,7 @@ function endDialog(c, rerender, addLedger) {
     const c2 = get();
     for (const el of m.el.querySelectorAll('[data-led]:checked')) { const cs = K.shipById(c2, el.dataset.led); const b = K.body(cs); for (const x of K.spentCost(c2, cs)) addLedger(b, `${c2.name}: ${x.desc} used`, -x.cr); store.put('ships', b, 0); }
     for (const el of m.el.querySelectorAll('[data-keep]:checked')) { const cs = K.shipById(c2, el.dataset.keep); const s = store.thaw(cs.npc); s.id = store.uid(); s.cls = s.cls || 'Prize'; s.crew = []; s.finance = { funds: 0 }; s.notes = `Taken in ${c2.name}`; store.put('ships', s, 0); cs.savedAs = s.id; }
+    { const mine = c2.ships.find(cs => cs.shipId); if (mine) LG.chronicle('combat', `Combat ended after ${c2.round || 0} round${c2.round === 1 ? '' : 's'}: ${c2.ships.map(cs => `${K.nameOf(cs)} ${cs.status}${K.body(cs) ? ` (hull ${K.body(cs).hull.cur}/${K.body(cs).hull.max})` : ''}`).join(', ')}.`, { shipId: mine.shipId, ref: { coll: 'combats', id: c2.id }, data: { rounds: c2.round || 0 } }); }
     c2.step = 'ended'; c2.endedAt = now(); log(c2, 'Combat ended', false); save(c2); m.close(); rerender();
   };
 }
@@ -507,7 +509,8 @@ function nextStep(c, rerender) {
   if (c.step === 'setup') {
     if (K.sideNames(c).length < 2) { toast('Add ships on at least two sides'); return; }
     for (const x of c.ships.filter(x => K.body(x) && x.init == null)) { const r = K.rollInit(x); log(c, `${K.nameOf(x)}: Initiative 2D ${r.nat} → ${r.total}`); }
-    c.round = 1; c.step = 'manoeuvre'; c.startedAt = now(); log(c, 'Round 1: manoeuvre step', false); save(c); rerender(); return;
+    c.round = 1; c.step = 'manoeuvre'; c.startedAt = now();
+    { const mine = c.ships.find(cs => cs.shipId); const others = c.ships.filter(cs => cs !== mine).map(cs => K.nameOf(cs)); if (mine) LG.chronicle('combat', `${K.nameOf(mine)} engaged ${others.join(', ') || 'an enemy'}${c.ranges ? '' : ''}.`, { shipId: mine.shipId, ref: { coll: 'combats', id: c.id } }); } log(c, 'Round 1: manoeuvre step', false); save(c); rerender(); return;
   }
   if (c.step === 'manoeuvre') {
     const over = K.active(c).filter(x => K.thrustSpent(x) > K.thrustNow(x)); if (over.length) { toast(`${K.nameOf(over[0])} has spent more Thrust than it has`); return; }

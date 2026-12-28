@@ -2,7 +2,7 @@
 
 ## Screens and routing
 
-The app is a single page with five views. The current view is the URL hash.
+The app is a single page with six views. The current view is the URL hash.
 
 | Hash | View | Module | Purpose |
 |---|---|---|---|
@@ -10,7 +10,8 @@ The app is a single page with five views. The current view is the URL hash.
 | `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls; the space combat tracker on its second tab (`combat-ui.js`, [19](19-space-combat.md)); vehicles on its third (`vehicles-ui.js`, [15](15-vehicles.md)) |
 | `#map` | Map | `map.js` | Sector hex map, system panel, import, system and world maps |
 | `#create` | Create | `wizard.js` | WBH system wizard |
-| `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers |
+| `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers (with **Book passengers…** on each destination) |
+| `#log` | Log | `log-ui.js` | The captain's log: one page per campaign day, notes, entries the app records, Claude's summaries, export and import ([20](20-captains-log.md)) |
 
 Each view module exposes two functions:
 
@@ -46,10 +47,11 @@ The main collections each hold one document per item, keyed by `id`:
 | `systems` | One record per occupied hex (the id is the 4-digit hex, e.g. `0304`) |
 | `drafts` | Wizard drafts in progress (one per hex) |
 | `markets` | Rolled market results per world (id = hex) |
-| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`) |
+| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`); `log` (the captain's log options: `{ auto, style }`) |
 | `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
 | `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
 | `combats` | Space combats, one document per combat: its ships, ranges, salvoes, timers and log (see [19 The combat record](19-space-combat.md#1-the-combat-record-combats)) |
+| `log` | The captain's log, one document per campaign day that has anything in it, id `1105-042` (see [20 The log record](20-captains-log.md#1-the-log-record-log)) |
 | `vehicles` | Vehicles, one document per vehicle (see [15 The vehicle record](15-vehicles.md#1-the-vehicle-record-vehicles)); also `inBay`, `halfShip`, `payer` (`ship:<id>` or `char:<id>`; empty = the carrying ship), `preset`, `used`, `lastWorkshop`, and on critical hits `bands`, `leak`, `lost`, `armourLoss` (by facing), `cargoLost`, `weapons` |
 
 **Back ends** (chosen in this order):
@@ -106,13 +108,13 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   // design details (02 "Ship design details"); all optional
   bridge: { kind: 'standard' | 'small' | 'cockpit' | 'dual', holo, command, detachable }, computer2,
   rooms: [ { kind: 'standard' | 'high' | 'luxury', double, occ: [ { charId } | { paxId } | null ] } ],
-  manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note } ],   // the passenger list, 18 §7.1
+  manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note, lottery, revived } ],   // the passenger list, 20 §7.1
   fit: [ { key, n, name?, tons?, effect? } ], craft: [ { name, tons, bay: 'docking' | 'hangar' | 'clamp' } ] }
 ```
 - Design fields: `sensors.grade` is a key of `SENSORS` (it sets `sensors.type` and `sensors.dm`); `staterooms` is kept equal to `rooms.length`, and a ship without `rooms` shows `staterooms` empty standard rooms; `occ` points at a character or a `manifest` row, and the passenger's details live only on the row (a ship saved with `{ cls, name }` occupants or a `lowOcc` list has them moved to `manifest` when shown); `fit[].key` is a key of `FITTINGS` in `shipdesign.js` (`custom` uses `name`, `tons` and `effect`), and `n` is a count, or tons for options bought by the ton.
 - `ammo` and `ammoMax` on a weapon are the missiles, torpedoes, sand canisters or railgun rounds left and the full load. They are filled when the ship joins a space combat and spent there ([19](19-space-combat.md#32-attack-step-core-p166-168-hg-p28-41)).
 - `streamlined` and `fuelProc` (tons of fuel processor) are used by the refuelling options in the travel panel.
-- Adding a ledger entry also adds its amount to `finance.funds`.
+- Adding a ledger entry also adds its amount to `finance.funds`, and writes a `money` entry in the captain's log unless the caller passes `{ logged: true }` because it logs the action itself ([20 §4](20-captains-log.md#4-hooks-where-entries-come-from)).
 - `crits` is free text, shown as "Damage notes". Before ship damage was built it was the only damage record; it is now notes only.
 - Damage fields: `cost` purchase price in MCr (empty: unknown), `spares` tons of spare parts aboard (they count as cargo), `workshops` (HG p.63), `repairDrones` (boolean), `autoRepair` 0-2, `lastYard` campaign stamp of the last annual shipyard maintenance, `sustained` how many 10% thresholds have given a Sustained hit, `critHits` one record per hit location. `maintMonths` and `hull` are as before. A mount typed before the list existed loads lower-cased if it matches one, else as its own text.
 - The "current ship" is the one picked in this session, or else the first ship.
