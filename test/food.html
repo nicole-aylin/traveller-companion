@@ -1,0 +1,125 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the food score (HR-10) and foraging (HR-9) (app/docs/23-food-and-foraging.md)
+import * as store from '../js/store.js';
+import * as F from '../js/food.js';
+import * as FG from '../js/forage.js';
+import * as LS from '../js/lifesupport.js';
+import * as LSU from '../js/lifesupport-ui.js';
+import * as SD from '../js/shipdesign.js';
+import * as SHIP from '../js/ship.js';
+import { GOODS } from '../js/rules.js';
+import { buyMod, sellMod } from '../js/trade.js';
+import { setClock, setOpt, now } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const last = () => [...document.querySelectorAll('.modal')].at(-1);
+const W = (uwp, x = {}) => ({ id: 'W' + Math.random().toString(36).slice(2, 6), name: 'W', uwp, ...x });
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, tl: 12, hull: { max: 80, cur: 80 }, fuel: { max: 41, cur: 41 }, weapons: [], crew: [],
+  cargo: { cap: 81, lots: [] }, ledger: [], finance: { funds: 100000 }, staterooms: 10, lowBerths: 20, location: { hex: '0101' }, ...x });
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 1, hour: 0 });
+  setOpt('foodScore', true); setOpt('forage', true); setOpt('lsStores', true);
+  // ---------- food score (HR-10 points 1-3) ----------
+  eq('Regina A788899-C: 4+4+6+2−8+11+5 = 24, Abundant', [F.score(W('A788899-C')).score, F.score(W('A788899-C')).band.name], [24, 'Abundant']);
+  eq('X000000-0: −43, Starvation', [F.score(W('X000000-0')).score, F.score(W('X000000-0')).band.key], [-43, 'starvation']);
+  eq('C544754-8: 13, Above Average', [F.score(W('C544754-8')).score, F.score(W('C544754-8')).band.key], [13, 'above']);
+  eq('E544454-5: 2, Average', F.score(W('E544454-5')).band.key, 'average');
+  eq('C200300-9: −15, Scarce', [F.score(W('C200300-9')).score, F.score(W('C200300-9')).band.key], [-15, 'scarce']);
+  eq('band edges', [-16, -10, -9, -1, 0, 9, 10, 15, 16, 20, 21].map(x => F.bandOf(x).key), ['starvation', 'scarce', 'below', 'below', 'average', 'average', 'above', 'above', 'plentiful', 'plentiful', 'abundant']);
+  eq('TL capped at +11 (TL G), Population A −6', F.score(W('A000A00-G')).score, -16);
+  eq('Government G+ is 0', F.score(W('C5447G4-8')).terms.find(t => t[0] === 'Government')[1], 0);
+  eq('Government D is −6', F.score(W('C5447D4-8')).terms.find(t => t[0] === 'Government')[1], -6);
+  eq('Size R counts as 0', F.score(W('XR00000-0')).terms[0][1], -8);
+  eq('Red zone −4', F.score(W('C544754-8', { zone: 'R' })).score, 9);
+  eq('Law 9+ drops variety', [F.score(W('C544754-8')).variety, F.score(W('C544759-8')).variety], ['Good', 'Average']);
+  // ---------- prices and supply (point 4) ----------
+  eq('prices: Starvation A, Above C, Above D, Plentiful E', [F.price(F.BANDS[0], 'A'), F.price(F.BANDS[4], 'C'), F.price(F.BANDS[4], 'D'), F.price(F.BANDS[5], 'E')], [1125, 260, 350, 65]);
+  eq('no provisions on a Starvation world', F.price(F.BANDS[0], 'E'), null);
+  eq('supply', [F.supply(F.BANDS[1], 'D', 'lsu'), F.supply(F.BANDS[1], 'A', 'lsu'), F.supply(F.BANDS[1], 'E', 'provisions'), F.supply(F.BANDS[0], 'A', 'lsu'), F.supply(F.BANDS[0], 'X', 'provisions'), F.supply(F.BANDS[3], 'D', 'lsu')], ['1D', null, '1D', '2D', 'none', '2D']);
+  { const s = ship(); SD.ensureDesign(s); LS.setup(s, 0);
+    const sA = W('A100100-8', { name: 'Hunger' }); eq('Starvation A world', F.score(sA).band.key, 'starvation');
+    LS.setRoller(e => (e === '2D' ? 4 : 3));
+    const o = LS.offer(s, sA); eq('Starvation A: Cr1,125, 2D × 5 = 20', [o.kind, o.price, o.limit], ['lsu', 1125, 20]);
+    const r = LS.buy(s, sA, 30); eq('only 20 sold', [r.n, r.cost], [20, 22500]); eq('variety recorded', s.ls.variety, 'Minimal');
+    const pl = LS.offer(s, sA, { mode: 'plant' }); eq('plant stores alone at half price', [pl.kind, pl.price, pl.limit], ['plant', 125, null]);
+    const f0 = s.ls.food; LS.buy(s, sA, 10, { mode: 'plant' }); eq('plant only adds plant', [s.ls.food - f0, s.ls.plant], [0, 30]);
+    const sC = W('C200300-9', { name: 'Thin' }); eq('Scarce C: Cr750, any amount', [LS.offer(s, sC).price, LS.offer(s, sC).limit], [750, null]);
+    const sE = W('E200400-A', { name: 'Edge' }); eq('E200400-A is Scarce', F.score(sE).band.key, 'scarce');
+    const oe = LS.offer(s, sE); eq('Scarce E provisions: Cr500, 1D × 5 = 15', [oe.kind, oe.price, oe.limit], ['provisions', 500, 15]);
+    eq('no plant stores at E', LS.offer(s, sE, { mode: 'plant' }).kind, 'none');
+    LS.setRoller(null);
+    setOpt('foodScore', false); eq('food score off: HR-8 price', LS.offer(s, sA).price, 250); setOpt('foodScore', true); }
+  // ---------- trade (point 7) ----------
+  { const cc = GOODS.find(g => g.d === 15), lux = GOODS.find(g => g.d === 34); const hungry = W('X000000-0'), rich = W('A788899-C');
+    const dms = () => [buyMod(cc, [], hungry), sellMod(cc, [], hungry), buyMod(cc, [], rich), buyMod(lux, [], hungry)];
+    const a = dms(); setOpt('foodScore', false); const b = dms(); setOpt('foodScore', true);
+    eq('Common Consumables: Starvation buy −3, sell +3; Abundant buy +2; Luxury unaffected', a.map((x, i) => x - b[i]), [-3, 3, 2, 0]); }
+  // ---------- foraging (HR-9) ----------
+  eq('difficulty by Biomass', [1, 3, 4, 6, 7, 9, 10, 12].map(FG.target), [10, 10, 8, 8, 6, 6, 4, 4]);
+  eq('needs Biomass and Compatibility 1+', [FG.canFood({ biomass: 1, compat: 1 }), FG.canFood({ biomass: 0, compat: 5 }), FG.canFood({ biomass: 5, compat: 0 })], [true, false, false]);
+  { FG.setRoller(e => (e === '2D' ? 8 : 4)); const g = FG.gather({ biomass: 5, compat: 6 }, 1); eq('8 + 1 vs 8: Effect 1, (4 + 1) × 2 = 10 raw', [g.ok, g.effect, g.raw], [true, 1, 10]);
+    FG.setRoller(e => (e === '2D' ? 2 : 4)); const b = FG.gather({ biomass: 5, compat: 6 }, 0); ok('natural 2 fails, Effect −6: encounter', !b.ok && b.encounter && b.harmful);
+    FG.setRoller(e => (e === '2D' ? 9 : 6)); const k = FG.newKind({ compat: 6 }, 'Bluefruit'); eq('kind compatibility 6 + 9 − 7 = 8, harmful on a 6', [k.compat, k.harmful, k.tested], [8, true, false]);
+    FG.setRoller(null); }
+  eq('nutrition', [FG.nutrition(10, 8), FG.nutrition(10, 12), FG.nutrition(10, 0), FG.nutrition(7, 3)], [8, 10, 0, 2]);
+  eq('meat 40%', FG.meat(150), 60);
+  eq('air', [5, 6, 8, 4, 7, 9, 0, 10].map(FG.airFactor), [0, 0, 0, 0.5, 0.5, 0.5, 1, 1]);
+  eq('water', [FG.waterOf(W('C544754-8')).kind, FG.waterOf(W('C501754-8')).kind, FG.waterOf(W('C501754-8')).vacuum], ['free', 'work', true]);
+  { FG.setRoller(e => (e === '2D' ? 9 : 3)); eq('dig water 9 + 1 vs 8: 3 + 2 = 5 person-weeks', FG.digWater(1).pw, 5); ok('fuel processor purifies', FG.purify(-3, true).ok); FG.setRoller(null); }
+  { const s = ship(); SD.ensureDesign(s); LS.setup(s, 10); FG.pool(s).food = 21; FG.pool(s).water = 2;
+    eq('store: 21 person-days with 2 person-weeks of water = 2', FG.store(s, '0101'), 2); eq('food left 7, water 0', [FG.pool(s).food, FG.pool(s).water], [7, 0]); eq('provisions 12', s.ls.food, 12);
+    FG.pool(s).freeHex = '0101'; eq('free water: the rest goes in', FG.store(s, '0101'), 1); eq('free water lapses elsewhere', (FG.pool(s).food = 14, FG.store(s, '0202')), 0); }
+  // harmful food stays hidden until eaten (F2)
+  { store.put('systems', { id: '0303', hex: '0303', name: 'Fen', uwp: 'C566754-8', foods: [{ id: 'k1', name: 'Bog bean', compat: 10, harmful: true, tested: false }] }, 0);
+    const s = ship({ location: { hex: '0303' } }); SD.ensureDesign(s); LS.setup(s, 10, { year: 1105, day: 1, hour: 0 });
+    FG.addBatch(s, { name: 'Bog bean', kindId: 'k1', hex: '0303', food: 14, harmful: true }); FG.pool(s).freeHex = '0303';
+    eq('stored: 2 person-weeks, batch moves with it', [FG.store(s, '0303'), s.ls.foraged.length, s.ls.foraged[0].pw], [2, 1, 2]);
+    ok('nothing known yet', !s.ls.sick && !store.get('systems', '0303').foods[0].knownHarm);
+    const lines = LS.tally(s, 1, { year: 1105, day: 8, hour: 0 }, { log: false });
+    ok('eaten: harmful shown', lines.some(l => /Bog bean eaten this week was harmful/.test(l))); eq('sick noted', s.ls.sick?.name, 'Bog bean');
+    ok('kind now known harmful', store.get('systems', '0303').foods[0].knownHarm); eq('1 person-week of it left', s.ls.foraged[0].pw, 1);
+    const l2 = LS.tally(s, 1, { year: 1105, day: 15, hour: 0 }, { log: false }); ok('reported once', !l2.some(l => /harmful/.test(l))); eq('all eaten', s.ls.foraged.length, 0);
+    const t = ship(); SD.ensureDesign(t); LS.setup(t, 10, { year: 1105, day: 1, hour: 0 }); FG.addBatch(t, { name: 'Safe', food: 7, harmful: false }); FG.pool(t).freeHex = '0101'; FG.store(t, '0101');
+    ok('safe food: nothing reported', !LS.tally(t, 1, { year: 1105, day: 8, hour: 0 }, { log: false }).some(l => /harmful/.test(l))); }
+  // open air: the plant stores aren't used (point 5)
+  { store.put('systems', { id: '0101', hex: '0101', name: 'Garden', uwp: 'C566754-8' }, 0);
+    const s = ship({ crew: [] }); SD.ensureDesign(s); LS.setup(s, 50, now());
+    s.ls.food -= 0; const p = { chars: 4, pax: [], biosphere: 0 };
+    s.ls.open = '0101'; eq('air factor 0 at Atmosphere 6', LSU.airOf(s), 0);
+    const u = LS.weeklyUse(s, { ...p, air: LSU.airOf(s) }); LS.tally(s, u, { year: 1105, day: 8, hour: 0 }, { log: false });
+    eq('a week open: 4 provisions, no plant stores', [s.ls.food, s.ls.plant], [46, 50]);
+    s.location.hex = '0202'; eq('moved: open lapses', LSU.airOf(s), 1); }
+  // ---------- UI ----------
+  { for (const x of store.all('ships')) store.del('ships', x.id);
+    store.put('systems', { id: '0101', hex: '0101', name: 'Garden', uwp: 'C566754-8', wbh: { mw: { biomass: 6, compatibility: 7 } } }, 0);
+    store.put('chars', { id: 'C1', name: 'Ana', chars: { INT: 9, EDU: 8 }, skills: [{ name: 'Survival', level: 2 }, { name: 'Medic', level: 1 }] }, 0);
+    const s = ship({ id: 'UI1', name: 'Beowulf', crew: [{ role: 'Pilot', charId: 'C1' }] }); SD.ensureDesign(s); LS.setup(s, 100, now()); store.put('ships', s, 0); SHIP.setCurrentShip('UI1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    ok('card: food band here', /Food here \(Garden\): /.test(root.querySelector('#ls-card').textContent));
+    const op = root.querySelector('[data-ls-open]'); op.checked = true; op.dispatchEvent(new Event('change', { bubbles: true }));
+    ok('open tick saved', store.get('ships', 'UI1').ls.open === '0101'); ok('rate shows no plant stores', /no plant stores \(open to the air/.test(root.querySelector('#ls-card').textContent));
+    click(root.querySelector('[data-ls=forage]')); const m = last();
+    ok('dialog shows WBH life', /Biomass 6, Compatibility 7/.test(m.textContent)); ok('Average 8+', /Average \(8\+\)/.test(m.textContent));
+    FG.setRoller(e => (e === '2D' ? 9 : e === '1D' ? 5 : 3));
+    m.querySelector('#fg-kname').value = 'Reed root'; m.querySelector('#fg-clock').checked = false; click(m.querySelector('[data-fg=gather]'));
+    const sys = store.get('systems', '0101'); eq('kind recorded on the system', sys.foods?.map(k => k.name), ['Reed root']);
+    eq('9 + 2 + 1 vs 8: Effect 4, (5 + 4) × 2 = 18 raw, compat 9 → 16 real', store.get('ships', 'UI1').ls.forage.food, 16);
+    click(m.querySelector('[data-fg=test]')); ok('tested', sys.foods[0].tested);
+    click(m.querySelector('[data-fg=purify]')); eq('water collected', store.get('ships', 'UI1').ls.forage.freeHex, '0101');
+    click(m.querySelector('[data-fg=store]')); eq('16 person-days → 2.2 person-weeks into provisions', store.get('ships', 'UI1').ls.food, 102.2);
+    FG.setRoller(null);
+    setOpt('forage', false); rr(); ok('forage off: no button', !root.querySelector('[data-ls=forage]')); setOpt('forage', true);
+    m.querySelector('.close')?.click(); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `food: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

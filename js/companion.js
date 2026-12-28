@@ -13,6 +13,8 @@ export const OPTIONS = [
   { key: 'jumpVariance', def: false, label: 'Jump variance, bad jumps and misjumps', sec: '1', page: 'p.140-143' },
   { key: 'jumpSickness', def: true, label: 'Jump sickness on every jump (house rule HR-1)', sec: '1.7', page: 'house rule' },
   { key: 'lsStores', def: true, label: 'Life support stores counted by the week (house rule HR-8)', sec: 'HR-8', page: 'house rule' },
+  { key: 'foodScore', def: true, label: 'Food availability score: food prices, supply and variety by world (house rule HR-10)', sec: 'HR-10', page: 'house rule' },
+  { key: 'forage', def: true, label: 'Foraging for food, water and air (house rule HR-9)', sec: 'HR-9', page: 'house rule' },
   { key: 'portDetail', def: false, label: 'Starport detail: features, events, law, security', sec: '2', page: 'p.125-133' },
   { key: 'portTrade', def: false, label: 'Starport features and events change Trade figures', sec: '2.6', page: 'p.129-130' },
   { key: 'law', def: false, label: 'Law and crime: wanted records, weapon categories, arms dealers', sec: '3', page: 'p.134-138' },

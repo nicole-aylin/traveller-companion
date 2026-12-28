@@ -17,6 +17,7 @@ import { nameBtn } from './names-ui.js';
 import * as LG from './log.js';
 import * as XB from './xboat.js';
 import * as XU from './xboat-ui.js';
+import * as F from './food.js';
 
 const COLS = 32, ROWS = 40, SUB = 'ABCDEFGHIJKLMNOP';
 let view = 'A';          // subsector letter or 'all'
@@ -137,7 +138,7 @@ function panel(hex, s) {
       <tr><th>Population ${ehex(u.pop)}</th><td>${esc(POP_DESC[u.pop] || '')}</td></tr>
       <tr><th>Government ${ehex(u.gov)}</th><td>${esc(GOV_DESC[u.gov] || '')}${GOV_CONTRABAND[u.gov] && u.pop ? ' · contraband: ' + esc(GOV_CONTRABAND[u.gov]) : ''}</td></tr>
       <tr><th>Law ${ehex(u.law)}</th><td>${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</td></tr>
-      <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr></tbody></table>` : ''}
+      <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr>${foodRow(s)}</tbody></table>` : ''}
     <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}${XU.flagNote(s)}</p>
     ${XU.panelHTML(hex, s, { linking, news, ship })}
     ${P.portCardHTML(s, u)}${P.relationHTML(s)}${EU.panelHTML(s, u)}
@@ -165,6 +166,13 @@ function panel(hex, s) {
       <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
     </div>
     ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}`;
+}
+
+// The food availability score (HR-10): band, price factor, supply and variety, with its terms on hover
+function foodRow(s) {
+  if (!opts().foodScore) return '';
+  const f = F.score(s); if (!f) return '';
+  return `<tr><th>Food</th><td title="${esc(f.terms.map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${v}`).join(', '))}"><b>${esc(f.band.name)}</b> (score ${f.score}): prices ×${f.band.factor}, supply ${esc(f.band.supply.toLowerCase())}, variety ${esc(f.variety)}${f.lawDrop ? ' (Law 9+)' : ''}${f.band.buy ? ` · Common Consumables DM ${f.band.buy > 0 ? '+' : ''}${f.band.buy} to buy, ${f.band.sell > 0 ? '+' : ''}${f.band.sell} to sell` : ''} (HR-10)</td></tr>`;
 }
 
 function wbhSummary(wb) {

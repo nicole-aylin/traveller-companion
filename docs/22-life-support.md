@@ -1,6 +1,6 @@
 # 22. Life support stores (house rule HR-8)
 
-**Built 2026-12-29.** House rule HR-8 in the app: life support counted in **Life Support Units (LSU)**, one person for one week, bought at starports and used by the week on the campaign clock. The rule itself is in [campaign/HOUSE_RULES.md](../../campaign/HOUSE_RULES.md) (HR-8); this doc says how the app applies it. HR-9 (foraging) and HR-10 (food score) are adopted but not built yet; this build leaves room for them.
+**Built 2026-12-29.** House rule HR-8 in the app: life support counted in **Life Support Units (LSU)**, one person for one week, bought at starports and used by the week on the campaign clock. The rule itself is in [campaign/HOUSE_RULES.md](../../campaign/HOUSE_RULES.md) (HR-8); this doc says how the app applies it. HR-9 (foraging) and HR-10 (food score) are in [23](23-food-and-foraging.md).
 
 Code: `js/lifesupport.js` (rules, the weekly tally, buying, Cargo hits), `js/lifesupport-ui.js` (the card, its dialogs, the clock hook). Tests: `test/lifesupport.html`.
 
@@ -88,7 +88,7 @@ The number defaults to filling the plant; more goes in the hold. A tick box make
 - **LS5.** The air plant check is Engineer (life support) with EDU, by the character at the Engineer station (DM−3 with nobody there). It is offered only while provisions are left, as HR-8 point 8 has it.
 - **LS6.** A Class D port's 2D × 5 is rolled the first time the dialog opens at that system and kept until the ship is at another system.
 - **LS7.** E and X provisions have no supply limit until HR-10 adds them, and need Population 1+.
-- **LS8. Open, for HR-9.** HR-9 point 6 packs foraged provisions at 25 person-weeks a ton; LS1 gives 50. Decide when foraging is built.
+- **LS8.** HR-9 point 6 packs foraged provisions at 25 person-weeks a ton; LS1 gives 50. Settled when foraging was built: 50, so the stores stay one figure ([23](23-food-and-foraging.md) F3).
 - **LS9.** A ship from before this build has no stores until one of the setup buttons is pressed, and its finances keep the old monthly figure until **Set life support** is pressed.
 - **LS10.** A Cargo hit takes stores only from the hold, never from the plant's own 26 a stateroom.
 - **LS11.** The option is on by default because HR-8 is adopted; turning it off restores Core.

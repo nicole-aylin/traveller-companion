@@ -27,6 +27,7 @@ const add = (s, cls, n, o = {}) => { for (let i = 0; i < n; i++) M.addPassenger(
 const entries = () => store.all('log').flatMap(d => d.entries);
 try {
   await store.init({ local: true });
+  setOpt('foodScore', false);   // HR-8's own prices here; HR-10 is test/food.html
   setClock({ year: 1105, day: 1, hour: 0 });
   const sysA = { id: '0101', hex: '0101', name: 'Regina', uwp: 'A788899-C' }, sysD = { id: '0102', hex: '0102', name: 'Dee', uwp: 'D544754-7' },
     sysE = { id: '0103', hex: '0103', name: 'Eon', uwp: 'E544454-5' }, sysX0 = { id: '0104', hex: '0104', name: 'Nil', uwp: 'X000000-0' }, sysC = { id: '0105', hex: '0105', name: 'Cee', uwp: 'C544754-8' };

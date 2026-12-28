@@ -16,6 +16,7 @@ import { bandText, big, goodName, currencyOf } from './econ-ui.js';
 import * as B from './biz.js';
 import * as LG from './log.js';
 import * as MU from './manifest-ui.js';
+import * as F from './food.js';
 
 // A cargo deal's money is logged once, as a `cargo` entry (L6)
 const ledgerL = (s, d, a) => addLedger(s, d, a, { logged: true });
@@ -55,10 +56,12 @@ const negotiationDM = () => brokerSkill() + (localBroker ? 2 : 0);
 const fee = () => (localBroker ? 0.1 : 0);
 // Friction (spec 11 §4.2): the world's score as a DM on both price rolls
 const frictionDMOf = sys => (T().friction && sys ? E.frictionDM(E.friction(sys).score, T()) : 0);
+// The food score's DM on Common Consumables (HR-10 point 7)
+const foodDM = (good, sys, k) => (opts().foodScore && sys ? F.tradeDM(sys, good)[k] : 0);
 const badNameDM = sys => +store.get('ships', currentShipId())?.badName?.[sys?.id] || 0;
 
-export function buyMod(good, codes, sys = null, market = null) { return negotiationDM() + bestDM(good.buy, codes) - bestDM(good.sell, codes) - supplierBroker + portBuyDM(good, sys, market) + frictionDMOf(sys); }
-export function sellMod(good, codes, sys = null) { return negotiationDM() + bestDM(good.sell, codes) - bestDM(good.buy, codes) - supplierBroker + portSaleDM(sys) + frictionDMOf(sys); }
+export function buyMod(good, codes, sys = null, market = null) { return negotiationDM() + bestDM(good.buy, codes) - bestDM(good.sell, codes) - supplierBroker + portBuyDM(good, sys, market) + frictionDMOf(sys) + foodDM(good, sys, 'buy'); }
+export function sellMod(good, codes, sys = null) { return negotiationDM() + bestDM(good.sell, codes) - bestDM(good.buy, codes) - supplierBroker + portSaleDM(sys) + frictionDMOf(sys) + foodDM(good, sys, 'sell'); }
 const expBuy = (g, codes, sys, market) => g.price * expPct(buyMod(g, codes, sys, market), purchasePct) / 100;
 const expSell = (g, codes, sys) => g.price * expPct(sellMod(g, codes, sys), salePct) / 100 * (1 - fee());
 
