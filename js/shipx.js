@@ -10,6 +10,7 @@ import { $, esc, sgn, cr, modal, toast, logRoll, quickCheck, resultHTML, skillLe
 import { opts, now, advance, addCondition, rollKinds, conditionDMs } from './campaign.js';
 import { stampStr, addHours } from './travel.js';
 import * as D from './damage.js';
+import * as SD from './shipdesign.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
@@ -120,7 +121,7 @@ export async function jumpDialog(ship, { from = null } = {}) {
         ${!here ? '<p class="warn-box">Set the ship\'s location on the map first.</p>' : ''}
         <div class="grid2"><label>Destination<select id="jq-dest">${dests.map(s => `<option value="${esc(s.id)}" ${s.id === dest ? 'selected' : ''}>${esc(s.id)} ${esc(s.name)} · ${hexDist(s.id, here)} pc</option>`).join('') || '<option value="">No systems in range</option>'}</select></label>
           <label>Jumping from<select id="jq-from">${Object.entries(C.JUMP_FROM).map(([k, v]) => `<option value="${k}" ${k === (from || 'clear') ? 'selected' : ''}>${esc(v.label)} (${sgn(v.dm)})</option>`).join('')}</select></label>
-          <label>Passengers aboard<input id="jq-pax" type="number" min="0" value="0"></label></div>
+          <label>Passengers aboard<input id="jq-pax" type="number" min="0" value="${SD.passengerCount(ship)}"></label></div>
         <label class="check"><input type="checkbox" id="jq-decay"> Course or speed changed since plotting (plot decayed)</label>
         <p class="small">${ship.plot ? `Stored plot to ${esc(ship.plot.dest)} made ${stampStr(ship.plot.at)}, Effect ${sgn(ship.plot.ea)}${plotFresh(ship.plot.dest) ? ' · fresh: it will be reused' : ' · decayed'}` : 'No stored plot: the Astrogation check is made now.'}</p>
         <p class="small muted">Astrogation ${A ? '(' + esc(A.name) + ')' : '(no astrogator: unskilled)'}, Easy 4+, DM −distance. Engineer (j-drive) ${E ? '(' + esc(E.name) + ')' : '(no engineer)'}, Easy 4+: −2 unrefined fuel, −1 per month of overdue maintenance, gravity-well DMs above${autoDM(ship) ? `, automation ${sgn(autoDM(ship))}` : ''}. Companion p.140-143.</p>
@@ -139,7 +140,8 @@ export async function jumpDialog(ship, { from = null } = {}) {
   const doPlot = dest => {
     const dist = hexDist(dest, here);
     const p = taskDM(A, 'Astrogation', '', 'EDU');
-    const r = quickCheck(`${ship.name}: plot jump-${dist} to ${dest} (Astrogation, ${p.parts}, −${dist})`, p.dm - dist + autoDM(ship), 4);
+    const bx = SD.bridgeExtra(ship, 'plot');
+    const r = quickCheck(`${ship.name}: plot jump-${dist} to ${dest} (Astrogation, ${p.parts}, −${dist}${bx.map(([l, v]) => `, ${l} ${sgn(v)}`).join('')})`, p.dm - dist + autoDM(ship) + bx.reduce((a, [, v]) => a + v, 0), 4);
     const decayH = sum(nd(3));
     ship.plot = { dest, at: now(), decayAt: addHours(now(), decayH), ea: r.effect, aOk: r.success };
     store.put('ships', ship, 0);
@@ -397,8 +399,8 @@ function wildernessDialog(s, done, wind) {
   const m = modal(`${s.name}: wilderness landing`, `<div class="row wrap"><label class="check"><input type="checkbox" id="wl-h"> Especially hazardous ground (Formidable 14+)</label><label class="inline">Strapped in <input id="wl-s" class="short" type="number" min="0" value="${chars.length}"> of ${chars.length} crew</label></div>
     <p class="small muted">Pilot (DEX), Difficult 10+, wind DMs apply. Then 2D + Effect (Companion p.86).</p><button class="primary" id="wl-go">Land</button><div id="wl-out"></div>`);
   $('#wl-go', m.el).onclick = () => {
-    const w = windExtra(s, wind); const t = taskDM(P, 'Pilot', 'Spacecraft', 'DEX');
-    const r = quickCheck(`${s.name}: wilderness landing${w.length ? ' (' + w[0][0] + ' ' + w[0][1] + ')' : ''}`, t.dm + w.reduce((a, [, v]) => a + v, 0) + autoDM(s), $('#wl-h', m.el).checked ? 14 : 10);
+    const w = [...windExtra(s, wind), ...SD.bridgeExtra(s, 'pilot')]; const t = taskDM(P, 'Pilot', 'Spacecraft', 'DEX');
+    const r = quickCheck(`${s.name}: wilderness landing${w.length ? ' (' + w.map(([l, v]) => l + ' ' + v).join(', ') + ')' : ''}`, t.dm + w.reduce((a, [, v]) => a + v, 0) + autoDM(s), $('#wl-h', m.el).checked ? 14 : 10);
     const d = nd(2); const tot = sum(d) + r.effect; const row = H.bandRow(H.WILDERNESS_LANDING, tot);
     const out = [`<b>${tot}</b>: ${esc(row.text)}`];
     if (row.ship) { const dice = row.ship * Math.ceil((+s.tons || 100) / 100); const dmg = rollExpr(`${dice}D`).total; s.hull.cur = Math.max(0, (+s.hull.cur || 0) - dmg); out.push(`Ship takes ${dice}D = ${dmg} Hull.`); }

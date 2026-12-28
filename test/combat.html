@@ -1,0 +1,172 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the space combat tracker (app/docs/19-space-combat.md; its "Tests" 1-7 and more)
+import * as store from '../js/store.js';
+import * as D from '../js/damage.js';
+import * as K from '../js/combat.js';
+import * as SHIP from '../js/ship.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const force = (q, def = 7) => D.setRoller(e => { const m = /^1D(\d+)$/.exec(e); const v = q.length ? q.shift() : def; return m ? Math.max(1, Math.min(+m[1], v)) : v; });
+const real = () => D.setRoller(null);
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Beowulf', tons: 200, tl: 12, hull: { max: 80, cur: 80 }, armour: 2, thrust: 1, jump: 1, power: 60,
+  fuel: { max: 41, cur: 41 }, weapons: [{ mount: 'turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2 }], crew: [], cargo: { cap: 80, lots: [] }, ledger: [], finance: { funds: 0 }, sensors: { type: 'Civilian', dm: -2 }, ...x });
+try {
+  await store.init({ local: true });
+  store.put('meta', { id: 'travel', year: 1105, day: 10, hour: 0 }, 0);
+  // 1. Two ships at Long closing with movement Thrust 4 and 3
+  { const r = { band: K.BAND.Long, progress: 0 };
+    K.moveBand(r, 7); eq('1 after one round: Long, progress 7', [r.band, r.progress], [K.BAND.Long, 7]);
+    K.moveBand(r, 7); eq('1 after round 2: Medium, 4 carried', [K.BANDS[r.band], r.progress], ['Medium', 4]);
+    const c = K.newCombat(); const a = K.addNPC(c, { name: 'A', side: 'A', thrust: 4 }), b = K.addNPC(c, { name: 'B', side: 'B', thrust: 3 });
+    K.range(c, a.id, b.id).band = K.BAND.Long; a.alloc.moves[b.id] = 4; b.alloc.moves[a.id] = 3;
+    K.resolveMovement(c); eq('1 via resolveMovement: progress 7', K.range(c, a.id, b.id).progress, 7);
+    K.resolveMovement(c); eq('1 via resolveMovement: Medium', K.BANDS[K.range(c, a.id, b.id).band], 'Medium'); }
+  // 2. Thrust 6 fleeing Thrust 4
+  { const c = K.newCombat(); const a = K.addNPC(c, { name: 'Runner', side: 'A', thrust: 6 }), b = K.addNPC(c, { name: 'Chaser', side: 'B', thrust: 4 });
+    K.range(c, a.id, b.id).band = K.BAND.Short; a.alloc.moves[b.id] = -6; b.alloc.moves[a.id] = 4;
+    K.resolveMovement(c); eq('2 net 2 opening: Short → Medium', [K.BANDS[K.range(c, a.id, b.id).band], K.range(c, a.id, b.id).progress], ['Medium', 0]);
+    a.alloc.moves[b.id] = -6; b.alloc.moves[a.id] = 4; K.resolveMovement(c); eq('2 second round: 2 towards Long', K.range(c, a.id, b.id).progress, -2);
+    eq('2 evasion pool: all Thrust spent', K.evasionLeft(a), 0);
+    a.alloc.moves[b.id] = -4; eq('2 evasion pool 2 when 4 used', K.evasionLeft(a), 2);
+    // fleeing beyond Distant ends the combat for that ship
+    K.range(c, a.id, b.id).band = K.BAND.Distant; K.range(c, a.id, b.id).progress = -48; a.alloc.moves[b.id] = -6; b.alloc.moves[a.id] = 4; K.resolveMovement(c);
+    eq('2 beyond Distant', K.range(c, a.id, b.id).band, 7); c.round = 3; K.endRound(c); eq('2 fled at end of round', a.status, 'fled'); }
+  // 3. Salvo flight times and halving
+  { const c = K.newCombat(); const a = K.addNPC(c, { name: 'A', side: 'A', tl: 12 }), b = K.addNPC(c, { name: 'B', side: 'B', tl: 12 }); c.round = 1;
+    K.range(c, a.id, b.id).band = K.BAND['Very Long'];
+    const s = K.launch(c, a, b, { type: 'standard', count: 2 }); let arr = 0;
+    for (let r = 1; r <= 10 && !arr; r++) { c.round = r; if (s.roundsLeft <= 0) arr = r; else K.flySalvo(s); }
+    eq('3 standard at Very Long arrives in round 5', arr, 5);
+    eq('3 flight table: Thrust 6 Distant 21, Thrust 15 Very Long 2, Thrust 10 Medium 0', [K.flightRounds(6, 6), K.flightRounds(5, 15), K.flightRounds(3, 10)], [21, 2, 0]);
+    K.range(c, a.id, b.id).band = K.BAND.Distant;
+    const def6 = { ...K.MISSILES.standard }; K.MISSILES.t6 = { name: 'Thrust 6 test', thrust: 6, damage: '4D', tl: 7, cost: 1 };
+    const s6 = K.launch(c, a, b, { type: 't6', count: 16 }); let n = 0; while (s6.roundsLeft > 0 && n < 50) { K.flySalvo(s6); n++; }
+    eq('3 16 Thrust 6 missiles at Distant: 21 rounds, 1 left', [n, s6.count], [21, 1]);
+    const tp = K.launch(c, a, b, { kind: 'torpedo', type: 'standard', count: 4 }); n = 0; while (tp.roundsLeft > 0 && n < 50) { K.flySalvo(tp); n++; }
+    eq('3 torpedoes keep their number', [n, tp.count], [10, 4]);
+    const lr = K.launch(c, a, b, { type: 'longRange', count: 8 }); while (lr.roundsLeft > 0) K.flySalvo(lr); eq('3 long-range missiles keep their number', lr.count, 8);
+    delete K.MISSILES.t6;
+    K.range(c, a.id, b.id).band = K.BAND.Close; eq('3 no Smart at Close', K.launch(c, a, b, { count: 1 }).smart, false); }
+  // 4. Point defence then the attack
+  { const c = K.newCombat(); const a = K.addNPC(c, { name: 'A', side: 'A', tl: 12 }), b = K.addNPC(c, { name: 'B', side: 'B', tl: 10, weapons: [{ mount: 'turret', name: 'Pulse Laser', count: 1 }] });
+    K.range(c, a.id, b.id).band = K.BAND.Short; const s = K.launch(c, a, b, { count: 6 });
+    eq('4 immediate at Short', s.roundsLeft, 0);
+    eq('4 PD Effect 2 removes 2', [K.pointDefence(s, 2), s.count], [2, 4]);
+    eq('4 attack DMs: 4 missiles + Smart 2', K.salvoDMs(c, s), [['4 missiles', 4], ['Smart', 2]]);
+    eq('4 torpedo PD halves the Effect', (() => { const t = K.launch(c, a, b, { kind: 'torpedo', count: 3 }); K.pointDefence(t, 3); return t.count; })(), 2);
+    eq('4 PD DMs triple turret and multi-warhead', K.pdDMs({ kind: 'missile', type: 'multiWarhead' }, 3), [['Triple turret', 2], ['Multi-warhead', -2]]);
+    eq('4 salvo damage: one missile − armour × Effect, capped', K.salvoDamage({ kind: 'missile', type: 'standard', count: 3 }, { roll: 14, effect: 5, armour: 4 }), { damage: 30, times: 3, prot: 4 });
+    eq('4 smart DM at least +1', K.salvoDMs(c, { ...s, tl: 8 }).find(x => x[0] === 'Smart')[1], 1); }
+  // 5. Damage multiple and HG immunity
+  { eq('5 medium bay: 12 after armour → 240', K.damageFor({ roll: 14, effect: 0, armour: 2, multiple: K.MULTIPLE['medium bay'] }).damage, 240);
+    eq('5 linked: +1 per die per extra weapon', K.damageFor({ roll: 7, effect: 2, dice: 2, count: 3, armour: 2 }).damage, 11);
+    eq('5 Reflec against lasers', K.damageFor({ roll: 8, armour: 2, reflec: true, laser: true }).damage, 3);
+    eq('5 Reflec not against particles', K.damageFor({ roll: 8, armour: 2, reflec: true, laser: false }).damage, 6);
+    eq('5 weapon info: medium bay multiple, Capital', [K.weaponInfo({ mount: 'medium bay', name: 'Particle Beam' }).multiple, K.weaponInfo({ mount: 'medium bay', name: 'Particle Beam' }).spec], [20, 'Capital']);
+    const c = K.newCombat(); const t = K.addNPC(c, { name: 'Big', tons: 3000, hull: 1200 });
+    force([2]); const log = K.applyHit(c, t, { damage: 10, effect: 8, mount: 'turret' }); real();
+    eq('5 3,000 t ignores a turret critical', [D.hits(t.npc).length, t.npc.hull.cur], [0, 1190]); ok('5 log says why', log.some(l => /ignores critical hits/.test(l)), JSON.stringify(log)); }
+  // 6. Overload Drive twice
+  { const c = K.newCombat(); const a = K.addNPC(c, { name: 'A', thrust: 2 });
+    eq('6 first attempt: no DM', K.overloadDMs(a, 'drive'), []);
+    K.overloadResult(a, 'drive', { success: true, effect: 1 });
+    eq('6 second attempt DM−2', K.overloadDMs(a, 'drive'), [['1 earlier overload attempt (cumulative)', -2]]);
+    c.round = 1; K.endRound(c); eq('6 +1 Thrust next round', K.thrustNow(a), 3); c.round = 2; K.endRound(c); eq('6 back to 2', K.thrustNow(a), 2);
+    K.overloadResult(a, 'plant', { success: false, effect: -6 }); eq('6 Effect −6: Power Plant Severity 1', D.hitAt(a.npc, 'Power Plant')?.sev, 1); }
+  // 7. Writing back to a saved ship
+  { const s = store.put('ships', ship({ hull: { max: 200, cur: 200 } }), 0); const c = K.newCombat(); const cs = K.addSaved(c, s, 'A'); K.addNPC(c, { name: 'Pirate' });
+    force([2]); K.applyHit(c, cs, { damage: 10, effect: 7 }); real(); store.put('ships', K.body(cs), 0);
+    const x = store.get('ships', s.id); eq('7 Hull −10 on the ship record', x.hull.cur, 190); eq('7 critical hit in critHits', D.hits(x).map(h => [h.loc, h.sev]), [['Sensors', 2]]);
+    eq('7 no sustained hit below 10%', +x.sustained || 0, 0);
+    // ammunition is put on the saved ship's weapons
+    const s2 = store.put('ships', ship({ weapons: [{ mount: 'turret', name: 'Missile Rack', count: 2 }, { mount: 'turret', name: 'Sandcaster', count: 1 }] }), 0);
+    const c2 = K.newCombat(); const cs2 = K.addSaved(c2, s2, 'A'); eq('7 ammo filled: 24 missiles, 20 canisters', s2.weapons.map(w => [w.ammo, w.ammoMax]), [[24, 24], [20, 20]]);
+    const e = K.addNPC(c2, { name: 'E' }); K.range(c2, cs2.id, e.id).band = K.BAND.Long; K.launch(c2, cs2, e, { count: 2, wi: 0 });
+    eq('7 launch takes from ammo', s2.weapons[0].ammo, 22); eq('7 spent cost: 2 standard missiles', K.spentCost(c2, cs2).map(x => [x.desc, Math.round(x.cr)]), [['2 standard missiles', 41667]]); }
+  // More: initiative, attack DMs, detection, weapon problems, boarding, chain DMs, ion, timers
+  { const c = K.newCombat(); const a = K.addNPC(c, { name: 'A', side: 'A', thrust: 2, npcSkill: 2, software: 'Fire Control/2, Battle System/1', weapons: [{ mount: 'turret', name: 'Beam Laser', count: 1 }, { mount: 'turret', name: 'Missile Rack', count: 1 }] });
+    const b = K.addNPC(c, { name: 'B', side: 'B', tons: 2400, thrust: 4 }); a.tactics = 2;
+    eq('init DMs', K.initDMs(a), [['Crew Pilot 2 (NPC crew)', 2], ['Thrust 2', 2], ["Captain's Tactics (naval) Effect", 2], ['Battle System/1', 1]]);
+    force([7]); K.rollInit(a); real(); eq('init total', a.init, 14);
+    b.init = 14; eq('tie: higher Thrust first', K.order(c).map(x => x.npc.name), ['B', 'A']);
+    K.range(c, a.id, b.id).band = K.BAND.Long;
+    eq('not detected: no attack', K.weaponProblem(c, a, 0, b), 'B is not detected'); a.detected[b.id] = true;
+    eq('beam laser out of range at Long', K.weaponProblem(c, a, 0, b), 'Out of range: Beam Laser reaches Medium');
+    K.range(c, a.id, b.id).band = K.BAND.Short; eq('in range at Short', K.weaponProblem(c, a, 0, b), '');
+    a.locks.push(b.id); a.aidDM = 2;
+    eq('attack DMs', K.attackDMs(c, a, 0, b, { pilotFires: true }), [['Short range', 1], ['Beam Laser', 4], ['Target 2,400 tons', 2], ['Fire Control/2', 2], ['Sensor lock', 2], ['Pilot aiding the gunners (task chain)', 2], ['The pilot fires', -2]]);
+    a.fired.push(0); eq('one attack per weapon a round', K.weaponProblem(c, a, 0, b), 'Already fired or used for point defence this round');
+    a.surprised = true; c.round = 1; eq('surprised in round 1', K.weaponProblem(c, a, 1, b), 'Surprised: no actions in round 1 (Core p.165)'); a.surprised = false;
+    c.dogfights[K.pairKey(a.id, b.id)] = { winner: a.id, margin: 3, round: 1 }; K.range(c, a.id, b.id).band = K.BAND.Close;
+    eq('dogfight winner DM+2', K.dogfightAttackDM(c, a, b), [['Dogfight won', 2]]); eq('dogfight loser DM−2', K.dogfightAttackDM(c, b, a), [['Dogfight lost', -2]]);
+    const third = K.addNPC(c, { name: 'C', side: 'A' }); eq('firing into a dogfight DM−4', K.dogfightAttackDM(c, third, b), [['Firing into a dogfight (HG p.104)', -4]]);
+    eq('dogfight DMs: 2,400 t, last margin', K.dogfightDMs(c, b, a).slice(1), [['2400 tons', -25]]);
+    eq('dogfight DMs: winner adds margin', K.dogfightDMs(c, a, b, { committed: 2 }).slice(1), [['100 tons', -2], ['Thrust committed 2', 2], ['Won the last round', 3]]);
+    eq('evade DM = −Pilot', K.evadeDM(b), -1);
+    eq('detect DMs', K.detectDMs(c, a, b, { thrustUsed: 2 }).map(x => x[1]), [2, 2, 1]);
+    b.npc.stealth = -4; b.npc.tl = 14; eq('detect DMs with stealth and higher TL', K.detectDMs(c, a, b, { thrustUsed: 0 }).map(x => x[1]), [2, 1, -4, -2]);
+    eq('chain DMs', [-7, -3, -1, 0, 3, 6].map(K.chainDM), [-3, -2, -1, 1, 2, 3]);
+    eq('boarding table', [-8, -5, -2, 0, 2, 5, 7].map(d => K.boardingResult(d).key), ['routed', 'defeated', 'continues', 'continues', 'continues', 'success', 'control']);
+    c.round = 4; force([2]); const r = K.applyIon(c, b, 30, 7); real(); eq('ion: Power down for D3 rounds', [r, K.powerNow(b)], [2, 0]);
+    b.npc.power = 100; eq('ion: 100 − 30', K.powerNow(b), 70); K.endRound(c); eq('ion lasts', K.powerNow(b), 70); K.endRound(c); K.endRound(c); eq('ion over', K.powerNow(b), 100);
+    // life support timer from a critical hit
+    force([11, 4, 3]); const lg = K.applyHit(c, b, { damage: 5, effect: 9, crit: true }); real();
+    ok('life support timer added', c.timers.some(t => /life support/.test(t.label)), JSON.stringify([lg, c.timers]));
+    eq('elapsed after 3 rounds', K.elapsed(c), '0:18'); }
+  // UI: start from the Ship view, add a pirate, fight a round
+  { const $ = q => document.querySelector(q); const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const set = (q, v) => { const el = $(q); if (el.type === 'checkbox') el.checked = v; else el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+    const closeAll = () => document.querySelectorAll('.modal-wrap').forEach(x => x.remove());
+    for (const s of store.all('ships')) await store.del('ships', s.id);
+    const me = store.put('ships', ship({ name: 'Far Horizon', thrust: 2, weapons: [{ mount: 'turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2 }, { mount: 'turret', name: 'Missile Rack', count: 1, damage: '4D' }] }), 0);
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); SHIP.setCurrentShip(me.id); rr();
+    ok('UI Ship sheet and Space combat tabs', !!root.querySelector('[data-shiptab=combat]') && !!root.querySelector('[data-startcombat]'));
+    click(root.querySelector('[data-startcombat]')); await 0; rr();
+    const cid = () => store.all('combats').find(c => c.step !== 'ended'); ok('UI a combat started', !!cid());
+    ok('UI combat shown on the Ship view', /Setup/.test(root.textContent) && /Far Horizon/.test(root.textContent));
+    click(root.querySelector('[data-cb=npcform]')); set('#nf-name', 'Corsair'); set('#nf-thr', 3); set('#nf-hull', 100); set('#nf-arm', 1); click($('#nf-go')); rr();
+    eq('UI two ships', cid().ships.length, 2);
+    click(root.querySelector('[data-cb=seeall]')); rr();
+    const pk = Object.keys(cid().ranges)[0] || K.pairKey(cid().ships[0].id, cid().ships[1].id); const sel = root.querySelector('[data-ck=band]'); sel.value = String(K.BAND.Short); sel.dispatchEvent(new Event('change', { bubbles: true })); rr();
+    eq('UI range set by hand', cid().ranges[pk].band, K.BAND.Short);
+    force([8, 5]); click(root.querySelector('[data-cb=next]')); real(); rr();
+    eq('UI round 1, manoeuvre', [cid().round, cid().step], [1, 'manoeuvre']);
+    const [mine, pir] = cid().ships; set(`#cb-mv-${mine.id}-${pir.id}`, 1); rr();
+    eq('UI movement allocated, evasion 1 left', [cid().ships[0].alloc.moves[pir.id], K.evasionLeft(K.shipById(cid(), mine.id))], [1, 1]);
+    click(root.querySelector('[data-cb=next]')); rr(); eq('UI attack step', cid().step, 'attack');
+    ok('UI fire button', !!root.querySelector(`[data-cb=fire][data-ship="${mine.id}"]`));
+    force([10, 9], 7); click(root.querySelector(`[data-cb=fire][data-ship="${mine.id}"]`)); click($('#at-go'));
+    ok('UI hit shown', /Effect/.test($('#at-out').textContent)); ok('UI damage panel', !!$('#dp-go'));
+    set('#dp-roll', 3); eq('UI damage computed 3 + 2 − 1', $('#dp-sum').textContent.trim(), '5 − protection 1 = 4 damage'); click($('#dp-go')); real();
+    const pirB = () => K.body(K.shipById(cid(), pir.id)); eq('UI pirate damaged', pirB().hull.cur, 96); closeAll(); rr();
+    // launch at the pirate (Short: immediate)
+    click(root.querySelector(`[data-cb=launch][data-ship="${mine.id}"]`)); force([], 7); click($('#ln-go')); real(); closeAll(); rr();
+    eq('UI missile taken from the rack', store.get('ships', me.id).weapons[1].ammo, 11);
+    ok('UI salvo arriving', !!root.querySelector('[data-cb=salvoatk]'));
+    force([9, 12], 7); click(root.querySelector('[data-cb=salvoatk]')); click($('#sa-go')); real(); closeAll(); rr();
+    ok('UI salvo resolved', K.arriving(cid()).length === 0);
+    click(root.querySelector('[data-cb=next]')); rr(); eq('UI actions step', cid().step, 'actions');
+    // engineer overloads the drive
+    set(`#ac-${mine.id}-engineer`, 'overDrive'); click(root.querySelector(`[data-cb=act][data-ship="${mine.id}"][data-duty=engineer]`)); set('#ck-other', 2); force([11], 7); click($('#ck-go')); real(); ok('UI overload succeeded', /Overload Drive: \+1 Thrust/.test($('#ck-out').textContent), $('#ck-out').textContent); closeAll(); rr();
+    eq('UI overload counted', K.shipById(cid(), mine.id).overload.drive, 1);
+    click(root.querySelector('[data-cb=next]')); rr(); eq('UI round 2', [cid().round, cid().step], [2, 'manoeuvre']);
+    eq('UI overload: Thrust 3 this round', K.thrustNow(K.shipById(cid(), mine.id)), 3);
+    // end the combat, ledger the missile, keep the pirate as a prize
+    click(root.querySelector('[data-cb=end]')); $('[data-keep]').checked = true; click($('#ed-go')); rr();
+    ok('UI combat ended', !store.all('combats').some(c => c.step !== 'ended'));
+    ok('UI missile in the ledger', store.get('ships', me.id).ledger.some(l => /1 standard missile used/.test(l.desc) && l.amount === -20833), JSON.stringify(store.get('ships', me.id).ledger));
+    ok('UI prize saved as a ship', store.all('ships').some(s => s.name === 'Corsair'));
+    click(root.querySelector('[data-shiptab=sheet]')); rr(); ok('UI back to the sheet', !!root.querySelector('#s-name'));
+  }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+real();
+document.getElementById('o').textContent = `combat: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

@@ -1,0 +1,81 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the ship design details (app/docs/02-crew-ship-dice.md, "Ship design details"; the passenger list part of app/docs/18 §7)
+import * as store from '../js/store.js';
+import * as SD from '../js/shipdesign.js';
+import * as M from '../js/manifest.js';
+import * as SHIP from '../js/ship.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, hull: { max: 80, cur: 80 }, armour: 2, thrust: 1, jump: 1, power: 60,
+  fuel: { max: 41, cur: 41 }, weapons: [], crew: [], cargo: { cap: 81, lots: [] }, ledger: [], finance: { funds: 0 }, crits: '', staterooms: 10, lowBerths: 20, sensors: { type: 'Civilian', dm: -2 }, ...x });
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const pick = (el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); };
+try {
+  await store.init({ local: true });
+  // bridge tonnage (HG p.19)
+  eq('bridge 200 t', SD.bridgeTons(ship()), 10); eq('bridge 400 t', SD.bridgeTons(ship({ tons: 400 })), 20); eq('bridge 40 t', SD.bridgeTons(ship({ tons: 40 })), 3);
+  eq('smaller bridge 100 t', SD.bridgeTons(ship({ tons: 100, bridge: { kind: 'small' } })), 6); eq('cockpit', SD.bridgeTons(ship({ tons: 30, bridge: { kind: 'cockpit' } })), 1.5);
+  eq('bridge 250,000 t', SD.bridgeTons(ship({ tons: 250000 })), 100); eq('command bridge 6,000 t', SD.bridgeTons(ship({ tons: 6000, bridge: { command: true } })), 100);
+  // sensors
+  eq('grade from old type text', SD.sensorGrade(ship()), 'civilian'); eq('grade unknown', SD.sensorGrade(ship({ sensors: { type: 'Odd' } })), '');
+  // old ship: rooms made from the count
+  { const s = ship(); SD.ensureDesign(s); eq('10 rooms from staterooms', s.rooms.length, 10); eq('rooms standard', s.rooms[0].kind, 'standard'); }
+  // hardpoints and airlocks (HG p.26, 25)
+  eq('hardpoints 200 t', SD.hardpoints(ship({ weapons: [{ mount: 'turret' }, { mount: 'large bay' }] })), { max: 2, used: 6, spinal: 0, firm: false });
+  eq('firmpoints 40 t', SD.hardpoints(ship({ tons: 40 })).max, 2); eq('airlocks 250 t', SD.airlocks(ship({ tons: 250 })), 2);
+  // passengers live on the manifest; rooms point at them (docs/18 §7, SD2, P4, P7, P8)
+  store.put('chars', { id: 'C1', name: 'Ana', chars: {}, skills: [] }, 0); store.put('chars', { id: 'C2', name: 'Bo', chars: {}, skills: [] }, 0);
+  { const s = ship({ staterooms: 0, crew: [{ role: 'Pilot', charId: 'C1' }, { role: 'Engineer', charId: 'C2' }, { role: 'Captain', charId: 'C1' }],
+      manifest: [{ id: 'p1', name: 'Pax', cls: 'basic', berth: 'shared', state: 'aboard' }, { id: 'p2', name: 'Lady X', cls: 'high', berth: 'stateroom', state: 'aboard' }, { id: 'p3', name: 'Frozen', cls: 'low', berth: 'low', state: 'frozen' }],
+      rooms: [{ kind: 'standard', double: true, occ: [{ charId: 'C1' }, { paxId: 'p1' }] }, { kind: 'high', occ: [{ paxId: 'p2' }] }],
+      fit: [{ key: 'biosphere', n: 1 }] });
+    const a = SD.aboard(s); eq('aboard people (crew in two roles once)', a.people, 4); eq('aboard pax', a.pax, 2); eq('high pax', a.byCls.high, 1); eq('unplaced', a.unplaced, ['Bo']);
+    eq('staterooms used: 2 rooms + Bo', a.space.rooms, 3); eq('low used', a.space.low, 1);
+    eq('life support', SD.lifeSupport(s).total, 1000 + 3000 + 4 * 1000 + 100 - 2000); eq('passenger count leaves out the frozen', SD.passengerCount(s), 2);
+    M.removePassenger(s, 'p2'); eq('removing a passenger empties their bed', s.rooms[1].occ[0], null);
+    M.setClass(s, 'p1', 'low'); eq('to Low: frozen and out of the room', [s.manifest[0].state, M.roomOf(s, { paxId: 'p1' })], ['frozen', -1]);
+    ok('library absent', !SD.has(s, 'library')); }
+  // unplaced passengers still need space (§7.3): 1 Middle + 3 Basic shared, nobody placed
+  { const s = ship({ staterooms: 4, manifest: ['middle', 'basic', 'basic', 'basic'].map((c, i) => ({ id: 'q' + i, cls: c, berth: c === 'basic' ? 'shared' : 'stateroom', state: 'aboard' })) });
+    eq('unplaced space', SD.aboard(s).space.rooms, 1 + 2); }
+  // ships saved before the merge: typed room passengers and low sleepers move to the manifest
+  { const s = ship({ rooms: [{ kind: 'standard', occ: [{ cls: 'high', name: 'Old' }] }], lowOcc: [{ name: 'Z', note: 'n' }] }); SD.ensureDesign(s);
+    eq('migrated', s.manifest.map(p => [p.name, p.cls, p.state]), [['Old', 'high', 'aboard'], ['Z', 'low', 'frozen']]);
+    eq('room points at the row', s.rooms[0].occ[0], { paxId: s.manifest[0].id }); ok('lowOcc gone', !('lowOcc' in s)); }
+  // bridge DMs
+  eq('small bridge plot', SD.bridgeExtra(ship({ bridge: { kind: 'small' } }), 'plot'), [['Smaller bridge (HG p.19)', -1]]); eq('small bridge jump', SD.bridgeExtra(ship({ bridge: { kind: 'small' } }), 'jump'), []);
+  eq('holo init', SD.bridgeExtra(ship({ bridge: { holo: true } }), 'init').map(x => x[1]), [2]);
+  // tally
+  { const s = ship({ fit: [{ key: 'library', n: 1 }, { key: 'medbay', n: 1 }], workshops: 1, fuelProc: 2 }); const t = SD.tally(s);
+    eq('tally listed', t.listed, 10 + 1 + 40 + 10 + (4 + 4 + 6 + 2) + 41 + 81); eq('tally power sys', t.power.sys, 1 + 2 + 1 + 2); }
+  // UI
+  { const s = ship({ id: 'U1', crew: [{ role: 'Pilot', charId: 'C1' }] }); store.put('ships', s, 0); SHIP.setCurrentShip('U1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    const sh = () => store.get('ships', 'U1');
+    ok('UI rooms card', !!root.querySelector('#sd-rooms')); ok('UI fittings card', !!root.querySelector('#sd-fit'));
+    ok('UI unplaced note', /Not placed in a room yet[^.]*Ana/.test(root.textContent));
+    pick(root.querySelector('#sd-occ-0-0'), 'c:C1'); eq('UI occupant set', sh().rooms[0].occ[0], { charId: 'C1' }); ok('UI note gone', !/Not placed in a room/.test(root.textContent));
+    pick(root.querySelector('#sd-occ-1-0'), 'n:middle'); eq('UI new passenger on the manifest', sh().manifest.map(p => p.cls), ['middle']); eq('UI and in room 2', sh().rooms[1].occ[0], { paxId: sh().manifest[0].id });
+    pick(root.querySelector('#s-sensors-grade'), 'military'); eq('UI grade sets DM', sh().sensors.dm, 0); eq('UI grade sets type', sh().sensors.type, 'Military Grade');
+    pick(root.querySelector('#sd-add'), 'library'); click(root.querySelector('[data-sd=addfit]')); ok('UI library added', SD.has(sh(), 'library')); ok('UI library tag', /Library/.test(root.querySelector('#sd-fit .row').textContent));
+    pick(root.querySelector('#sd-add'), 'workshop'); click(root.querySelector('[data-sd=addfit]')); eq('UI workshop goes to the old field', sh().workshops, 1);
+    click(root.querySelector('[data-sd=addroom]')); eq('UI add room', sh().staterooms, 11);
+    click(root.querySelector('[data-sd="delroom"][data-i="10"]')); eq('UI delete room', sh().rooms.length, 10);
+    pick(root.querySelector('#sd-newcls'), 'guest'); click(root.querySelector('[data-sd=addpax]')); eq('UI add passenger goes to a free room', M.roomOf(sh(), { paxId: sh().manifest[1].id }), 2);
+    pick(root.querySelector(`[data-sd-room="${sh().manifest[1].id}"]`), '1'); ok('UI full room refused', M.roomOf(sh(), { paxId: sh().manifest[1].id }) === 2);
+    click(root.querySelector('[data-sd=addlow]')); eq('UI add low passenger', M.frozen(sh()).length, 1);
+    click(root.querySelector('[data-sd=setlife]')); eq('UI set life support', sh().finance.life, 10 * 1000 + 3 * 1000 + 100); eq('UI jump default', SD.passengerCount(sh()), 2);
+    click(root.querySelector('[data-sd=addcraft]')); eq('UI add craft', sh().craft.length, 1);
+    pick(root.querySelector('#s-bridge-kind'), 'small'); eq('UI bridge kind', sh().bridge.kind, 'small');
+  }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `ship-design: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

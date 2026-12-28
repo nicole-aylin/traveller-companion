@@ -13,8 +13,11 @@ import { hazardToolsDialog } from './hazui.js';
 import * as B from './biz.js';
 import * as D from './damage.js';
 import * as DU from './damage-ui.js';
+import * as SD from './shipdesign.js';
+import * as CU from './combat-ui.js';
 
 let wind = 'none';
+let view = 'sheet'; // 'sheet' or 'combat' (the space combat tracker)
 
 let current = null;
 let rangeIdx = 3;
@@ -45,7 +48,8 @@ export function render(root) {
       <div class="chips" role="tablist" aria-label="Ships">${ships.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('')}</div>
       <button class="primary" data-act="new">New ship</button>
     </div>
-    ${s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
+    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button></div>
+    ${view === 'combat' ? CU.html(s?.id) : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
 }
 
 function sheet(s) {
@@ -92,6 +96,7 @@ function sheet(s) {
       <h3>Ship actions <span class="hint">Rolls use the skills of whoever holds each crew station</span></h3>
       ${SX.windSelect(wind)}
       <div class="actions">
+        <button data-shiptab="combat" data-startcombat="1">Space combat<small>Round-by-round tracker</small></button>
         <button data-roll="init">Initiative<small>2D + Pilot + Thrust</small></button>
         ${o.jumpVariance ? '<button data-sxjump="1">Jump<small>Plot, jump, variance and misjump (Companion p.140)</small></button>' : `<button data-roll="plot">Plot jump<small>Astrogation, Easy, −distance</small></button>
         <button data-roll="jump">Jump<small>Engineer (J-drive), Easy</small></button>`}
@@ -129,12 +134,13 @@ function sheet(s) {
         <button data-act="addcrew">Add station</button>
       </section>
       <section class="card">
-        <h3>Systems</h3>
-        ${t('computer', 'Computer')}${t('software', 'Software')}
-        <div class="grid2">${t('sensors.type', 'Sensors')}${n('sensors.dm', 'Sensor DM')}${n('staterooms', 'Staterooms')}${n('lowBerths', 'Low berths')}</div>
+        <h3>Systems <span class="hint">Core p.181-182; High Guard p.19-21</span></h3>
+        ${SD.systemsHTML(s, t, n)}
         ${SX.automationHTML(s)}
       </section>
     </div>
+    ${SD.accommodationHTML(s)}
+    ${SD.fittingsHTML(s)}
 
     <section class="card">
       <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used${+s.spares ? ` (${+s.spares} t of spare parts)` : ''} · ${Math.max(0, Math.round(((s.cargo?.cap || 0) - used) * 10) / 10)} free</span></h3>
@@ -184,9 +190,11 @@ export function bind(root, rerender) {
     setPath(s, k, v); save(s, 700);
   });
   root.addEventListener('change', e => {
+    if (e.target.dataset.ck) { if (CU.change(e.target)) rerender(); return; }
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
+    if (s && SD.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && (e.target.dataset.bzk || e.target.dataset.share != null)) {
       const r = B.shipChange(e.target, s);
       if (r && typeof r === 'object') { const w = store.get('systems', r.hex); if (!B.money(s, w, -r.cost, r.desc, addLedger)) { toast(`Not enough funds for ${r.desc} (${cr(r.cost)})`); } else r.then(); }
@@ -201,6 +209,8 @@ export function bind(root, rerender) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
+    if (b.dataset.shiptab) { view = b.dataset.shiptab; if (b.dataset.startcombat && !CU.hasActive() && sh()) CU.startWith(sh().id); rerender(); window.scrollTo({ top: 0 }); return; }
+    if (b.dataset.cb) { await CU.click(b, { rerender, shipId: () => sh()?.id, addLedger, jump: x => SX.jumpDialog(x) }); return; }
     const act = b.dataset.act; const s = sh();
     if (act === 'new') { const x = save(BLANK(), 0); current = x.id; rerender(); return; }
     if (!s) return;
@@ -208,6 +218,7 @@ export function bind(root, rerender) {
     if (b.dataset.px) { await P.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.dm) { await DU.action(b, s, save, rerender, addLedger); return; }
     if (b.dataset.bz) { await B.shipAction(b, s, save, rerender, addLedger); return; }
+    if (b.dataset.sd) { if (SD.action(b, s)) { save(s, 0); rerender(); } return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }
     if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; rerender(); } return; }
@@ -240,11 +251,11 @@ function shipRoll(s, kind) {
   const name = s.name; const o = opts();
   const au = SX.autoExtra(s);
   const no = D.refusal(s, kind); if (no) { toast(no); return; }
-  const dx = D.rollExtra(s, kind);
+  const dx = [...D.rollExtra(s, kind), ...SD.bridgeExtra(s, kind)];
   if (kind === 'init') {
     const th = D.effects(s).thrust;
-    const pl = skillLevel(P, 'Pilot', 'Spacecraft').level; const d = nd(2); const tot = sum(d) + pl + th;
-    modal(`${name}: initiative`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${tot}</div><div class="small muted">2D ${sum(d)} + Pilot ${sgn(pl)}${P ? ' (' + esc(P.name) + ')' : ' (no pilot assigned)'} + Thrust ${th}${th !== (+s.thrust || 0) ? ' (effective, critical hit)' : ''}. Add the Effect of a Tactics (naval) check if the captain makes one (Core p.165).</div></div></div>`);
+    const pl = skillLevel(P, 'Pilot', 'Spacecraft').level; const d = nd(2); const bx = SD.bridgeExtra(s, 'init'); const tot = sum(d) + pl + th + bx.reduce((t, [, v]) => t + v, 0);
+    modal(`${name}: initiative`, `<div class="result"><div class="dice">${diceHTML(d)}</div><div><div class="big-num">${tot}</div><div class="small muted">2D ${sum(d)} + Pilot ${sgn(pl)}${P ? ' (' + esc(P.name) + ')' : ' (no pilot assigned)'} + Thrust ${th}${th !== (+s.thrust || 0) ? ' (effective, critical hit)' : ''}${bx.map(([l, v]) => ` ${v < 0 ? '−' : '+'} ${esc(l)} ${Math.abs(v)}`).join('')}. Add the Effect of a Tactics (naval) check if the captain makes one (Core p.165).</div></div></div>`);
     logRoll({ label: `${name}: initiative`, total: tot, dice: d });
   }
   if (kind === 'plot') openRoll({ title: `${name}: plot jump-${s.jump}`, ch: effective(A), skill: 'Astrogation', charKey: 'EDU', difficulty: 4, extra: [[`Jump distance ${s.jump}`, -(+s.jump || 1)], ...au], ship: true });
@@ -255,7 +266,7 @@ function shipRoll(s, kind) {
         const out = m.el.querySelector('#rf-out');
         const dests = store.all('systems').filter(x => s.location?.hex && x.id !== s.location.hex);
         const destSel = `<label class="inline">Destination <select id="ij-dest"><option value="">Not set</option>${dests.map(x => `<option value="${esc(x.id)}" ${x.id === s.plot?.dest ? 'selected' : ''}>${esc(x.id)} ${esc(x.name)}</option>`).join('')}</select></label>`;
-        const pax = '<label class="inline">Passengers <input id="ij-pax" class="short" type="number" min="0" value="0"></label>';
+        const pax = '<label class="inline">Passengers <input id="ij-pax" class="short" type="number" min="0" value="${SD.passengerCount(s)}"></label>';
         if (o.jumpSickness) out.insertAdjacentHTML('beforeend', `<div class="row wrap">${destSel}${pax}<button class="primary" id="ij-go">${r.success ? 'Roll entry sickness' : 'Misjump: roll entry sickness and the Bad Jump pair'}</button></div>`);
         else if (!r.success) out.insertAdjacentHTML('beforeend', `<div class="row wrap">${pax}<button class="primary" id="ij-go">Misjump: roll the Bad Jump checks</button></div>`);
         m.el.querySelector('#ij-go')?.addEventListener('click', ev => {

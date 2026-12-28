@@ -31,7 +31,7 @@ export function cardHTML(s) {
     const jr = D.juryOn(h, t);
     const status = [h.destroyed?.length ? `<b class="neg">destroyed: ${esc(h.destroyed.join(', '))}</b>` : '', jr ? `<span class="tag ok">jury-rigged until ${esc(stampStr(h.jury.until))}</span>` : '', h.tries ? `${h.tries} jury-rig attempt${h.tries > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     return `<tr><td><b>${esc(h.loc)}</b><div class="small muted">${esc(h.virtual ? 'Companion drive damage' : h.source)}</div></td><td>${h.sev}</td>
-      <td>${esc(h.virtual ? `Jump drive needs ${s.jdrive.state} repairs (repaired as Severity ${h.sev}, interpretation D13)` : D.effectText(s, h))}${(h.weapons || []).length ? `<div class="small">${h.weapons.map(x => `Weapon ${x.i + 1} (${esc(x.name)}): ${x.state === 'dm' ? 'DM−1' : esc(x.state)}`).join('; ')}</div>` : ''}${h.armourLoss ? `<div class="small">Armour −${h.armourLoss}</div>` : ''}${status ? `<div class="small">${status}</div>` : ''}</td>
+      <td>${esc(h.virtual ? `Jump drive needs ${s.jdrive.state} repairs (repaired as Severity ${h.sev}, interpretation D13)` : D.effectText(s, h))}${(h.weapons || []).length ? `<div class="small">${h.weapons.map(x => `Weapon ${x.i + 1} (${esc(x.name)}): ${x.state === 'dm' ? 'DM−1' : esc(x.state)}`).join('; ')}</div>` : ''}${h.armourLoss ? `<div class="small">Armour lost so far: ${h.armourLoss} in total (effective Armour ${Math.max(0, (+s.armour || 0) - h.armourLoss)})</div>` : ''}${status ? `<div class="small">${status}</div>` : ''}</td>
       <td><div class="row tight wrap">${!h.virtual && D.canJury(h) ? `<button data-dm="jury" data-id="${esc(h.id)}">Jury-rig</button>` : ''}${D.canRepair(h) ? `<button data-dm="repair" data-id="${esc(h.id)}">Repair</button>` : ''}${(h.destroyed || []).map(x => `<button data-dm="replace" data-id="${esc(h.id)}" data-item="${esc(x)}">Replace ${esc(x)}</button>`).join('')}${h.virtual ? '' : `<button class="icon" data-dm="clear" data-id="${esc(h.id)}" aria-label="Remove this record" title="Remove this record (referee correction)">✕</button>`}</div></td></tr>`;
   };
   const yardTxt = yard.state === 'none' ? 'No yard visit recorded' : `Last annual maintenance ${stampStr(s.lastYard)} (${Math.floor(yard.months)} months ago)`;
@@ -244,6 +244,7 @@ function chooser(s, save, rerender, addLedger) {
   });
 }
 export const openRepair = chooser;
+export const openJury = juryDialog;
 
 // ---------- sheet actions ----------
 export async function action(b, s, save, rerender, addLedger) {

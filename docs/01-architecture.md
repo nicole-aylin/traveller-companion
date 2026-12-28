@@ -7,7 +7,7 @@ The app is a single page with five views. The current view is the URL hash.
 | Hash | View | Module | Purpose |
 |---|---|---|---|
 | `#crew` | Crew | `crew.js` | Character sheets and rolls |
-| `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls |
+| `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls; the space combat tracker on its second tab (`combat-ui.js`, [19](19-space-combat.md)) |
 | `#map` | Map | `map.js` | Sector hex map, system panel, import, system and world maps |
 | `#create` | Create | `wizard.js` | WBH system wizard |
 | `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers |
@@ -49,6 +49,7 @@ The main collections each hold one document per item, keyed by `id`:
 | `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`) |
 | `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
 | `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
+| `combats` | Space combats, one document per combat: its ships, ranges, salvoes, timers and log (see [19 The combat record](19-space-combat.md#1-the-combat-record-combats)) |
 
 **Back ends** (chosen in this order):
 
@@ -84,7 +85,7 @@ Only fields the app reads or writes are listed. Missing fields fall back to the 
 ```
 The current score of a characteristic is `max(0, score − damage)`. All rolls use the current score.
 
-`ancestry` is free text: the character's descent or lineage within their species (for a Human, for example, Solomani, Vilani or Zhodani stock, or mixed). It defaults to empty. **Not built yet:** the field is specified here and in [02](02-crew-ship-dice.md#characters-crew-view), but the code doesn't have it. A character saved without it loads as empty.
+`ancestry` is free text: the character's descent or lineage within their species (for a Human, for example, Solomani, Vilani or Zhodani stock, or mixed). It defaults to empty, and a character saved without it loads as empty.
 
 ### Ship (`ships`)
 ```
@@ -92,7 +93,7 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   hull: { max, cur }, armour, thrust, jump, power,
   fuel: { max, cur }, unrefined: false, streamlined: true, fuelProc: 0, maintMonths: 0,
   computer, software, sensors: { type, dm },
-  weapons: [ { mount: 'turret' | 'barbette' | 'small bay' | 'medium bay' | 'large bay' | 'spinal', name, count, damage, dm, range, gunner } ],
+  weapons: [ { mount: 'turret' | 'barbette' | 'small bay' | 'medium bay' | 'large bay' | 'spinal', name, count, damage, dm, range, gunner, ammo, ammoMax } ],
   crew: [ { role, charId } ], staterooms, lowBerths,
   cargo: { cap, lots: [ { good, tons, paid, from, fromName, at } ] },
   location: { hex },
@@ -100,8 +101,15 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
   ledger: [ { at, desc, amount } ], crits, notes,
   // damage, repair and maintenance (02 "Damage, repair and maintenance"); all optional, empty on old ships
   cost, spares, workshops, repairDrones, autoRepair, lastYard,
-  sustained, critHits: [ { id, loc, sev, at, source, jury: { until } | null, tries, destroyed: [], weapons: [ { i, name, state } ], armourLoss, note } ] }
+  sustained, critHits: [ { id, loc, sev, at, source, jury: { until } | null, tries, destroyed: [], weapons: [ { i, name, state } ], armourLoss, note } ],
+  // design details (02 "Ship design details"); all optional
+  bridge: { kind: 'standard' | 'small' | 'cockpit' | 'dual', holo, command, detachable }, computer2,
+  rooms: [ { kind: 'standard' | 'high' | 'luxury', double, occ: [ { charId } | { paxId } | null ] } ],
+  manifest: [ { id, name, cls, berth, from, dest, fare, paid, boarded, charId, species, end, state, group, note } ],   // the passenger list, 18 §7.1
+  fit: [ { key, n, name?, tons?, effect? } ], craft: [ { name, tons, bay: 'docking' | 'hangar' | 'clamp' } ] }
 ```
+- Design fields: `sensors.grade` is a key of `SENSORS` (it sets `sensors.type` and `sensors.dm`); `staterooms` is kept equal to `rooms.length`, and a ship without `rooms` shows `staterooms` empty standard rooms; `occ` points at a character or a `manifest` row, and the passenger's details live only on the row (a ship saved with `{ cls, name }` occupants or a `lowOcc` list has them moved to `manifest` when shown); `fit[].key` is a key of `FITTINGS` in `shipdesign.js` (`custom` uses `name`, `tons` and `effect`), and `n` is a count, or tons for options bought by the ton.
+- `ammo` and `ammoMax` on a weapon are the missiles, torpedoes, sand canisters or railgun rounds left and the full load. They are filled when the ship joins a space combat and spent there ([19](19-space-combat.md#32-attack-step-core-p166-168-hg-p28-41)).
 - `streamlined` and `fuelProc` (tons of fuel processor) are used by the refuelling options in the travel panel.
 - Adding a ledger entry also adds its amount to `finance.funds`.
 - `crits` is free text, shown as "Damage notes". Before ship damage was built it was the only damage record; it is now notes only.

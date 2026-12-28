@@ -12,7 +12,7 @@ let tab = 'chars';
 
 let current = null;
 const BLANK = () => ({
-  name: 'New Traveller', species: 'Human', age: 18, homeworld: '', careers: '', rank: '',
+  name: 'New Traveller', species: 'Human', ancestry: '', age: 18, homeworld: '', careers: '', rank: '',
   chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, dmg: { STR: 0, DEX: 0, END: 0 },
   skills: [], weapons: [], armour: [], gear: '', credits: 0, pension: 0, debt: 0, notes: '', contacts: '', augments: ''
 });
@@ -50,7 +50,7 @@ function sheet(ch) {
         <div class="name-row"><input class="name-input" id="c-name" data-k="name" value="${esc(ch.name)}" aria-label="Character name">${nameBtn('npc', 'c-name')}</div>
         <div class="upp">UPP <b>${upp}</b></div>
       </div>
-      <div class="grid4">${field('species', 'Species')}${field('age', 'Age', 'number', 'inputmode="numeric"')}${field('homeworld', 'Homeworld')}${field('rank', 'Rank / title')}</div>
+      <div class="grid4">${field('species', 'Species')}${field('ancestry', 'Ancestry', 'text', 'placeholder="e.g. Solomani, Vilani, mixed"')}${field('age', 'Age', 'number', 'inputmode="numeric"')}${field('homeworld', 'Homeworld')}${field('rank', 'Rank / title')}</div>
       ${field('careers', 'Careers and terms')}
       ${o.hazards ? `<label class="inline small">Home gravity (G) <input id="c-homeG" class="short" data-k="homeG" type="number" step="0.1" value="${esc(ch.homeG ?? 1)}"></label>` : ''}
       ${X.jumpTNHTML(ch)}

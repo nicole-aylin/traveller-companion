@@ -26,4 +26,4 @@ It turns the Ship view's free-text damage box, Repair roll and maintenance cost 
 
 1. **Vehicles.** Settled: vehicle records, damage and repair are specified in [15-vehicles.md](15-vehicles.md).
 2. **Fleet combat.** HG p.121's fleet Repair System (Crew Skill × 5 minus Severity) is for fleet battles, which the app doesn't run.
-3. **Combat rounds.** Leaks "per round", life support "within 1D rounds" and Auto-Repair's extra attempts per round aren't counted: the dialogs show them and the user applies them. The space combat tracker ([16-space-combat-tracker.md](16-space-combat-tracker.md) §3.4) will count them on its round clock.
+3. **Combat rounds.** Settled (2026-12-29): the space combat tracker ([19 §3.4](19-space-combat.md#34-end-of-round)) leaks fuel each round and turns life support "in 1D rounds" into a timer. Auto-Repair's extra attempts are still shown in the jury-rig dialog for the user to take.
