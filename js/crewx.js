@@ -6,6 +6,8 @@ import { nd, sum, d3, d6, rollExpr } from './dice.js';
 import { $, esc, sgn, cr, modal, toast, logRoll, quickCheck, resultHTML, taskRoll, skillLabel, EXTRA_CHARS } from './ui.js';
 import { opts, now, addCondition, clearCondition, conditionActive, conditionExpired, conditionPending, advance } from './campaign.js';
 import { stampStr, hoursBetween, addHours } from './travel.js';
+import * as P from './ports.js';
+import { nameBtn } from './names-ui.js';
 
 const curOf = (ch, k) => Math.max(0, (+ch.chars?.[k] || 0) - (+ch.dmg?.[k] || 0) - statLossOf(ch, k));
 // statLoss with Sanity recovery: 1 point per campaign day while "safe" (spec §6.5)
@@ -77,7 +79,7 @@ export function contactsHTML(ch) {
   const textKey = Array.isArray(ch.contacts) ? 'contactsText' : 'contacts';
   const text = Array.isArray(ch.contacts) ? ch.contactsText : ch.contacts;
   const row = (c, i) => `<div class="contact">
-    <div class="row wrap"><input id="ct${i}-name" data-k="contacts.${i}.name" value="${esc(c.name)}" placeholder="Name" aria-label="Contact name">
+    <div class="row wrap"><span class="name-row"><input id="ct${i}-name" data-k="contacts.${i}.name" value="${esc(c.name)}" placeholder="Name" aria-label="Contact name">${nameBtn('npc', `ct${i}-name`, { nickname: 0.15 })}</span>
       <select id="ct${i}-kind" data-k="contacts.${i}.kind" aria-label="Kind">${KINDS.map(k => `<option ${k === c.kind ? 'selected' : ''} value="${k}">${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select>
       <span class="tag ${c.affinity + c.enmity > 0 ? 'ok' : c.affinity + c.enmity < 0 ? 'red' : ''}">net ${sgn((+c.affinity || 0) + (+c.enmity || 0))}</span>
       ${c.from ? `<span class="small muted">from ${esc(c.from)}</span>` : ''}
@@ -118,7 +120,7 @@ export function wantedHTML(ch) {
   const list = ch.wanted || [];
   return `<section class="card"><h3>Wanted <span class="hint">Companion p.134-138</span></h3>
     <ul>${list.map((w, i) => `<li><b>${esc(w.world || w.hex)}</b> ${esc(w.crime)} <span class="small muted">${esc(w.severity)} · crime DM ${sgn(w.dm)} · ${esc(w.response)}${w.bounty ? ' · bounty ' + cr(w.bounty) : ''}${w.agents ? ` · ${w.agents} agents until ${stampStr(w.until)}` : ''}${w.reach?.length ? ` · also wanted at ${w.reach.length} treaty world${w.reach.length > 1 ? 's' : ''}: ${esc(w.reach.join(', '))}` : ''}</span> <button class="icon" data-cx="delwanted" data-i="${i}" aria-label="Remove">✕</button></li>`).join('') || '<li class="muted">Not wanted anywhere.</li>'}</ul>
-    <button data-cx="charge">Charges on leaving a world…</button></section>`;
+    <div class="row wrap"><button data-cx="charge">Charges on leaving a world…</button>${P.tradeOpts().detention ? '<button data-cx="arrest">Arrest and detention… <small>Starports p.47</small></button>' : ''}</div></section>`;
 }
 
 export function survivalHTML(ch) {
@@ -198,6 +200,7 @@ export async function action(b, ch, save, rerender) {
   if (a === 'xpaward') return awardDialog(done);
   if (a === 'delwanted') { ch.wanted.splice(i, 1); return done(); }
   if (a === 'charge') return chargeDialog(ch, done);
+  if (a === 'arrest') return P.arrestDialog(ch, done, curOf);
   if (a === 'nofood') { ch.survival = { ...(ch.survival || {}), foodSince: now() }; return done(); }
   if (a === 'ate') { ch.survival.foodSince = null; return done(); }
   if (a === 'nowater') { ch.survival = { ...(ch.survival || {}), waterSince: now(), checksMade: 0 }; return done(); }
@@ -327,7 +330,7 @@ export function extradition(sys, pc) {
 // Hexes where any crew member is wanted (badge on the map)
 export function wantedHexes() {
   const m = new Map();
-  for (const c of store.all('chars')) for (const w of c.wanted || []) for (const h of [w.hex, ...(w.reach || [])]) { if (!m.has(h)) m.set(h, []); m.get(h).push({ who: c.name, w }); }
+  for (const c of store.all('chars')) for (const w of c.wanted || []) for (const h of new Set([w.hex, ...(w.reach || []), ...P.reportedHexes(w)])) { if (!m.has(h)) m.set(h, []); m.get(h).push({ who: c.name, w }); }
   return m;
 }
 

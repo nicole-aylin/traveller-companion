@@ -6,7 +6,7 @@ import { d6, d3, d10, nd, sum } from './dice.js';
 import { ehex } from './rules.js';
 import {
   recalcSlot, r2, fmt, sgn, clamp, lin, eccentricity, systemEccDM, effDev, hzOf, lumAt, massAt, starsOrbited,
-  rawTempRoll, ATM_TEMP_DM, tempCat, mainworldBody, moonName, isDead, orbitToAU,
+  rawTempRoll, ATM_TEMP_DM, tempCat, mainworldBody, moonName, isDead, orbitToAU, hzBand,
 } from './wbh.js';
 
 const EARTH_KM = 12742, AU_KM = 149597870.9;
@@ -120,6 +120,13 @@ export function stepDims(sys) {
   return log;
 }
 
+// Is a world in the habitable zone? WBH: effective deviation within ±1; other models: inside hzBand (spec 09)
+export function inZone(sys, w, hz = hzOf(sys, w.group)) {
+  const m = (sys.rules || {}).hzModel;
+  if (m && m !== 'wbh') { const [lo, hi] = hzBand(sys, w.group); return w.orbit >= lo && w.orbit <= hi; }
+  return Math.abs(effDev(w.orbit, hz)) <= 1;
+}
+
 // ---------- Step 6: mainworld candidates (p.59, 79-80) ----------
 export function stepCandidates(sys) {
   const log = [];
@@ -128,7 +135,7 @@ export function stepCandidates(sys) {
     const o = b.obj; const size = o.size;
     if (o.gg || o.code === 'GS' || (!b.isMoon && b.w.gg)) continue;
     const hz = hzOf(sys, b.w.group);
-    if (Math.abs(effDev(b.w.orbit, hz)) > 1) continue;
+    if (!inZone(sys, b.w, hz)) continue;
     if (!b.isMoon && b.w.type === 'Planetoid Belt') continue;
     const raw = rawTempRoll(b.w.orbit, hz);
     let atm = 0, hyd = 0;
@@ -138,7 +145,9 @@ export function stepCandidates(sys) {
     cands.push({ world: b.w.id, moon: b.mi, name: b.name, size, sizeCode: o.code, atm, hyd, raw, temp: cat });
   }
   sys.candidates = cands;
-  log.push('The habitable zone is HZCO ±1 Orbit# (one tenth as wide below Orbit# 1, p.41). Candidates get Atmosphere 2D−7+Size and Hydrographics 2D−7+Atmosphere with the WBH DMs (p.79, 100), and a temperature category from the distance to the HZCO (p.47).');
+  const hzm = (sys.rules || {}).hzModel;
+  if (hzm && hzm !== 'wbh') log.push(`Habitable zone (${hzm}, Kopparapu et al. 2014, shifted for the star's temperature; realism): ${(sys.groupInfo || []).map(g => { const [lo, hi] = hzBand(sys, g.label); return `${g.label} Orbit# ${fmt(lo, 2)}–${fmt(hi, 2)}`; }).join(', ')}`);
+  log.push((hzm && hzm !== 'wbh' ? 'Bodies inside that band are candidates.' : 'The habitable zone is HZCO ±1 Orbit# (one tenth as wide below Orbit# 1, p.41).') + ' Candidates get Atmosphere 2D−7+Size and Hydrographics 2D−7+Atmosphere with the WBH DMs (p.79, 100), and a temperature category from the distance to the HZCO (p.47).');
   if (!cands.length) log.push('No worlds lie in the habitable zone: pick any world as the mainworld (p.59 lets the Referee choose freely).');
   cands.forEach(c => log.push(`  ${c.name}: SAH ${c.sizeCode}${ehex(c.atm)}${ehex(c.hyd)}, ${c.temp} (raw ${c.raw})`));
   const score = c => (c.atm >= 4 && c.atm <= 9 ? 5 : 0) + (c.temp === 'Temperate' ? 4 : c.temp === 'Cold' || c.temp === 'Hot' ? 1 : 0) + (c.hyd >= 2 && c.hyd <= 8 ? 2 : 0) + (c.size >= 5 && c.size <= 9 ? 1 : 0);
@@ -358,6 +367,7 @@ function physBody(sys, b, input, L, lifeLater) {
     const alb = 0.05 + r2().t * 0.05; p.albedo = +clamp(alb, 0.02, 0.98).toFixed(2); p.greenhouse = 0;
     temps(sys, b, p, lum, L);
     L.push(`  Gas giant: albedo 0.05 + 2D×0.05 = ${p.albedo}; cloud-top mean temperature ${fmtT(p.temp)} (p.110-111)`);
+    p.mspr = null; delete p.fiType;
     return;
   }
   // magma oceans in very young systems (p.224-225)
@@ -511,10 +521,57 @@ function physBody(sys, b, input, L, lifeLater) {
   p.atmProfile = atmProfile(p);
   L.push(`  Atmosphere ${ehex(atm)} ${p.atmName}${p.pressure != null ? `, ${p.pressure} bar` : ''}. Profile ${p.atmProfile}`);
   // ---- Life (p.127-131) ----
-  const inHZ = Math.abs(dev) <= 1;
+  const inHZ = (R.hzModel && R.hzModel !== 'wbh') ? inZone(sys, w, hz) : Math.abs(dev) <= 1;
   if (main || inHZ) life(sys, p, b, L, false);
   else { Object.assign(p, { biomass: 0, biocomplexity: 0, biodiversity: 0, compatibility: 0, sophonts: 'None', lifeProfile: '0000' }); lifeLater.push(b); }
   resHab(sys, b, L);
+  p.mspr = mspr(o, p);
+  if (R.fiType) {
+    p.fiType = fiWorldType(o, p, w);
+    L.push(`  MSPR ${p.mspr} (FI p.91); First In world type ${p.fiType} (house rule mapping)`);
+    if (p.fiType === 'Garden' && p.habitability <= 5) L.push('  World type and habitability disagree: check the rolls');
+  } else delete p.fiType;
+}
+
+// Maximum sustainable population rating (GURPS First In p.91, adapted; spec 09)
+const MSPR_OPEN_F = ['Ellipsoid', 'Layered', 'Panthalassic', 'Variable pressure', 'Variable composition'];
+export function mspr(o, p) {
+  if (!p || o.gg || o.code === 'GS') return null;
+  const A = p.atm ?? 0;
+  if (A >= 16 || (A <= 3) || (A >= 10 && A <= 12)) return 0;
+  const openF = A === 15 && MSPR_OPEN_F.includes(p.unusual);
+  if (A === 15 && !openF) return 0;
+  const size = sizeNum(o); const H = p.hyd ?? 0; const T = p.temp;
+  let v = 9;
+  if (size < 2) v -= 2; else if (size <= 4) v -= 1;
+  if (H === 0) v -= 2; else if (H <= 3 || H >= 10) v -= 1;
+  if (!openF) {
+    if ([4, 5, 14].includes(A)) v -= 1;
+    if (A === 13) v -= 1;
+    if ([4, 7, 9].includes(A)) v -= 1;
+  }
+  if (T != null) { if (T >= 353 || T < 123) v -= 2; else if (T >= 304 || T <= 222) v -= 1; }
+  if (openF) v -= 2;
+  return clamp(v, 0, 9);
+}
+// First In world type label (FI p.67-69), worked backwards from WBH codes (house rule mapping; spec 09)
+export function fiWorldType(o, p, w) {
+  if (o.gg || o.code === 'GS') return null;
+  if ((w && w.type === 'Planetoid Belt' && o === w) || sizeNum(o) <= 0) return 'Planetoid';
+  const A = p.atm ?? 0, H = p.hyd ?? 0, T = p.temp ?? 288;
+  if (A <= 1) return p.liquid === 'H2O ice' || T < 200 ? 'Icy' : 'Rockball';
+  if (((A === 11 || A === 12) && T >= 500) || p.runaway) return 'Greenhouse';
+  if (A === 10 || A >= 15) {
+    const g = p.gases || []; const top = g[0]?.g;
+    if (top === 'H2' || top === 'He') return 'Hostile (SG)';
+    if (g.some(x => (x.g === 'NH3' || x.g === 'CH4') && x.pct >= 10)) return 'Hostile (A)';
+    if (top === 'N2') return 'Hostile (N)';
+    return 'Hostile';
+  }
+  if (H <= 2) return 'Desert';
+  if ((p.biomass || 0) >= 1 && A >= 4 && A <= 9) return 'Garden';
+  if (H >= 9) return 'Ocean';
+  return 'Barren';
 }
 
 function unusualF(sys, p, o, L) {
@@ -782,7 +839,8 @@ function belt(sys, w, L) {
   p.bodies = [];
   for (let k = 0; k < Math.min(p.size1, 12); k++) p.bodies.push({ size: 1, orbit: +(w.orbit + (r2().t - 7) * p.span / 8).toFixed(3), ecc: eccentricity(systemEccDM(sys), null) });
   p.profile = `${fmt(p.span, 3)}-${m}.${s}.${c}.${oth}-${p.bulk}-${ehex(p.resources)}-${p.size1}-${p.sizeS}`;
-  p.atm = 0; p.hyd = 0; p.habitability = 0; p.minTL = 8;
+  p.atm = 0; p.hyd = 0; p.habitability = 0; p.minTL = 8; p.mspr = null;
+  if ((sys.rules || {}).fiType) p.fiType = 'Planetoid'; else delete p.fiType;
   L.push(`  Span = spread ${fmt(spread, 2)}${sNote} × (2D=${sr}${dm ? sgn(dm) : ''})/10${why.length ? ' (' + why.join(', ') + ')' : ''} = ${p.span} Orbit#s (p.72-73)`);
   L.push(`  Composition 2D${cdm ? sgn(cdm) : ''} = ${cr} → ${m}% metallic (m), ${s}% silicate (s), ${c}% carbonaceous (c), ${oth}% other (p.74)`);
   L.push(`  Bulk 1D+2 [${br}] − age/2 + c/10 = ${p.bulk} (the printed formula reads "2D2"; the worked examples add 2 to the roll — interpretation). Resources 2D−7 + bulk + m/10 − c/10 [2D=${rr}] → ${ehex(p.resources)} (p.74)`);

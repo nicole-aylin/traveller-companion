@@ -3,7 +3,7 @@
 import * as fb from './firebase.js';
 export const account = fb.account;
 
-const COLLS = ['chars', 'ships', 'systems', 'drafts', 'markets', 'meta', 'creatures'];
+const COLLS = ['chars', 'ships', 'systems', 'drafts', 'markets', 'meta', 'creatures', 'business', 'names', 'routes'];
 const cache = Object.fromEntries(COLLS.map(c => [c, new Map()]));
 const listeners = new Set();
 const timers = new Map();
@@ -31,7 +31,9 @@ function useLocal(reason) {
   emit('*');
 }
 
-export async function init() {
+// init({ local: true }) skips the shared database and uses this browser's storage only (test pages)
+export async function init({ local = false } = {}) {
+  if (local) { useLocal('Local only (test page).'); return; }
   if (fb.enabled) {
     // Shared Firebase database: waits on the sign-in screen until someone with access signs in
     try { db = await fb.connect(); }
@@ -87,6 +89,19 @@ async function flush(c, id) {
   const again = writing.get(key) === 'again';
   writing.delete(key);
   if (again) flush(c, id);
+}
+// Write a document only if the database doesn't have it yet (seeding defaults). With Firebase this
+// asks the server, so a device with an empty offline cache can't overwrite lists edited elsewhere.
+// Returns true if it wrote. Offline with Firebase it writes nothing.
+export async function seed(c, obj) {
+  if (!obj.id || cache[c].has(obj.id)) return false;
+  if (status.mode === 'db' && db.doc(`${c}/${obj.id}`).createIfMissing) {
+    obj.updated = Date.now();
+    try { return await db.doc(`${c}/${obj.id}`).createIfMissing(JSON.parse(JSON.stringify(obj))); }
+    catch (e) { console.warn(e); return false; }
+  }
+  if (status.mode === 'loading') return false;
+  put(c, obj, 0); return true;
 }
 export async function del(c, id) {
   cache[c].delete(id);

@@ -7,7 +7,11 @@ import * as trade from './trade.js';
 import { $, $$, esc, modal, rolls, quickRoll, diceHTML, openRoll, saveFile } from './ui.js';
 import { opts, setOpt, syncOptions, now, setClock, advance } from './campaign.js';
 import { OPTIONS } from './companion.js';
+import * as P from './ports.js';
+import * as TO from './tradeopts.js';
 import { stampStr } from './travel.js';
+import * as NU from './names-ui.js';
+import { seedDefaults } from './names.js';
 
 const VIEWS = {
   crew: { label: 'Crew', icon: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0"/>', mod: crew },
@@ -78,6 +82,19 @@ function settingsDialog() {
       <div class="row wrap"><button class="ghost" data-allopts="1">Turn all on (house rule HR-6)</button><button class="ghost" data-allopts="defaults">Back to defaults</button></div>
       <div class="opts">${OPTIONS.map(x => `<label class="check"><input type="checkbox" data-opt="${x.key}" ${o[x.key] ? 'checked' : ''}> ${esc(x.label)} <span class="muted small">(§${x.sec}, ${esc(x.page)})</span></label>`).join('')}</div>
       ${o.portTrade && !o.portDetail ? '<p class="small neg">Starport trade effects need Starport detail on.</p>' : ''}
+      <h3>Starports</h3>
+      <p class="small muted">From GURPS Traveller: Starports and Far Trader, used for structure and numbers only: every roll stays Mongoose.</p>
+      <div class="opts">${P.PORT_OPTIONS.map(x => `<label class="check"><input type="checkbox" data-topt="${x.key}" ${P.tradeOpts()[x.key] ? 'checked' : ''}> ${esc(x.label)}</label>`).join('')}</div>
+      <div class="row wrap"><button class="ghost" data-alltopts="1">Turn all on (house rule HR-7)</button><button class="ghost" data-alltopts="defaults">Back to defaults</button></div>
+      ${P.tradeOpts().detention && !o.law ? '<p class="small neg">The arrest tool needs the Companion law option on.</p>' : ''}
+      <h3>Trade rules</h3>
+      <p class="small muted">From GURPS Far Trader and Stars Without Number: Suns of Gold, used for structure and numbers only: every roll stays Mongoose (house rules HR-2, HR-3).</p>
+      <label class="inline">Preset <select data-tpreset="1">${Object.entries(TO.ECON_PRESETS).map(([k, p]) => `<option value="${k}" ${TO.presetOf() === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}${TO.presetOf() === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select></label>
+      <div class="opts">${TO.ECON_OPTIONS.map(x => { const v = P.tradeOpts()[x.key];
+        if (Array.isArray(x.type)) return `<label class="inline">${esc(x.label)} <select data-topt="${x.key}">${x.type.map(([k, n]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+        if (x.type === 'number') return `<label class="inline">${esc(x.label)} <input class="short" type="number" min="${x.min}" max="${x.max}" data-topt="${x.key}" value="${esc(v)}"></label>`;
+        return `<label class="check"><input type="checkbox" data-topt="${x.key}" ${v ? 'checked' : ''}> ${esc(x.label)}</label>`; }).join('')}</div>
+      ${P.tradeOpts().stocks && !P.tradeOpts().finance ? '<p class="small neg">The stock market needs loans and business organisation on.</p>' : ''}
       <h3>Saved data</h3>
       <p class="small muted">${esc(store.status.mode === 'db' ? (store.status.backend === 'firebase' ? 'Saved to the shared campaign database.' : 'Saved to the Claude artifact database.') : 'Saved in this browser only.')}${store.account.email ? ' Signed in as ' + esc(store.account.email) + '.' : ''}</p>
       <div class="row wrap"><button class="ghost" data-backup="save">Download backup</button><button class="ghost" data-backup="load">Restore from backup…</button>${store.account.signOut ? '<button class="ghost" data-backup="signout">Sign out</button>' : ''}</div>
@@ -108,9 +125,11 @@ function settingsDialog() {
   });
   m.el.addEventListener('change', e => {
     const k = e.target.dataset.opt; if (k) { setOpt(k, e.target.checked); setTimeout(draw, 0); return; }
+    const tk = e.target.dataset.topt; if (tk) { P.setTradeOpt(tk, e.target.type === 'checkbox' ? e.target.checked : e.target.value); setTimeout(draw, 0); return; }
+    if (e.target.dataset.tpreset && TO.ECON_PRESETS[e.target.value]) { TO.setTradeOpts(TO.ECON_PRESETS[e.target.value].set); setTimeout(draw, 0); return; }
     if (['st-y', 'st-d', 'st-h'].includes(e.target.id)) { setClock({ year: +$('#st-y', m.el).value || 0, day: Math.min(365, Math.max(1, +$('#st-d', m.el).value || 1)), hour: Math.min(23, Math.max(0, +$('#st-h', m.el).value || 0)) }); setTimeout(() => { draw(); syncStatus(); }, 0); }
   });
-  m.el.addEventListener('click', e => { const all = e.target.closest('[data-allopts]')?.dataset.allopts; if (all) { for (const x of OPTIONS) setOpt(x.key, all === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const h = e.target.closest('[data-adv]')?.dataset.adv; if (h) { advance(+h, 'set by hand'); setTimeout(() => { draw(); syncStatus(); }, 0); } });
+  m.el.addEventListener('click', e => { const ta = e.target.closest('[data-alltopts]')?.dataset.alltopts; if (ta) { for (const x of P.PORT_OPTIONS) P.setTradeOpt(x.key, ta === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const all = e.target.closest('[data-allopts]')?.dataset.allopts; if (all) { for (const x of OPTIONS) setOpt(x.key, all === 'defaults' ? x.def : true); setTimeout(draw, 0); return; } const h = e.target.closest('[data-adv]')?.dataset.adv; if (h) { advance(+h, 'set by hand'); setTimeout(() => { draw(); syncStatus(); }, 0); } });
   draw();
 }
 
@@ -119,6 +138,7 @@ function rollLogDialog() {
     <div class="row wrap quick">${['1D', '2D', '3D', 'D3', 'D66', '1D+1', '2D+2', '1DD'].map(x => `<button data-q="${x}">${x}</button>`).join('')}</div>
     <form id="q-form" class="row"><input id="q-expr" placeholder="e.g. 4D+2" aria-label="Dice expression"><button class="primary">Roll</button><button type="button" id="q-task" class="ghost">Task check…</button></form>
     <div id="q-out" aria-live="polite"></div>
+    <h3>Names</h3><div class="row wrap"><button class="ghost" data-names="npc">NPC name</button><button class="ghost" data-names="ship">Ship name</button><button class="ghost" data-names="system">System name</button></div>
     <h3>Recent rolls</h3><ol class="rolllog" id="q-log"></ol>`);
   const draw = () => { $('#q-log', m.el).innerHTML = rolls().map(r => `<li><b>${esc(r.total)}</b> ${esc(r.label)}${r.effect != null ? ` <span class="muted">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''} <span class="muted small">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></li>`).join('') || '<li class="muted">No rolls yet.</li>'; };
   const doRoll = expr => {
@@ -128,7 +148,7 @@ function rollLogDialog() {
     $('#q-out', m.el).innerHTML = r ? `<div class="result"><div class="dice">${diceHTML(r.dice)}</div><div><div class="big-num">${r.total}</div><div>${esc(expr.toUpperCase())}</div></div></div>` : `<p>Can't read "${esc(expr)}". Try 2D, 3D+1, D3 or 1DD.</p>`;
     setTimeout(draw, 0);
   };
-  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } });
+  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
   $('#q-form', m.el).addEventListener('submit', e => { e.preventDefault(); const v = $('#q-expr', m.el).value.trim(); if (v) doRoll(v); });
   draw();
 }
@@ -144,6 +164,8 @@ async function boot() {
   $('#settings-btn')?.addEventListener('click', settingsDialog);
   $('#clock-btn')?.addEventListener('click', settingsDialog);
   store.onChange(schedule);
+  store.onChange(c => { if (c === 'names' || c === '*') seedDefaults(); });
+  NU.install();
   window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v !== current && VIEWS[v]) show(v); });
   document.addEventListener('click', e => { const a = e.target.closest('a[data-view]'); if (a) { e.preventDefault(); go(a.dataset.view); } });
   // anchors like href="#map" inside views
@@ -152,6 +174,7 @@ async function boot() {
   show(VIEWS[first] ? first : 'crew');
   syncStatus();
   await store.init();
+  seedDefaults();
   syncOptions();
   syncStatus();
   render();

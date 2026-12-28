@@ -4,7 +4,21 @@
 import { d6, d3, nd, sum } from './dice.js';
 import { ehex, makeUWP, tradeCodes, tlDMs, minTL, BASE_TARGETS } from './rules.js';
 import { r2, sgn, clamp, starName, mainworldBody, inHZ } from './wbh.js';
-import { bodies } from './wbh-world.js';
+import { bodies, syncMain } from './wbh-world.js';
+
+// WBH Resource rating → First In resource modifier (house rule, spec 09; FI p.76)
+export const RES_MOD = r => (r == null ? 0 : r <= 3 ? -2 : r <= 5 ? -1 : r <= 8 ? 0 : r <= 10 ? 1 : 2);
+// Mainworld population under the First In carrying-capacity rule (FI p.91)
+function msprPop(popDM, res, ms) {
+  const pr = r2().t; const rm = RES_MOD(res); const k = Math.max(0, 5 - (ms ?? 0));
+  return { pr, rm, k, pop: clamp(pr - 2 + popDM + rm - k, 0, 12) };
+}
+// First In overpopulation tech floor (FI p.94) combined with the WBH minimum sustainable TL (p.133)
+export function tlFloors(pop, ms, wbhMin) {
+  const fi = pop > (ms ?? 0) ? 6 + Math.floor((pop - (ms ?? 0)) / 2) : 0;
+  return { fi, wbh: wbhMin, floor: Math.max(fi, wbhMin) };
+}
+const bodyKey = b => `${b.w.id}|${b.mi ?? ''}`;
 
 // Population concentration rating (p.152-153)
 function pcr(sys, so, mw, L) {
@@ -47,14 +61,46 @@ export function culture(w, L) {
   return code;
 }
 
+// Mainworld by population (FI p.92): roll an MSPR population for each candidate and each other body with MSPR 1+
+function mainworldByPop(sys, popDM, log) {
+  const cands = new Set((sys.candidates || []).map(c => `${c.world}|${c.moon ?? ''}`));
+  const list = bodies(sys).filter(b => !b.obj.gg && b.obj.code !== 'GS' && b.obj.code !== 'R' && !(b.w.type === 'Planetoid Belt' && !b.isMoon) && b.obj.phys && (cands.has(bodyKey(b)) || (b.obj.phys.mspr ?? 0) >= 1));
+  if (!list.length) { log.push('Mainworld by population: no candidate or habitable body to compare; the step 6 choice stands.'); return null; }
+  const before = mainworldBody(sys)?.name;
+  const rolls = list.map(b => { const p = b.obj.phys; const x = msprPop(popDM, p.resources, p.mspr); return { b, ...x, hz: inHZ(sys, b.w), hab: p.habitability || 0, tie: Math.random() }; });
+  rolls.sort((a, c) => c.pop - a.pop || c.hz - a.hz || c.hab - a.hab || a.tie - c.tie);
+  log.push(`Mainworld by population (FI p.92): ${rolls.map(r => `${r.b.name} 2D=${r.pr} res ${sgn(r.rm)} MSPR ${r.b.obj.phys.mspr ?? 0} (−${r.k}) → ${r.pop}`).join('; ')}`);
+  const win = rolls[0].b;
+  sys.main = { world: win.w.id, moon: win.mi };
+  syncMain(sys);
+  log.push(win.name === before ? `  ${win.name} stays the mainworld.` : `  The mainworld changes from ${before} to ${win.name}.`);
+  sys.fiPops = {};
+  rolls.slice(1).forEach(r => (sys.fiPops[bodyKey(r.b)] = r.pop));
+  log.push('  The other bodies keep their rolled populations for step 9 (settled question 4).');
+  return rolls[0].pop;
+}
+
 // ---------- Step 8: mainworld social characteristics ----------
 export function stepSocial(sys, opts = {}) {
   const log = [];
-  const mw = sys.mw || {};
+  const R = sys.rules || {};
   const so = sys.social = {};
   const popDM = +opts.popDM || 0;
-  const pr = r2().t; so.pop = clamp(pr - 2 + popDM, 0, 12);
-  log.push(`Population 2D−2${popDM ? ' DM' + sgn(popDM) : ''} [2D=${pr}] → ${ehex(so.pop)} (p.148)`);
+  delete sys.fiPops;
+  let fixedPop = null;
+  if (R.mainworldBy === 'population' && sys.existing) log.push('Mainworld by population: not used, because the hex keeps its published UWP.');
+  else if (R.mainworldBy === 'population') fixedPop = mainworldByPop(sys, popDM, log);
+  const mw = sys.mw || {};
+  if (fixedPop != null) so.pop = fixedPop;
+  else if (R.popModel === 'mspr') {
+    const x = msprPop(popDM, mw.resources, mw.mspr);
+    so.pop = x.pop;
+    log.push(`Population 2D−2${popDM ? ' DM' + sgn(popDM) : ''} [2D=${x.pr}] resources ${mw.resources ?? '?'} (${sgn(x.rm)}), MSPR ${mw.mspr ?? 0} (−${x.k}) → ${ehex(so.pop)} (FI p.91; resource modifier house rule)`);
+  } else {
+    const pr = r2().t; so.pop = clamp(pr - 2 + popDM, 0, 12);
+    log.push(`Population 2D−2${popDM ? ' DM' + sgn(popDM) : ''} [2D=${pr}] → ${ehex(so.pop)} (p.148)`);
+  }
+  so.popModel = R.popModel === 'mspr' || fixedPop != null ? 'mspr' : 'wbh';
   so.p = so.pop ? (d3() - 1) * 3 + d3() : 0;
   log.push(`Population P value (D3:D3 table, p.149) → ${so.p}: about ${(so.p * 10 ** so.pop).toLocaleString()} people`);
   if (so.pop === 0) { so.gov = 0; so.law = 0; }
@@ -73,7 +119,14 @@ export function stepSocial(sys, opts = {}) {
     so.tl = Math.max(0, t + tdm);
     log.push(`Tech Level 1D [${t}] + DMs (${dms.map(([n, v]) => `${n} ${sgn(v)}`).join(', ') || 'none'}) → ${so.tl} (Core p.259)`);
     const m = mw.minTL ?? minTL(mw.atm);
-    if (so.tl < m) log.push(`  Warning: this environment needs TL${m} to sustain the population (p.133)`);
+    if (R.popModel === 'mspr' || R.tlFloor === 'raise' || so.popModel === 'mspr') {
+      const f = tlFloors(so.pop, mw.mspr, m);
+      so.tlFloor = { fi: f.fi, wbh: f.wbh, raisedFrom: null };
+      if (so.tl < f.floor) {
+        if (R.tlFloor === 'raise') { log.push(`  TL raised from ${so.tl} to ${f.floor}: the population needs it (FI p.94, WBH p.133)`); so.tlFloor.raisedFrom = so.tl; so.tl = f.floor; }
+        else log.push(`  Warning: this population needs TL${f.floor} (First In floor ${f.fi}, WBH minimum ${f.wbh}; FI p.94, WBH p.133)`);
+      }
+    } else if (so.tl < m) log.push(`  Warning: this environment needs TL${m} to sustain the population (p.133)`);
   }
   w.tl = so.tl;
   so.bases = [];
@@ -113,6 +166,11 @@ export function stepSecondary(sys) {
   const r = d6(); const max = so.pop - r;
   log.push(`Secondary world population limit = mainworld Population ${ehex(so.pop)} − 1D (${r}) = ${max}${max <= 0 ? ': no other world is inhabited' : ''} (p.155)`);
   if (max <= 0) return log;
+  const R = sys.rules || {};
+  if (R.secondaryCap) {
+    if (so.tl <= 6) { log.push(`First In cap (FI p.92): the mainworld is TL${so.tl}, so no other world is settled (TL 6 or lower; interpretation to apply this whenever the cap is on).`); return log; }
+    log.push(`First In cap (FI p.92): each population must be under MSPR + 2 × (TL${so.tl} − 7) = MSPR + ${2 * (so.tl - 7)}`);
+  }
   const mBases = (so.bases || []).filter(b => b !== 'Highport').length;
   const isPo = (so.codes || []).includes('Po');
   for (const b of list) {
@@ -120,10 +178,17 @@ export function stepSecondary(sys) {
     const L = [];
     const mt = p.minTL ?? 8;
     if (mt > so.tl) { continue; }
-    const pr = d6();
-    if (pr >= 5) continue;
-    const s = o.social = { pop: Math.min(pr, max) };
-    L.push(`  Population 1D=${pr}${pr > max ? `, limited to ${max}` : ''} → ${s.pop} (the WBH example method, p.155; 5-6 means unsettled)`);
+    const kept = sys.fiPops ? sys.fiPops[bodyKey(b)] : undefined;
+    const pr = kept != null ? kept : d6();
+    if (kept != null ? pr < 1 : pr >= 5) continue;
+    const cap = R.secondaryCap ? (p.mspr ?? 0) + 2 * (so.tl - 7) : null;
+    if (cap != null && cap - 1 < 1) continue;
+    const s = o.social = { pop: Math.min(pr, max, cap != null ? cap - 1 : 99) };
+    if (cap != null) s.cap = cap;
+    L.push(kept != null
+      ? `  Population ${pr} kept from the mainworld-by-population rolls (FI p.92)${s.pop < pr ? `, limited to ${s.pop}` : ''} → ${s.pop}`
+      : `  Population 1D=${pr}${pr > s.pop ? `, limited to ${s.pop}` : ''} → ${s.pop} (the WBH example method, p.155; 5-6 means unsettled)`);
+    if (cap != null) L.push(`  First In cap: under MSPR ${p.mspr ?? 0} + 2 × (TL${so.tl} − 7) = ${cap}`);
     s.p = (d3() - 1) * 3 + d3();
     // government (p.162-163)
     s.dependent = !(so.gov === 7 && d6() >= 4);

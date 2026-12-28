@@ -2,6 +2,7 @@ import * as store from './store.js';
 import { CHARS, CHAR_NAMES, SKILLS, skillDef, charDM, ehex } from './rules.js';
 import { $, esc, sgn, renderInto, setPath, openRoll, confirmBox, skillLabel, toast, EXTRA_CHARS, logRoll } from './ui.js';
 import * as X from './crewx.js';
+import { nameBtn } from './names-ui.js';
 import * as C from './companion.js';
 import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
@@ -46,7 +47,7 @@ function sheet(ch) {
   <article class="sheet" data-id="${esc(ch.id)}">
     <section class="card hero">
       <div class="hero-main">
-        <input class="name-input" id="c-name" data-k="name" value="${esc(ch.name)}" aria-label="Character name">
+        <div class="name-row"><input class="name-input" id="c-name" data-k="name" value="${esc(ch.name)}" aria-label="Character name">${nameBtn('npc', 'c-name')}</div>
         <div class="upp">UPP <b>${upp}</b></div>
       </div>
       <div class="grid4">${field('species', 'Species')}${field('age', 'Age', 'number', 'inputmode="numeric"')}${field('homeworld', 'Homeworld')}${field('rank', 'Rank / title')}</div>

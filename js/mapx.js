@@ -10,6 +10,8 @@ import { hazardsCard } from './hazui.js';
 import { wantedHexes } from './crewx.js';
 import { creaturesFor, encounterDialog } from './creatures.js';
 import { systemModel, travelBodies } from './travel.js';
+import * as P from './ports.js';
+import * as EU from './econ-ui.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const mainBody = s => { const md = systemModel(s); return md && !md.sketch ? travelBodies(md.sys).find(b => b.isMain) : null; };
@@ -133,5 +135,7 @@ export function claudeContext(s) {
   if (o.uwpFlavour && u) out.push('Traveller Companion UWP notes: ' + H.uwpNotes(u, { codes: s.codes || [], zone: s.zone }).map(([k, v]) => `${k}: ${v}`).join('; '));
   if (o.portDetail && s.port) out.push(`Starport detail: feature ${C.featureText(s.port)}; event ${C.eventText(s.port)}; starport law ${s.port.law}; security ${s.port.enforcement?.text}; defences ${s.port.defence?.text}`);
   if (o.animals) { const names = store.all('creatures').filter(c => c.homeworlds?.includes(s.id)).map(c => c.name); if (names.length) out.push('Creatures placed on this world: ' + names.join(', ')); }
+  const pc = P.claudeContext(s); if (pc) out.push(pc.trim());
+  const ec = EU.claudeContext(s); if (ec) out.push(ec.trim());
   return out.length ? '\n\n' + out.join('\n') : '';
 }

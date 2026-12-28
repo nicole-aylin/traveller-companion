@@ -6,6 +6,7 @@ import * as WS from './wbh-social.js';
 import { ehex, unhex, parseUWP, makeUWP, tradeCodes } from './rules.js';
 import { $, esc, renderInto, toast, confirmBox, askClaude, claudeHTML, getSample } from './ui.js';
 import { claudeContext } from './mapx.js';
+import { nameBtn } from './names-ui.js';
 import { hexCR, hexId, selectHex } from './map.js';
 
 const fmt = W.fmt;
@@ -25,9 +26,22 @@ const STEPS = [
   { key: 'secondary', title: 'Other settled worlds', pages: 'WBH p.155-197', intro: 'Which other worlds and moons have people: their population, government, classification (colony, farm, freeport, military base, mine, penal colony, research base), law, tech level, spaceport and culture.' },
   { key: 'review', title: 'Review and save', pages: '', intro: 'Check the results, add notes, and save the system to the sector map.' },
 ];
-const RULE_DEFAULTS = { unusual: false, variance: true, keepUWP: true, peculiar: 'detail', dimStar: true, hill: false, runaway: true, youngO2: false, outerHyd: false };
-
-const blankDraft = hex => ({ id: hex, hex, name: '', step: 0, sys: {}, logs: {}, done: {}, opts: { ...RULE_DEFAULTS }, claude: {} });
+const RULE_DEFAULTS = {
+  unusual: false, variance: true, keepUWP: true, peculiar: 'detail', dimStar: true, hill: false, runaway: true, youngO2: false, outerHyd: false,
+  // hybrid and realism options (spec 09, house rule HR-5)
+  starMix: 'wbh', bdPrimaries: false, fMultDM: 'wbh', giants: 'wbh', giantPlacement: 'random', hzModel: 'wbh',
+  fiType: false, popModel: 'wbh', mainworldBy: 'habitability', tlFloor: 'warn', secondaryCap: false, preset: 'wbh',
+};
+// Presets set the hybrid and realism options in one go; any later change shows "Custom"
+export const PRESETS = {
+  wbh: { label: 'WBH (book rules)', set: { starMix: 'wbh', bdPrimaries: false, fMultDM: 'wbh', giants: 'wbh', giantPlacement: 'random', hzModel: 'wbh', fiType: false, popModel: 'wbh', mainworldBy: 'habitability', tlFloor: 'warn', secondaryCap: false } },
+  hybrid: { label: 'Hybrid (WBH + First In)', set: { starMix: 'wbh', bdPrimaries: false, fMultDM: 'wbh', giants: 'wbh', giantPlacement: 'random', hzModel: 'wbh', fiType: true, popModel: 'mspr', mainworldBy: 'habitability', tlFloor: 'raise', secondaryCap: true } },
+  real: { label: 'Hybrid + realism (house rule HR-5)', set: { starMix: 'real', bdPrimaries: true, fMultDM: 'real', giants: 'real', giantPlacement: 'snowline', hzModel: 'optimistic', fiType: true, popModel: 'mspr', mainworldBy: 'habitability', tlFloor: 'raise', secondaryCap: true } },
+};
+const PRESET_KEYS = Object.keys(PRESETS.wbh.set);
+const presetOf = o => Object.keys(PRESETS).find(k => PRESET_KEYS.every(x => o[x] === PRESETS[k].set[x])) || 'custom';
+const prefPreset = () => store.get('meta', 'wizard')?.preset || 'wbh';
+const blankDraft = hex => { const pr = PRESETS[prefPreset()] ? prefPreset() : 'wbh'; return { id: hex, hex, name: '', step: 0, sys: {}, logs: {}, done: {}, opts: { ...RULE_DEFAULTS, ...PRESETS[pr].set, preset: pr }, claude: {} }; };
 export function openFor(hex) {
   if (!hex) return;
   let d = store.get('drafts', hex);
@@ -53,7 +67,7 @@ function runStep(d, key) {
   sys.rules = { ...d.opts };
   let log;
   switch (key) {
-    case 'primary': log = W.stepPrimary(sys, { unusual: d.opts.unusual, variance: d.opts.variance, peculiar: d.opts.peculiar }); break;
+    case 'primary': log = W.stepPrimary(sys, { unusual: d.opts.unusual, variance: d.opts.variance, peculiar: d.opts.peculiar, starMix: d.opts.starMix, bdPrimaries: d.opts.bdPrimaries }); break;
     case 'companions': log = W.stepCompanions(sys); break;
     case 'counts': log = W.stepWorldCounts(sys); break;
     case 'orbits': log = W.stepOrbits(sys); break;
@@ -84,7 +98,13 @@ function runStep(d, key) {
         log = WS.stepSocial(sys);
         Object.assign(sys.social, { port: ex.port, pop: ex.pop, gov: ex.gov, law: ex.law, tl: ex.tl });
         recalcSocial(sys);
+        if (sys.social.tlFloor) sys.social.tlFloor.raisedFrom = null;
         log.push(`Existing UWP kept: ${existing.uwp}. Bases and P value were rolled; edit anything below.`);
+        if (d.opts.popModel === 'mspr' || d.opts.tlFloor === 'raise') {
+          const mw = sys.mw || {}; const f = WS.tlFloors(ex.pop, mw.mspr, mw.minTL ?? 0);
+          if (ex.pop > (mw.mspr ?? 0)) log.push(`Population exceeds what the world can feed (MSPR ${mw.mspr ?? 0}): imports, domes or arcologies. The published digits stand (FI p.91).`);
+          if (ex.pop > 0 && ex.tl < f.floor) log.push(`The published TL${ex.tl} is below the floor TL${f.floor} (First In ${f.fi}, WBH ${f.wbh}); the published digit stands (FI p.94, WBH p.133).`);
+        }
       } else log = WS.stepSocial(sys);
       break;
     case 'secondary': log = WS.stepSecondary(sys); break;
@@ -117,7 +137,7 @@ export function render(root) {
   <div class="wiz">
     <div class="wiz-head card">
       <div class="row between wrap"><div><div class="small muted">Creating the system in hex ${esc(d.hex)}</div>
-        <input class="name-input" id="wz-name" value="${esc(d.name)}" placeholder="System name" aria-label="System name"></div>
+        <div class="name-row"><input class="name-input" id="wz-name" value="${esc(d.name)}" placeholder="System name" aria-label="System name">${nameBtn('system', 'wz-name', { uwp: d.sys.social?.uwp || '', zone: d.sys.zone || '' })}</div></div>
         <div class="row tight"><button class="ghost" data-act="close">Close</button><button class="ghost danger" data-act="discard">Discard draft</button></div></div>
       <ol class="stepper">${STEPS.map((s, i) => `<li><button data-go="${i}" class="${i === d.step ? 'on' : ''} ${d.done[s.key] === true ? 'done' : d.done[s.key] === 'stale' ? 'stale' : ''}" ${i > 0 && !canReach(d, i) ? 'disabled' : ''}><span>${i + 1}</span>${esc(s.title)}</button></li>`).join('')}</ol>
     </div>
@@ -130,6 +150,7 @@ export function render(root) {
       ${cur.key !== 'review' ? `<div class="row wrap"><button class="primary big" data-act="roll">${d.done[cur.key] ? 'Roll this step again' : 'Roll this step'}</button>${!allDone(d) ? '<button class="ghost" data-act="rollall">Roll all remaining steps</button>' : ''}</div>` : ''}
       ${d.logs[cur.key]?.length ? logHTML(d.logs[cur.key]) : ''}
       <div class="results">${d.done[cur.key] || cur.key === 'review' ? results(d, cur.key) : ''}</div>
+      ${(cur.key === 'candidates' && d.done[cur.key]) || cur.key === 'review' ? mwNameHTML(d) : ''}
       ${sampleOK !== false && (d.done[cur.key] || cur.key === 'review') ? `<div class="claude-box">
         <div class="row wrap"><button data-act="ask">${cur.key === 'review' ? 'Ask Claude to describe this system' : 'Ask Claude about this step'}</button><input id="wz-q" placeholder="Optional question, e.g. is this habitable for humans?" aria-label="Question for Claude"></div>
         <div id="wz-claude" class="claude-out" aria-live="polite">${d.claude[cur.key] ? claudeHTML(d.claude[cur.key]) : ''}</div></div>` : ''}
@@ -139,13 +160,21 @@ export function render(root) {
   </div>`);
 }
 const OPTS = {
-  primary: [['unusual', 'Use the Unusual column for Special results (more exotic stars, p.15)'], ['variance', 'Vary mass and diameter by up to 20% (p.19)'], ['peculiar', 'Peculiar primary (black hole, pulsar, nebula and so on, p.16)', [['detail', 'Use it as rolled'], ['reroll', 'Roll again'], ['resolve', 'Resolve with 1D: neutron star or black hole']]]],
-  orbits: [['dimStar', 'Very dim stars in a close pair hold their own planets (optional rule 2, p.38)'], ['hill', 'Use Hill spheres for multi-star orbits (alternate method, p.40-41)']],
-  physical: [['runaway', 'Runaway greenhouse checks (p.97-98)'], ['youngO2', 'Less oxygen on worlds younger than 3.5 Gyr (optional, p.81)'], ['outerHyd', 'Outer-system hydrographics (method 2, p.101)']],
+  primary: [['starMix', 'Primary star mix', [['wbh', 'WBH table (p.15)'], ['real', 'Realistic mix: 70% red dwarfs (realism)']]], ['bdPrimaries', 'Brown dwarf primaries in the realistic mix (weight 250)'], ['unusual', 'Use the Unusual column for Special results (more exotic stars, p.15)'], ['variance', 'Vary mass and diameter by up to 20% (p.19)'], ['peculiar', 'Peculiar primary (black hole, pulsar, nebula and so on, p.16)', [['detail', 'Use it as rolled'], ['reroll', 'Roll again'], ['resolve', 'Resolve with 1D: neutron star or black hole']]]],
+  companions: [['fMultDM', 'F primaries and multiplicity', [['wbh', 'DM+1 for F primaries (p.23)'], ['real', 'No DM for F primaries (realism)']]]],
+  counts: [['giants', 'Gas giants', [['wbh', 'WBH rolls (p.36)'], ['real', 'Realistic odds by star type (realism)']]]],
+  candidates: [['hzModel', 'Habitable zone', [['wbh', 'HZCO ±1 Orbit# (p.41)'], ['optimistic', 'Optimistic, by star temperature (Kopparapu 2014)'], ['conservative', 'Conservative, by star temperature (Kopparapu 2014)']]]],
+  social: [['popModel', 'Population', [['wbh', 'WBH 2D−2 (p.148)'], ['mspr', 'Carrying capacity, MSPR (First In p.91)']]], ['tlFloor', 'TL below what the population needs', [['warn', 'Warn only'], ['raise', 'Raise the TL (First In p.94)']]], ['mainworldBy', 'Mainworld', [['habitability', 'Keep the step 6 choice'], ['population', 'Largest population (First In p.92)']]]],
+  secondary: [['secondaryCap', 'First In cap on other worlds\' populations (p.92)']],
+  orbits: [['hzModel', 'Habitable zone', [['wbh', 'HZCO ±1 Orbit# (p.41)'], ['optimistic', 'Optimistic, by star temperature (Kopparapu 2014)'], ['conservative', 'Conservative, by star temperature (Kopparapu 2014)']]], ['giantPlacement', 'Gas giant slots', [['random', 'Random (p.51)'], ['snowline', 'At or beyond the snow line (realism)']]], ['dimStar', 'Very dim stars in a close pair hold their own planets (optional rule 2, p.38)'], ['hill', 'Use Hill spheres for multi-star orbits (alternate method, p.40-41)']],
+  physical: [['fiType', 'First In world type labels (house mapping)'], ['runaway', 'Runaway greenhouse checks (p.97-98)'], ['youngO2', 'Less oxygen on worlds younger than 3.5 Gyr (optional, p.81)'], ['outerHyd', 'Outer-system hydrographics (method 2, p.101)']],
 };
+function presetHTML(cur, id = 'wz-preset') {
+  return `<label>Preset<select id="${id}">${Object.entries(PRESETS).map(([k, p]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}${cur === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select></label>`;
+}
 function optionsHTML(d, key) {
   const o = OPTS[key]; if (!o) return '';
-  return `<div class="row wrap opts">${o.map(([k, label, choices]) => choices
+  return `<div class="row wrap opts">${key === 'primary' ? presetHTML(presetOf(d.opts)) : ''}${o.map(([k, label, choices]) => choices
     ? `<label>${esc(label)}<select id="wz-opt-${k}">${choices.map(([v, t]) => `<option value="${v}" ${d.opts[k] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
     : `<label class="check"><input type="checkbox" id="wz-opt-${k}" ${d.opts[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
 }
@@ -167,7 +196,8 @@ function startView() {
   return `<section class="card">
     <h2>World Builder's Handbook system wizard</h2>
     <p>Build a star system step by step. The wizard rolls the dice and does the maths for each stage, shows every roll with its page reference, and lets you change any result before moving on.</p>
-    <div class="row wrap"><label>Hex<input id="wz-hex" value="${firstEmpty}" inputmode="numeric" maxlength="4" class="short" pattern="[0-9]{4}"></label><button class="primary big" data-act="start">Start a system</button></div>
+    <div class="row wrap"><label>Hex<input id="wz-hex" value="${firstEmpty}" inputmode="numeric" maxlength="4" class="short" pattern="[0-9]{4}"></label>${presetHTML(prefPreset(), 'wz-pref')}<button class="primary big" data-act="start">Start a system</button></div>
+    <p class="small muted">The preset sets the hybrid and realism options for new systems. Hybrid adds First In population, tech floors, secondary caps and world types; Hybrid + realism also uses a realistic star mix, a temperature-shifted habitable zone and realistic gas giants beyond the snow line. Each option can be changed at its step.</p>
     <p class="small muted">Tip: on the Map tab, tap a hex and choose "Create with the WBH wizard". If the hex already has a world (for example, from imported sector data), the wizard keeps its UWP and builds the rest of the system around it.</p>
     <details class="small"><summary>Optional rules and interpretations</summary>
       <p>The wizard follows the World Builder's Handbook for every world and moon, including the Special Circumstances chapter. Optional rules can be switched on or off at the step they affect. Where the book leaves a value open, the wizard makes one of these choices and marks it "interpretation" in the log:</p><ul>
@@ -188,6 +218,14 @@ function startView() {
 
 const num = (id, v, step = 'any', cls = 'short') => `<input id="${id}" data-f="${id}" type="number" step="${step}" inputmode="decimal" class="${cls}" value="${esc(v ?? '')}">`;
 
+// "Mainworld takes the system name" (docs/04 Review): offered, never automatic
+function mwNameHTML(d) {
+  const mb = W.mainworldBody(d.sys || {});
+  if (!mb) return '';
+  const name = (d.name || '').trim();
+  if (name && mb.name === name) return '';
+  return `<div class="row wrap"><button class="ghost" data-act="mwname" ${name ? '' : 'disabled'}>Mainworld takes the system name</button><span class="small muted">${name ? `Renames ${esc(mb.name)} to ${esc(name)}.` : 'Name the system first.'}</span></div>`;
+}
 function results(d, key) {
   const sys = d.sys;
   if (key === 'primary' || key === 'companions') {
@@ -206,19 +244,19 @@ function results(d, key) {
   }
   if (key === 'counts') {
     const c = sys.counts || {};
-    return `<div class="grid3"><label>Gas giants${num('ct-gg', c.gg, 1, '')}</label><label>Planetoid belts${num('ct-pb', c.pb, 1, '')}</label><label>Terrestrial planets${num('ct-tp', c.tp, 1, '')}</label></div><p>Total ${(c.gg || 0) + (c.pb || 0) + (c.tp || 0)} worlds.</p>`;
+    return `<div class="grid3"><label>Gas giants${num('ct-gg', c.gg, 1, '')}</label><label>Planetoid belts${num('ct-pb', c.pb, 1, '')}</label><label>Terrestrial planets${num('ct-tp', c.tp, 1, '')}</label></div><p>Total ${(c.gg || 0) + (c.pb || 0) + (c.tp || 0)} worlds.${c.ggClass ? ` Gas giants: ${c.ggClass.jovian} jovian, ${c.ggClass.ice} ice.` : ''}</p>`;
   }
   if (key === 'orbits') {
     const gi = sys.groupInfo || [];
     return `<p>${gi.map(g => `<b>${esc(g.label)}</b>${g.individual ? ' (on its own)' : ''}: HZCO Orbit# ${esc(g.hzco)} (${fmt(W.orbitToAU(g.hzco), 3)} AU), allowable ${(g.ranges || []).map(([a, b]) => fmt(a, 3) + '–' + fmt(b)).join(', ') || 'none'}`).join(' · ')}</p>
     <div class="scroll"><table><thead><tr><th>Star</th><th>Orbit#</th><th>AU</th><th>Ecc</th><th>Period (yr)</th><th>Contents</th><th>Note</th></tr></thead><tbody>
     ${(sys.slots || []).map((s, i) => `<tr class="${hzClass(sys, s)}"><td>${esc(s.group)}</td><td>${num(`sl${i}-orbit`, s.orbit)}</td><td>${fmt(s.au, 3)}</td><td>${s.ecc != null ? fmt(s.ecc, 3) : '—'}</td><td>${s.period != null ? fmt(s.period, 3) : '—'}</td>
-      <td><select id="sl${i}-type" data-f="sl${i}-type">${['Empty', 'Gas Giant', 'Planetoid Belt', 'Terrestrial'].map(t => `<option ${t === s.type ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td class="small">${s.anomaly ? esc(s.anomaly) + ' orbit' : ''}${hzClass(sys, s) ? ' habitable zone' : ''}</td></tr>`).join('')}
+      <td><select id="sl${i}-type" data-f="sl${i}-type">${['Empty', 'Gas Giant', 'Planetoid Belt', 'Terrestrial'].map(t => `<option ${t === s.type ? 'selected' : ''}>${t}</option>`).join('')}</select></td><td class="small">${s.anomaly ? esc(s.anomaly) + ' orbit' : ''}${hzClass(sys, s) ? ' habitable zone' : ''}${s.type === 'Gas Giant' && s.ggClass ? ' ' + esc(s.ggClass) : ''}${s.hotJupiter ? ' (hot Jupiter)' : ''}${sys.snowLine && s.au >= (sys.snowLine[s.group] ?? 1e9) ? ' · beyond snow line' : ''}</td></tr>`).join('')}
     </tbody></table></div><p class="small muted">Highlighted rows are in the habitable zone (HZCO ±1). Changing contents here changes the world counts used later.</p>`;
   }
   if (key === 'sizes') {
     return `<div class="scroll"><table><thead><tr><th>Name</th><th>Orbit#</th><th>Type</th><th>Size</th><th>Moons</th><th>Rings</th></tr></thead><tbody>
-    ${(sys.worlds || []).map((w, i) => `<tr class="${hzClass(sys, w)}"><td><input id="wd${i}-name" data-f="wd${i}-name" value="${esc(w.name)}"></td><td>${fmt(w.orbit)}</td><td>${esc(w.type)}</td>
+    ${(sys.worlds || []).map((w, i) => `<tr class="${hzClass(sys, w)}"><td><span class="name-row"><input id="wd${i}-name" data-f="wd${i}-name" value="${esc(w.name)}" aria-label="Name of ${esc(w.name)}">${nameBtn('system', `wd${i}-name`, w.social?.uwp ? { uwp: w.social.uwp, zone: d.sys.zone || '' } : null)}</span></td><td>${fmt(w.orbit)}</td><td>${esc(w.type)}</td>
       <td>${w.type === 'Terrestrial' ? `<input id="wd${i}-code" data-f="wd${i}-code" class="short" maxlength="1" value="${esc(w.code)}">` : w.gg ? `${esc(w.code)} <span class="small muted">${w.diamE}⊕ dia, ${w.massE}⊕</span>` : 'Belt'}</td>
       <td>${w.moons.map(m => esc(m.code)).join(' ') || '—'}</td><td>${w.rings ? 'yes' : ''}</td></tr>`).join('')}
     </tbody></table></div><p class="small muted">Moon sizes: S = small (under 800 km), numbers are Size codes, GS = a small gas giant.</p>`;
@@ -248,7 +286,7 @@ function results(d, key) {
       <label>Tidal lock<select id="mw-locked" data-f="mw-locked">${[['', 'None'], ['star', '1:1 to its star'], ['star 3:2', '3:2 to its star'], ['planet', '1:1 to its planet'], ['moon', '1:1 to a moon']].map(([v, t]) => `<option value="${v}" ${(mw.locked || '') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     </div>
     <p>Atmosphere ${esc(mw.atmProfile || '')}${mw.taints?.length ? ' · taints ' + mw.taints.map(t => esc(`${t.name} (severity ${t.sev}, persistence ${t.per})`)).join(', ') : ''}${mw.gases ? ' · ' + mw.gases.map(g => esc(`${g.g} ${g.pct}%`)).join(', ') : ''}${mw.safeAlt ? ` · breathable ${mw.safeAlt > 0 ? 'above ' + mw.safeAlt : 'below ' + -mw.safeAlt} km` : ''}${mw.unusual ? ' · ' + esc(mw.unusual) : ''}${mw.runaway ? ' · runaway greenhouse' : ''}.
-      Liquid ${esc(mw.hydProfile || '')}. Mean ${mw.temp != null ? `${mw.temp} K = ${mw.temp - 273}°C` : '?'} (${mw.low ?? '?'} to ${mw.high ?? '?'} K). Year ${fmt(mw.year, 3)} years. Life ${esc(mw.lifeProfile || '')}. Minimum sustainable TL ${mw.minTL ?? '?'}.</p>
+      Liquid ${esc(mw.hydProfile || '')}. Mean ${mw.temp != null ? `${mw.temp} K = ${mw.temp - 273}°C` : '?'} (${mw.low ?? '?'} to ${mw.high ?? '?'} K). Year ${fmt(mw.year, 3)} years. Life ${esc(mw.lifeProfile || '')}. Minimum sustainable TL ${mw.minTL ?? '?'}.${mw.mspr != null ? ` MSPR ${mw.mspr} (First In p.91).` : ''}${mw.fiType ? ` First In type: ${esc(mw.fiType)}.` : ''}</p>
     <h3>All worlds and moons</h3>${bodyTable(sys)}
     <p class="small muted">Edits to the mainworld fields above are kept. To change another world, roll the step again or note it on the review step.</p>`;
   }
@@ -274,7 +312,7 @@ function results(d, key) {
       <p class="uwp-big">${esc(d.name || s.name)} ${esc(d.hex)} ${esc(s.uwp)} ${esc(s.bases)} ${esc(s.codes.join(' '))} ${esc(sys.zone || '')} ${esc(s.pbg)} ${esc(s.stars)}</p>
       <p>Age ${esc(W.fmtAge(sys.age))} · ${(sys.worlds || []).length} worlds (${s.gg} gas giants, ${s.belts} belts)${so.culture ? ` · culture ${esc(so.culture)} · PCR ${so.pcr}` : ''}</p>
       <ol class="worlds">${(sys.worlds || []).map(w => `<li>${esc(w.name)} <span class="muted">Orbit# ${fmt(w.orbit)} · ${fmt(w.au, 2)} AU · ${esc(w.type === 'Terrestrial' ? 'Size ' + w.code : w.code)}${w.moons.length ? ' · moons ' + w.moons.map(m => esc(m.code)).join(' ') : ''}</span>${sys.main?.world === w.id ? ' <b>mainworld</b>' : ''}</li>`).join('')}</ol>
-      ${mw.diameter ? `<p>Mainworld: ${mw.diameter} km, ${mw.gravity} G, ${esc(mw.composition)}, atmosphere ${esc(mw.atmProfile)}, liquid ${esc(mw.hydProfile)}, ${mw.temp} K, day ${mw.solarDay == null ? 'locked' : mw.day + ' h'}, life ${esc(mw.lifeProfile)}, habitability ${mw.habitability}.</p>` : ''}
+      ${mw.diameter ? `<p>Mainworld: ${mw.diameter} km, ${mw.gravity} G, ${esc(mw.composition)}, atmosphere ${esc(mw.atmProfile)}, liquid ${esc(mw.hydProfile)}, ${mw.temp} K, day ${mw.solarDay == null ? 'locked' : mw.day + ' h'}, life ${esc(mw.lifeProfile)}, habitability ${mw.habitability}${mw.mspr != null ? `, MSPR ${mw.mspr}` : ''}${mw.fiType ? `, ${esc(mw.fiType)} world` : ''}.</p>` : ''}
       ${bodyTable(sys)}
       <label>Notes<textarea id="wz-notes" data-f="wz-notes" rows="5">${esc(sys.notes)}</textarea></label></div>`;
   }
@@ -288,7 +326,7 @@ function sysFlags(sys) {
 function bodyTable(sys) {
   const rows = WW.bodies(sys).filter(b => b.obj.code !== 'R');
   const tl = { star: 'star', 'star 3:2': 'star 3:2', planet: 'planet', moon: 'moon', 'planet 3:2': 'planet 3:2', 'moon 3:2': 'moon 3:2' };
-  return `<div class="scroll"><table class="bodies"><thead><tr><th>World</th><th>Orbit</th><th>Size</th><th>Grav</th><th>Atm</th><th>bar</th><th>Hyd</th><th>Mean K</th><th>Day h</th><th>Lock</th><th>Life</th><th>Res</th><th>Hab</th><th>Notes</th></tr></thead><tbody>
+  return `<div class="scroll"><table class="bodies"><thead><tr><th>World</th><th>Orbit</th><th>Size</th><th>Grav</th><th>Atm</th><th>bar</th><th>Hyd</th><th>Mean K</th><th>Day h</th><th>Lock</th><th>Life</th><th>Res</th><th>Hab</th><th title="Maximum sustainable population rating (First In p.91)">MSPR</th><th>Notes</th></tr></thead><tbody>
   ${rows.map(b => { const o = b.obj; const p = o.phys || {}; const belt = !b.isMoon && b.w.type === 'Planetoid Belt';
     const main = sys.main && sys.main.world === b.w.id && (sys.main.moon ?? null) === (b.mi ?? null);
     return `<tr class="${main ? 'hz' : ''}"><td>${b.isMoon ? '↳ ' : ''}${esc(b.name)}</td><td>${b.isMoon ? (o.orbit ? o.orbit.pd + ' PD' : '') : fmt(b.w.orbit, 2)}</td>
@@ -296,12 +334,13 @@ function bodyTable(sys) {
     <td>${belt ? '' : ehex(p.atm ?? 0)}${p.subtype != null ? '-' + ehex(p.subtype) : ''}</td><td>${p.pressure != null && !belt ? fmt(p.pressure, p.pressure < 10 ? 2 : 0) : ''}</td>
     <td>${belt ? '' : ehex(p.hyd ?? 0)}${p.liquid && p.liquid !== 'H2O' ? ' ' + esc(p.liquid) : ''}</td><td>${p.temp ?? ''}</td>
     <td>${p.locked === 'star' ? '—' : p.day != null ? fmt(p.day, 1) : ''}</td><td>${esc(tl[p.locked] || '')}</td><td>${p.lifeProfile && p.lifeProfile !== '0000' ? esc(p.lifeProfile) : ''}</td>
-    <td>${p.resources != null ? ehex(p.resources) : ''}</td><td>${p.habitability ?? ''}</td>
-    <td class="small">${esc([belt && p.profile, p.taints?.length && 'taint ' + p.taints.map(t => t.t).join(''), p.unusual, p.runaway && 'runaway greenhouse', (p.magma || p.molten) && 'molten', p.sophonts && p.sophonts !== 'None' && p.sophonts, p.plates ? p.plates + ' plates' : '', o.social && 'settled ' + o.social.uwp, o.note].filter(Boolean).join('; '))}</td></tr>`; }).join('')}
+    <td>${p.resources != null ? ehex(p.resources) : ''}</td><td>${p.habitability ?? ''}</td><td>${p.mspr ?? ''}</td>
+    <td class="small">${esc([p.fiType, belt && p.profile, p.taints?.length && 'taint ' + p.taints.map(t => t.t).join(''), p.unusual, p.runaway && 'runaway greenhouse', (p.magma || p.molten) && 'molten', p.sophonts && p.sophonts !== 'None' && p.sophonts, p.plates ? p.plates + ' plates' : '', o.social && 'settled ' + o.social.uwp, o.note].filter(Boolean).join('; '))}</td></tr>`; }).join('')}
   </tbody></table></div>`;
 }
 function hzClass(sys, s) {
   const g = (sys.groupInfo || []).find(x => x.label === s.group); if (!g) return '';
+  if (sys.rules?.hzModel && sys.rules.hzModel !== 'wbh') return W.inHZ(sys, s) ? 'hz' : '';
   return Math.abs(s.orbit - g.hzco) <= (g.hzco >= 1 ? 1 : 0.1) ? 'hz' : '';
 }
 
@@ -318,7 +357,7 @@ function applyField(d, id, el) {
     return 'later';
   }
   if (id === 'sys-age') { sys.age = n; return 'later'; }
-  if ((m = id.match(/^ct-(\w+)$/))) { sys.counts[m[1]] = Math.max(0, n || 0); return 'later'; }
+  if ((m = id.match(/^ct-(\w+)$/))) { sys.counts[m[1]] = Math.max(0, n || 0); if (m[1] === 'gg' && sys.counts.ggClass) { const c = sys.counts.ggClass; c.jovian = Math.min(c.jovian, sys.counts.gg); c.ice = Math.min(c.ice, sys.counts.gg - c.jovian); } return 'later'; }
   if ((m = id.match(/^sl(\d+)-(\w+)$/))) {
     const s = sys.slots[+m[1]];
     if (m[2] === 'orbit') { s.orbit = n; recalcSlot(sys, s); sys.slots.sort((a, b) => (a.group === b.group ? a.orbit - b.orbit : 0)); }
@@ -377,6 +416,7 @@ export function bind(root, rerender, go) {
     if (b.dataset.go != null) { const i = +b.dataset.go; if (i >= 0 && i < STEPS.length && canReach(d, i)) { d.step = i; persist(d); rerender(); window.scrollTo({ top: 0 }); } return; }
     const act = b.dataset.act;
     if (act === 'close') { draftId = null; rerender(); }
+    if (act === 'mwname') { const mb = W.mainworldBody(d.sys); const name = (d.name || '').trim(); if (mb && name) { (mb.m || mb.w).name = name; if (d.sys.mw) d.sys.mw.name = name; persist(d, 0); rerender(); toast(`The mainworld is now ${name}`); } }
     if (act === 'discard') { if (await confirmBox('Discard this draft? Any saved version of the system stays on the map.', 'Discard')) { store.del('drafts', d.id); draftId = null; rerender(); } }
     if (act === 'roll') { runStep(d, STEPS[d.step].key); persist(d, 0); rerender(); }
     if (act === 'rollall') {
@@ -388,9 +428,11 @@ export function bind(root, rerender, go) {
     if (act === 'ask') ask(d, root, b);
   });
   root.addEventListener('change', e => {
+    if (e.target.id === 'wz-pref') { store.put('meta', { id: 'wizard', ...(store.get('meta', 'wizard') || {}), preset: e.target.value }, 0); return; }
     const d = draft(); if (!d) return;
     const id = e.target.id;
-    if (id.startsWith('wz-opt-')) { d.opts[id.slice(7)] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; persist(d); return; }
+    if (id.startsWith('wz-opt-')) { d.opts[id.slice(7)] = e.target.type === 'checkbox' ? e.target.checked : e.target.value; d.opts.preset = presetOf(d.opts); persist(d); rerender(); return; }
+    if (id === 'wz-preset') { const p = PRESETS[e.target.value]; if (p) { Object.assign(d.opts, p.set, { preset: e.target.value }); persist(d); rerender(); toast(`${p.label}: roll the steps again to apply it`); } return; }
     if (id === 'wz-keep') { d.opts.keepUWP = e.target.checked; persist(d); return; }
     if (id === 'wz-name') { d.name = e.target.value; persist(d); return; }
     if (e.target.name === 'mw' || id === 'mw-any') {

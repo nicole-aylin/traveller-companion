@@ -121,17 +121,36 @@ export function eccentricity(dm, log, label) {
 export const systemEccDM = sys => (sys.flags?.protostar ? 2 : sys.flags?.primordial ? 1 : 0);
 
 // ---------- Step 1: primary star (p.15-23, 219-230) ----------
+function typeRollAt(log, label, dm, forCls, nat2) {
+  const { t } = r2(); let r = t + dm;
+  if (r <= 2 || (nat2 && t === 2)) { log.push(`${label}: Type column 2D=${t}${dm ? ' DM' + sgn(dm) : ''} → Special`); return 'Special'; }
+  let res = look(r, 'type'); let note = '';
+  if (forCls === 'IV' && res === 'M') { r += 5; res = look(r, 'type'); note = ' (Class IV: add 5 to an M result, p.16)'; }
+  log.push(`${label}: Type column 2D=${t}${dm ? ' DM' + sgn(dm) : ''} → ${res}${note}`);
+  if (res === 'Hot') { const h = r2().t; res = look(h, 'hot'); log.push(`  Hot column 2D=${h} → ${res}`); }
+  return res;
+}
+// Realistic primary mix (spec 09, realism): shares of star systems within about 10 pc, per 1,000
+export const REAL_PRIMARY = [['M', 'V', 700], ['K', 'V', 120], ['G', 'V', 70], ['F', 'V', 30], ['A', 'V', 8], ['B', 'V', 1], ['White Dwarf', null, 50], [null, 'VI', 10], [null, 'IV', 6], [null, 'III', 5]];
+export const REAL_BD_WEIGHT = 250;
+function realPrimaryType(log, bd) {
+  const rows = bd ? [...REAL_PRIMARY, ['Brown Dwarf', null, REAL_BD_WEIGHT]] : REAL_PRIMARY;
+  const total = rows.reduce((a, r) => a + r[2], 0);
+  const n = 1 + Math.floor(Math.random() * total);
+  let acc = 0; const row = rows.find(r => (acc += r[2]) >= n);
+  const [ty, cls] = row;
+  if (ty === 'White Dwarf' || ty === 'Brown Dwarf') { log.push(`Primary: realistic mix d${total}=${n} → ${ty} (realism)`); return { type: null, cls: null, special: ty }; }
+  if (ty) { log.push(`Primary: realistic mix d${total}=${n} → ${ty} ${cls} (realism)`); return { type: ty, cls, special: null }; }
+  log.push(`Primary: realistic mix d${total}=${n} → Class ${cls} (realism); roll the type with DM+1 (p.16)`);
+  let type = typeRollAt(log, '  Primary', 1, cls); if (type === 'Special') type = 'M';
+  if (cls === 'IV' && type === 'O') type = 'B';
+  if (cls === 'VI') { if (type === 'F') type = 'G'; if (type === 'A') type = 'B'; }
+  return { type, cls, special: null };
+}
 function rollStarType(log, opts = {}, label = 'Primary', dm0 = 0) {
+  if (opts.starMix === 'real' && label === 'Primary') return realPrimaryType(log, opts.bdPrimaries);
   let cls = 'V', type = null, special = null;
-  const typeRoll = (dm, forCls, nat2) => {
-    const { t } = r2(); let r = t + dm;
-    if (r <= 2 || (nat2 && t === 2)) { log.push(`${label}: Type column 2D=${t}${dm ? ' DM' + sgn(dm) : ''} → Special`); return 'Special'; }
-    let res = look(r, 'type'); let note = '';
-    if (forCls === 'IV' && res === 'M') { r += 5; res = look(r, 'type'); note = ' (Class IV: add 5 to an M result, p.16)'; }
-    log.push(`${label}: Type column 2D=${t}${dm ? ' DM' + sgn(dm) : ''} → ${res}${note}`);
-    if (res === 'Hot') { const h = r2().t; res = look(h, 'hot'); log.push(`  Hot column 2D=${h} → ${res}`); }
-    return res;
-  };
+  const typeRoll = (dm, forCls, nat2) => typeRollAt(log, label, dm, forCls, nat2);
   const res = typeRoll(dm0, null, opts.cluster);
   if (res === 'Special') {
     const c = opts.unusual || opts.cluster ? 'unusual' : 'special';
@@ -342,7 +361,8 @@ export function stepCompanions(sys, opts = {}) {
   sys.stars = [p];
   let dm = 0;
   if (['Ia', 'Ib', 'II', 'III', 'IV'].includes(p.cls)) dm += 1;
-  if (['V', 'VI'].includes(p.cls) && 'OBAF'.includes(p.type)) dm += 1;
+  if (['V', 'VI'].includes(p.cls) && ((sys.rules || {}).fMultDM === 'real' ? 'OBA' : 'OBAF').includes(p.type)) dm += 1;
+  if ((sys.rules || {}).fMultDM === 'real' && ['V', 'VI'].includes(p.cls) && p.type === 'F') log.push('F primary: no DM+1 on the companion and secondary rolls (realism, observed F-star multiplicity)');
   if (['V', 'VI'].includes(p.cls) && p.type === 'M') dm -= 1;
   if (['Brown Dwarf', 'White Dwarf'].includes(p.special)) dm -= 1;
   if (['Pulsar', 'Neutron Star', 'Black Hole'].includes(p.special)) dm -= 1;
@@ -575,6 +595,26 @@ export function effDev(orbit, hz) {
 export const hzOf = (sys, label) => (sys.groupInfo?.find(g => g.label === label) || sys.groupInfo?.[0] || {}).hzco ?? 1;
 
 // ---------- Step 3: number of worlds (p.36-38, 226-229) ----------
+// Realistic gas giant odds (spec 09, realism): chance a star has at least one jovian (GM/GL) and one ice giant (GS)
+export const GIANT_ODDS = { A: [0.25, 0.35], B: [0.25, 0.35], O: [0.25, 0.35], F: [0.20, 0.35], G: [0.15, 0.35], K: [0.10, 0.30], M: [0.04, 0.25], WD: [0.03, 0.10], BD: [0.01, 0.05] };
+function realGiants(sys, log) {
+  const p = sys.stars[0];
+  const key = p.special === 'Brown Dwarf' ? 'BD' : p.special ? 'WD' : p.type;
+  const [oj, oi] = GIANT_ODDS[key] || GIANT_ODDS.G;
+  const d100 = () => 1 + Math.floor(Math.random() * 100);
+  const nj = d100(); let jovian = 0;
+  if (nj <= Math.round(oj * 100)) { const r = d6(); jovian = r <= 3 ? 1 : r <= 5 ? 2 : 3; log.push(`Jovian giants: d100=${nj} vs ${Math.round(oj * 100)} → present, 1D=${r} → ${jovian} (realism; quantity house rule)`); }
+  else log.push(`Jovian giants: d100=${nj} vs ${Math.round(oj * 100)} → none (realism)`);
+  const ni = d100(); let ice = 0;
+  if (ni <= Math.round(oi * 100)) { const r = d6(); ice = r <= 4 ? 1 : 2; log.push(`Ice giants: d100=${ni} vs ${Math.round(oi * 100)} → present, 1D=${r} → ${ice} (realism; quantity house rule)`); }
+  else log.push(`Ice giants: d100=${ni} vs ${Math.round(oi * 100)} → none (realism)`);
+  const cut = [];
+  if (sys.stars.length >= 4 && jovian) { jovian -= 1; cut.push('4+ stars −1 jovian'); }
+  let dead = sys.stars.filter(isDead).length;
+  while (dead-- > 0) { if (jovian) jovian -= 1; else if (ice) ice -= 1; else break; cut.push('dead star −1'); }
+  if (cut.length) log.push(`  Count changes (the WBH DMs as counts; dead stars remove jovians first, interpretation): ${cut.join(', ')} → ${jovian} jovian, ${ice} ice`);
+  return { gg: jovian + ice, ggClass: { jovian, ice } };
+}
 export function stepWorldCounts(sys) {
   const log = [];
   const p = sys.stars[0];
@@ -595,19 +635,23 @@ export function stepWorldCounts(sys) {
     sys.deadSystem = ok;
     if (!ok) { sys.counts = { gg: 0, pb: 0, tp: 0 }; log.push('No planets: the star\'s death destroyed or scattered them.'); return log; }
   } else sys.deadSystem = null;
-  const ggPresent = r2().t;
-  const ggOK = isDead(p) ? ggPresent <= 5 : p.special === 'Brown Dwarf' ? ggPresent <= 7 : ggPresent <= 9;
-  const ggRule = isDead(p) ? '5− (dead star, p.229)' : p.special === 'Brown Dwarf' ? '7− (brown dwarf, p.227)' : '9−';
-  if (ggOK) {
-    let dm = 0; const why = [];
-    if (nStars === 1 && p.cls === 'V') { dm += 1; why.push('single Class V +1'); }
-    if (p.special === 'Brown Dwarf') { dm -= 2; why.push('BD primary −2'); }
-    if (post) { dm -= post; why.push(`post-stellar −${post}`); }
-    if (nStars >= 4) { dm -= 1; why.push('4+ stars −1'); }
-    const q = r2().t + dm;
-    gg = q <= 4 ? 1 : q <= 6 ? 2 : q <= 8 ? 3 : q <= 11 ? 4 : q === 12 ? 5 : 6;
-    log.push(`Gas giants: 2D=${ggPresent} (present on ${ggRule}). Quantity 2D${dm ? ' DM' + sgn(dm) + ' (' + why.join(', ') + ')' : ''} → ${q} → ${gg}`);
-  } else log.push(`Gas giants: 2D=${ggPresent} → none (present on ${ggRule})`);
+  let ggClass = null;
+  if ((sys.rules || {}).giants === 'real') { ({ gg, ggClass } = realGiants(sys, log)); }
+  else {
+    const ggPresent = r2().t;
+    const ggOK = isDead(p) ? ggPresent <= 5 : p.special === 'Brown Dwarf' ? ggPresent <= 7 : ggPresent <= 9;
+    const ggRule = isDead(p) ? '5− (dead star, p.229)' : p.special === 'Brown Dwarf' ? '7− (brown dwarf, p.227)' : '9−';
+    if (ggOK) {
+      let dm = 0; const why = [];
+      if (nStars === 1 && p.cls === 'V') { dm += 1; why.push('single Class V +1'); }
+      if (p.special === 'Brown Dwarf') { dm -= 2; why.push('BD primary −2'); }
+      if (post) { dm -= post; why.push(`post-stellar −${post}`); }
+      if (nStars >= 4) { dm -= 1; why.push('4+ stars −1'); }
+      const q = r2().t + dm;
+      gg = q <= 4 ? 1 : q <= 6 ? 2 : q <= 8 ? 3 : q <= 11 ? 4 : q === 12 ? 5 : 6;
+      log.push(`Gas giants: 2D=${ggPresent} (present on ${ggRule}). Quantity 2D${dm ? ' DM' + sgn(dm) + ' (' + why.join(', ') + ')' : ''} → ${q} → ${gg}`);
+    } else log.push(`Gas giants: 2D=${ggPresent} → none (present on ${ggRule})`);
+  }
   const b1 = r2().t; const bDM = fl.primordial ? 4 : 0;
   const bNeed = isDead(p) ? 6 : 8;
   if (b1 + bDM >= bNeed) {
@@ -629,6 +673,7 @@ export function stepWorldCounts(sys) {
   }
   if (sys.existing && sys.existing.size > 0 && tp < 1) tp = 1;
   sys.counts = { gg, pb, tp };
+  if (ggClass) sys.counts.ggClass = ggClass;
   log.push(`Total worlds = ${gg} + ${pb} + ${tp} = ${gg + pb + tp}`);
   if (!normal) log.push('No hydrogen-burning star: jumps here use the Empty Hex jump DMs (p.223, 227).');
   if (sys.stars.some(s => s.special === 'Pulsar' || s.special === 'Black Hole')) log.push('Pulsar or black hole present: Astrogation and Engineer (j-drive) checks to and from this system take DM−4 (p.229).');
@@ -745,7 +790,12 @@ export function stepOrbits(sys) {
       slots[f[Math.floor(Math.random() * f.length)]].type = type;
     }
   };
-  place('Empty', empty); place('Gas Giant', c.gg); place('Planetoid Belt', c.pb);
+  place('Empty', empty);
+  const R = sys.rules || {};
+  delete sys.snowLine;
+  if (R.giantPlacement === 'snowline' || c.ggClass) placeGiants(sys, gs, slots, free, c, R.giantPlacement === 'snowline', log);
+  else place('Gas Giant', c.gg);
+  place('Planetoid Belt', c.pb);
   free().forEach(i => (slots[i].type = 'Terrestrial'));
   const sdm = systemEccDM(sys);
   slots.forEach(s => {
@@ -759,6 +809,35 @@ export function stepOrbits(sys) {
   sys.groupInfo = gs.map(g => ({ label: g.label, role: g.role, hzco: g.hzco, mao: g.ranges[0]?.[0], ranges: g.ranges, alloc: g.alloc, individual: g.individual || null }));
   log.push(`Placed ${slots.length} orbit slots: empty orbits first, then gas giants, planetoid belts and terrestrial planets (p.51). Periods use P = √(AU³ / M).${sdm ? ` Eccentricity rolls take DM+${sdm} (${sys.flags.protostar ? 'protostar' : 'primordial'} system).` : ''}`);
   return log;
+}
+// Gas giants by class, optionally at or beyond the snow line (spec 09, realism)
+export const SNOW_LINE_K = 2.7, HOT_JUPITER = 0.01;
+function placeGiants(sys, gs, slots, free, c, snow, log) {
+  const cls = c.ggClass || { jovian: c.gg, ice: 0 };
+  let jov = Math.min(cls.jovian, c.gg); let ice = Math.min(cls.ice, c.gg - jov); const rest = c.gg - jov - ice;
+  const lumOfGroup = label => (gs.find(g => g.label === label) || gs[0]).lum || 0;
+  if (snow) { sys.snowLine = {}; gs.forEach(g => (sys.snowLine[g.label] = +(SNOW_LINE_K * Math.sqrt(g.lum || 0)).toFixed(3))); }
+  const auOf = sl => orbitToAU(sl.orbit);
+  const pick = (kind, i) => {
+    let f = free(); if (!f.length) return false;
+    if (!snow) { const k = f[Math.floor(Math.random() * f.length)]; Object.assign(slots[k], { type: 'Gas Giant', ggClass: kind }); return true; }
+    const nonAnom = f.filter(j => !slots[j].anomaly); if (nonAnom.length) f = nonAnom;
+    if (kind === 'jovian' && Math.random() < HOT_JUPITER) {
+      const k = f.reduce((a, j) => (auOf(slots[j]) < auOf(slots[a]) ? j : a), f[0]);
+      Object.assign(slots[k], { type: 'Gas Giant', ggClass: kind, hotJupiter: true });
+      log.push(`  Hot Jupiter: jovian ${i + 1} takes the innermost free slot, ${slots[k].group} Orbit# ${fmt(slots[k].orbit)} (1 in 100, realism)`); return true;
+    }
+    const cold = f.filter(j => auOf(slots[j]) >= SNOW_LINE_K * Math.sqrt(lumOfGroup(slots[j].group)));
+    const k = cold.length ? cold[Math.floor(Math.random() * cold.length)] : f.reduce((a, j) => (auOf(slots[j]) > auOf(slots[a]) ? j : a), f[0]);
+    Object.assign(slots[k], { type: 'Gas Giant', ggClass: kind });
+    if (!cold.length) log.push(`  No free slot beyond the snow line: ${kind} giant ${i + 1} takes the outermost free slot`);
+    return true;
+  };
+  for (let i = 0; i < jov; i++) pick('jovian', i);
+  for (let i = 0; i < ice; i++) pick('ice', i);
+  for (let i = 0; i < rest; i++) pick(null, i);
+  slots.forEach(sl => { if (sl.ggClass === null) delete sl.ggClass; });
+  if (snow) log.push(`Gas giants placed at or beyond the snow line, 2.7 × √L AU (${Object.entries(sys.snowLine).map(([k, v]) => `${k} ${fmt(v, 2)} AU`).join(', ')}); jovians first, then ice giants (realism)`);
 }
 export function recalcSlot(sys, s) {
   s.au = +orbitToAU(s.orbit).toFixed(4);
@@ -808,7 +887,10 @@ export function stepSizes(sys) {
       if (size === 0) { w.type = 'Planetoid Belt'; w.note = (w.note ? w.note + '; ' : '') + 'only debris so far'; }
     } else if (type === 'Gas Giant') {
       let dm = 0; if (p.special === 'Brown Dwarf' || (p.type === 'M' && p.cls === 'V') || p.cls === 'VI') dm -= 1; if ((sys.spread || 1) < 0.1) dm -= 1;
-      let r = d6() + dm;
+      let r;
+      if (s.ggClass === 'ice') r = 1;
+      else if (s.ggClass === 'jovian') { const j = d6(); r = j <= 3 ? 3 : 5; }
+      else r = d6() + dm;
       if (youngProto && r > 2 && r <= 4) r = 2;
       if (r <= 2) { w.gg = 'GS'; w.diamE = d3() + d3(); w.massE = 5 * (d6() + 1); }
       else if (r <= 4) { w.gg = 'GM'; w.diamE = d6() + 6; w.massE = 20 * (sum(nd(3)) - 1); }
@@ -875,7 +957,43 @@ export function rawTempRoll(orbit, hz) {
 }
 export const ATM_TEMP_DM = a => (a <= 1 ? 0 : a <= 3 ? -2 : [4, 5, 14].includes(a) ? -1 : a <= 7 ? 0 : a <= 9 ? 1 : [10, 13, 15].includes(a) ? 2 : 6);
 export const tempCat = r => (r <= 2 ? 'Frozen' : r <= 4 ? 'Cold' : r <= 9 ? 'Temperate' : r <= 11 ? 'Hot' : 'Boiling');
-export const inHZ = (sys, w) => { const hz = hzOf(sys, w.group); return Math.abs(w.orbit - hz) <= (hz >= 1 ? 1.0 : 0.1); };
+export const inHZ = (sys, w) => {
+  const R = sys.rules || {};
+  if (R.hzModel && R.hzModel !== 'wbh') { const [lo, hi] = hzBand(sys, w.group); return w.orbit >= lo && w.orbit <= hi; }
+  const hz = hzOf(sys, w.group); return Math.abs(w.orbit - hz) <= (hz >= 1 ? 1.0 : 0.1);
+};
+
+// Habitable zone edges (spec 09, realism): Kopparapu et al. 2014, 1 Earth mass. S_eff = S + aT + bT² + cT³ + dT⁴, T = Teff − 5780 K
+export const HZ_EDGES = {
+  optimistic: { inner: [1.776, 2.136e-4, 2.533e-8, -1.332e-11, -3.097e-15], outer: [0.320, 5.547e-5, 1.526e-9, -2.874e-12, -5.011e-16] },
+  conservative: { inner: [1.107, 1.332e-4, 1.580e-8, -8.308e-12, -1.931e-15], outer: [0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16] },
+};
+export const sEff = (c, teff) => { const T = clamp(teff, 2600, 7200) - 5780; return c[0] + c[1] * T + c[2] * T ** 2 + c[3] * T ** 3 + c[4] * T ** 4; };
+// the stars of a group (label: 'A', 'Aab' or an individual star's designation)
+function groupStars(sys, label) {
+  const st = sys.stars || [];
+  let list = st.filter(s => s.desig === label);
+  if (!list.length) list = st.filter(s => s.desig && s.desig[0] === String(label || 'A')[0]);
+  return list.length ? list : st.slice(0, 1);
+}
+export const groupLum = (sys, label) => groupStars(sys, label).reduce((a, s) => a + (s.lum || 0), 0);
+// temperature of the brightest star of a group
+export function groupTeff(sys, label) {
+  const list = groupStars(sys, label);
+  const b = list.reduce((a, s) => ((s.lum || 0) > (a.lum || 0) ? s : a), list[0]);
+  return b?.temp || 5780;
+}
+// [lo, hi] in Orbit#s for a group's habitable zone under the chosen model
+export function hzBand(sys, label, model) {
+  const m = model || (sys.rules || {}).hzModel || 'wbh';
+  const hz = hzOf(sys, label);
+  if (m === 'wbh' || !HZ_EDGES[m]) { const w = hz >= 1 ? 1 : 0.1; return [Math.max(0, hz - w), hz + w]; }
+  // the HZCO luminosity: the group's own stars (hzLum at Orbit# 0), unrounded so dim stars keep a band
+  const au = Math.sqrt(groupLum(sys, label)); const teff = groupTeff(sys, label);
+  const lo = auToOrbit(au / Math.sqrt(sEff(HZ_EDGES[m].inner, teff)));
+  const hi = auToOrbit(au / Math.sqrt(sEff(HZ_EDGES[m].outer, teff)));
+  return [+lo.toPrecision(4), +hi.toPrecision(4)];
+}
 
 export function mainworldBody(sys) {
   if (!sys.main) return null;

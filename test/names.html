@@ -1,0 +1,138 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><pre id=o>running</pre>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the name generator (docs/08-testing.md, names.html).
+import * as store from '../js/store.js';
+import * as N from '../js/names.js';
+import { NAME_DEFAULTS } from '../js/names-data.js';
+
+const out = []; let pass = 0, fail = 0, skip = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const near = (name, got, want, tol) => ok(name, Math.abs(got - want) <= tol, `got ${got.toFixed(3)} want ${want}±${tol}`);
+const lc = s => s.toLowerCase();
+
+try {
+  await store.init({ local: true });
+  const D = NAME_DEFAULTS;
+
+  // 1. Data shape
+  const sysCount = D.system.categories.reduce((n, c) => n + c.names.length, 0);
+  ok('150 system names', sysCount === 150, `got ${sysCount}`);
+  ok('7 system categories', D.system.categories.length === 7);
+  ok('builder parts', D.system.roots.length >= 20 && D.system.suffixes.length >= 10 && D.system.modifiers.every(m => m.includes('___')));
+  ok('23 cultures', D.npc.cultures.length === 23, `got ${D.npc.cultures.length}`);
+  for (const c of D.npc.cultures) ok(`culture ${c.key} lists`, c.male.length && c.female.length && c.surnames.length);
+  ok('neutral and nicknames', D.npc.neutral.length > 5 && D.npc.nicknames.length > 5);
+  for (const [k, t] of Object.entries(D.ship.tables)) ok(`table ${k} has 36`, t.length === 36 && t.every(Boolean), `got ${t.length}`);
+  ok('9 ship lists', Object.keys(D.ship.lists).length === 9 && Object.values(D.ship.lists).every(a => a.length));
+  const dupes = a => a.length !== new Set(a.map(lc)).size;
+  ok('no repeats: systems', !dupes(D.system.categories.flatMap(c => c.names)));
+  for (const c of D.npc.cultures) for (const f of ['male', 'female', 'surnames']) ok(`no repeats ${c.key}.${f}`, !dupes(c[f]));
+  for (const [k, a] of Object.entries(D.ship.lists)) ok(`no repeats ship ${k}`, !dupes(a));
+
+  // 2. Parity with the campaign files (needs the server rooted at the Traveller folder)
+  const md = async f => { try { const r = await fetch('../../campaign/' + f); return r.ok ? await r.text() : null; } catch { return null; } };
+  const [ms, mn, mp] = await Promise.all(['NAMES_STAR_SYSTEMS.md', 'NAMES_NPCS.md', 'NAMES_SHIPS.md'].map(md));
+  if (ms && mn && mp) {
+    const struck = s => /^~~.*~~$/.test(s.trim());
+    const fileSys = [...ms.matchAll(/^\d+\.\s+(.+)$/gm)].map(m => m[1].trim()).filter(x => !struck(x));
+    const appSys = D.system.categories.flatMap(c => c.names);
+    ok('parity: system names', JSON.stringify(fileSys) === JSON.stringify(appSys), `file ${fileSys.length} app ${appSys.length}: ${fileSys.filter(x => !appSys.includes(x)).concat(appSys.filter(x => !fileSys.includes(x))).slice(0, 5).join(', ')}`);
+    const field = (txt, f) => [...txt.matchAll(new RegExp(`\\*\\*${f}:\\*\\*\\s*(.+)$`, 'gm'))].map(m => m[1].split(',').map(s => s.trim()).filter(x => x && !struck(x)));
+    const fm = field(mn, 'Male'), ff = field(mn, 'Female'), fsn = field(mn, 'Surnames');
+    ok('parity: culture count', fm.length === D.npc.cultures.length);
+    D.npc.cultures.forEach((c, i) => ok(`parity: ${c.key}`, JSON.stringify([fm[i], ff[i], fsn[i]]) === JSON.stringify([c.male, c.female, c.surnames])));
+    const shipNames = [...mp.matchAll(/^(?![*|]).*·.*$/gm)].flatMap(m => m[0].split('·')).map(s => s.trim()).filter(x => x && !struck(x));
+    const appShips = ['merchant', 'corporate', 'scout', 'naval', 'yacht', 'religious'].flatMap(k => D.ship.lists[k]);
+    ok('parity: ship lists', JSON.stringify(shipNames) === JSON.stringify(appShips), `file ${shipNames.length} app ${appShips.length}`);
+    const cells = [...mp.matchAll(/^\|\s*\d\d\s*\|.*$/gm)].length;
+    ok('parity: d66 rows', cells === 4 * 12, `got ${cells}`);
+  } else { skip++; out.push('SKIPPED parity with campaign files (serve from the Traveller folder to run it)'); }
+
+  // 3. Seeding: the defaults go into the names collection once
+  N.seedDefaults(); await new Promise(r => setTimeout(r, 30));
+  ok('seeded system', N.fromDatabase('system') && N.fromDatabase('npc') && N.fromDatabase('ship'));
+
+  // 4. No used names
+  const used = { system: D.system.categories.flatMap(c => c.names).slice(0, 140), npc: [], ship: Object.values(D.ship.lists).flat().slice(0, 100) };
+  for (let i = 0; i < 200; i++) used.npc.push(N.npcName().text);
+  used.system.forEach((n, i) => store.put('systems', { id: 'h' + i, hex: 'h' + i, name: n }, 0));
+  used.npc.forEach((n, i) => store.put('chars', { id: 'c' + i, name: n, contacts: [] }, 0));
+  used.ship.forEach((n, i) => store.put('ships', { id: 's' + i, name: n }, 0));
+  N.retire('Halcyon II'); N.retire('Lethe');
+  for (const kind of N.KINDS) {
+    const set = N.usedSet(kind); let bad = 0;
+    for (let i = 0; i < 1000; i++) { const r = kind === 'system' ? N.systemName() : kind === 'npc' ? N.npcName() : N.shipName(); if (set.has(lc(r.text)) || !r.text) bad++; }
+    ok(`no used ${kind} names`, bad === 0, `${bad} used`);
+  }
+  ok('retired in used set', N.usedSet('npc').has('lethe'));
+  const six = N.suggest('ship', 6); ok('six distinct', new Set(six.map(r => lc(r.text))).size === 6);
+
+  // 5. Exhaustion: every list name used, still 100 distinct names without hanging
+  const allSys = D.system.categories.flatMap(c => c.names);
+  allSys.forEach((n, i) => store.put('systems', { id: 'x' + i, hex: 'x' + i, name: n }, 0));
+  Object.values(D.ship.lists).flat().forEach((n, i) => store.put('ships', { id: 'y' + i, name: n }, 0));
+  for (const kind of ['system', 'ship']) {
+    const t0 = performance.now(); const r = N.suggest(kind, 100);
+    ok(`exhaustion ${kind}`, new Set(r.map(x => lc(x.text))).size === 100 && r.every(x => x.text && !allSys.includes(x.text)) && performance.now() - t0 < 3000);
+  }
+  { // a tiny list: every builder name taken forces numerals
+    const tiny = { ...D.system, categories: [{ key: 'classical', label: 'x', names: ['Solo'] }], roots: ['Ka'], suffixes: ['-ra'], modifiers: [] };
+    store.put('names', { ...tiny, id: 'system' }, 0); store.put('systems', { id: 'z1', hex: 'z1', name: 'Solo' }, 0); store.put('systems', { id: 'z2', hex: 'z2', name: 'Kara' }, 0);
+    const r = N.suggest('system', 5); ok('numeral fallback', r.every(x => / [IVX]+$/.test(x.text)) && new Set(r.map(x => x.text)).size === 5, r.map(x => x.text).join(', '));
+    N.resetDefaults('system');
+  }
+
+  // 6. Options
+  const cultureOf = {}; D.npc.cultures.forEach(c => { c.male.forEach(n => (cultureOf[n] = c.key)); c.female.forEach(n => (cultureOf['F:' + n] = c.key)); });
+  const male = new Set(D.npc.cultures.flatMap(c => c.male));
+  N.setPref('npc', 'gender', 'female');
+  let maleHits = 0; for (let i = 0; i < 500; i++) { const r = N.npcName({ nickname: 0 }); const first = r.text.split(' ')[0]; if (male.has(first) && !D.npc.cultures.some(c => c.female.includes(first))) maleHits++; }
+  ok('female only', maleHits === 0, `${maleHits} male`);
+  N.setPref('npc', 'gender', 'any'); N.setPref('npc', 'mix', 'matched'); N.setPref('npc', 'double', 0);
+  let mism = 0; for (let i = 0; i < 500; i++) { const r = N.npcName(); const k = r.source.slice(4).split('+'); if (k[0] !== 'neutral' && k[0] !== k[1]) mism++; }
+  ok('matched cultures', mism === 0, `${mism} mismatched`);
+  N.setPref('npc', 'mix', 'mixed'); N.setPref('npc', 'double', 0.1);
+  let nick = 0; for (let i = 0; i < 400; i++) if (N.npcName({ nickname: 1 }).text.includes('"')) nick++;
+  ok('nickname always', nick === 400);
+  N.setPref('system', 'categories', ['virtue']); N.setPref('system', 'builder', 0);
+  const virtue = new Set(D.system.categories.find(c => c.key === 'virtue').names);
+  let off = 0; for (let i = 0; i < 300; i++) { const r = N.systemName(null, new Set()); if (!virtue.has(r.text)) off++; }
+  ok('virtue only', off === 0, `${off} others`);
+  N.setPref('system', 'categories', null);
+  let cat = 0; for (let i = 0; i < 2000; i++) if (N.systemName({ uwp: 'X400000-0' }, new Set()).source === 'list:catalogue') cat++;
+  ok('fit: Population 0 favours catalogue', cat / 2000 > 0.4, `${(cat / 20).toFixed(1)}%`);
+  let catHi = 0; for (let i = 0; i < 1000; i++) if (N.systemName({ uwp: 'A867977-C' }, new Set()).source === 'list:catalogue') catHi++;
+  ok('fit: Population 9 drops catalogue', catHi === 0);
+  N.setPref('system', 'builder', 0.25);
+
+  // 7. Ship types
+  const inLists = (r, keys) => keys.some(k => D.ship.lists[k].includes(r.text));
+  const TYPES = { merchant: ['merchant'], corporate: ['corporate'], scout: ['scout'], naval: ['naval'], yacht: ['yacht'], religious: ['religious'], pirate: ['pirateFearsome', 'pirateMocking', 'transponder'] };
+  for (const [t, keys] of Object.entries(TYPES)) {
+    let bad = 0; for (let i = 0; i < 300; i++) { const r = N.shipName({ type: t, tables: 0 }, new Set()); if (!inLists(r, keys)) bad++; }
+    ok(`ship type ${t}`, bad === 0, `${bad} from other lists`);
+  }
+  ok('prefix naval', N.shipName({ type: 'naval', tables: 0 }, new Set()).prefix === 'INS');
+  ok('prefix pirate', N.shipName({ type: 'pirate', tables: 1 }, new Set()).prefix === '');
+  N.setPref('ship', 'type', 'scout'); ok('type saved', N.prefs('ship').type === 'scout'); N.setPref('ship', 'type', 'any');
+  const pat = { an: 0, pn: 0, no: 0, ano: 0 }; const P = D.ship.tables;
+  for (let i = 0; i < 4000; i++) { const r = N.shipTableName(); const w = r.source.split(' ')[1].split('+').length;
+    const words = r.text; if (w === 3) pat.ano++; else if (P.possessive.some(x => words.startsWith(x + ' '))) pat.pn++; else if (P.ofThe.some(x => words.endsWith(' ' + x))) pat.no++; else pat.an++; }
+  near('pattern adjective+noun', pat.an / 4000, 0.5, 0.03); near('pattern possessive', pat.pn / 4000, 0.3, 0.03);
+  near('pattern of the', pat.no / 4000, 0.15, 0.03); near('pattern three', pat.ano / 4000, 0.05, 0.03);
+
+  // 8. The database copy is what the generator uses
+  const ed = store.thaw(N.lists('ship')); ed.lists.naval = ['Test Ship Alpha']; store.put('names', ed, 0);
+  ok('edited list used', N.shipName({ type: 'naval', tables: 0 }, new Set()).text === 'Test Ship Alpha');
+  N.resetDefaults('ship'); ok('reset to defaults', N.lists('ship').lists.naval.length === D.ship.lists.naval.length);
+  store.put('names', { id: 'npc', junk: true }, 0); ok('damaged doc falls back', N.lists('npc') === D.npc); N.resetDefaults('npc');
+} catch (e) { fail++; out.push('CRASH ' + (e.stack || e)); }
+
+document.getElementById('o').textContent = `${pass} passed, ${fail} failed${skip ? `, ${skip} skipped` : ''}\n` + out.join('\n');
+</script></body></html>

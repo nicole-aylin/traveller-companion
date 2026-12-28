@@ -1,0 +1,130 @@
+<!DOCTYPE html><html><body><pre id=o>running</pre>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for Xboat routes (app/docs/03-sector-map-trade.md, "Xboat and other routes"; spec 14 tests 1-6)
+import * as store from '../js/store.js';
+import * as XB from '../js/xboat.js';
+import * as P from '../js/ports.js';
+import * as XG from '../js/xboat-gen.js';
+import { parseSector } from '../js/map.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+try {
+  await store.init({ local: true });
+  // 1. TravellerMap metadata block: three routes, one with offsets
+  const xml = `<Routes>
+    <Route Start="1910" End="2009" />
+    <Route Start="3209" End="0208" EndOffsetX="1" Allegiance="ImDd" />
+    <Route Start="1526" End="1525" Type="Trade" />
+  </Routes>`;
+  let p = XB.parseRoutes(xml);
+  eq('1 three links', p.routes.length, 3);
+  const off = p.routes.find(r => r.a === '3209' || r.b === '3209');
+  eq('1 offsets', [off.a, off.aOff, off.b, off.bOff], ['3209', [0, 0], '0208', [1, 0]]);
+  eq('1 offset length (3209 to 0208 of the next sector)', XB.routeLen(off), 2);
+  eq('1 types', p.routes.map(r => r.type), ['xboat', 'xboat', 'trade']);
+  eq('1 allegiance kept', off.allegiance, 'ImDd');
+  eq('1 non-Imperial untyped is other', XB.parseRoutes('<Route Start="1526" End="1525" Allegiance="SwCf" />').routes[0].type, 'other');
+  eq('1 nothing skipped', p.skipped, []);
+  // 2. MSEC route lines
+  p = XB.parseRoutes('route 1910 2109\nroute -1 0 3205 0101\nroute 0101 0102 trade\nnonsense here');
+  eq('2 count', p.routes.length, 3);
+  eq('2 plain', [p.routes[0].a, p.routes[0].b, p.routes[0].type], ['1910', '2109', 'xboat']);
+  eq('2 offset end', [p.routes[1].a, p.routes[1].aOff, p.routes[1].b, p.routes[1].bOff], ['3205', [-1, 0], '0101', [0, 0]]);
+  eq('2 type word', p.routes[2].type, 'trade');
+  eq('2 skipped', p.skipped, ['nonsense here']);
+  eq('2 plain pairs', XB.parseRoutes('1910 - 2109 other\n0101,0203').routes.map(r => [r.a, r.b, r.type]), [['1910', '2109', 'other'], ['0101', '0203', 'xboat']]);
+  // 3. a duplicate (b, a) replaces (a, b)
+  eq('3 same id', XB.makeRoute({ a: '2109', b: '1910' }).id, XB.makeRoute({ a: '1910', b: '2109' }).id);
+  await XB.importRoutes(XB.parseRoutes('1910 2109').routes);
+  await XB.importRoutes(XB.parseRoutes('2109 1910').routes);
+  eq('3 one record', store.all('routes').length, 1);
+  eq('3 parse dedupes', XB.parseRoutes('1910 2109\n2109 1910').routes.length, 1);
+  // 4. the derived flag
+  eq('4 auto on route', XB.onXboat({ id: '1910' }), true);
+  eq('4 auto off route', XB.onXboat({ id: '1911' }), false);
+  eq('4 yes', XB.onXboat({ id: '1911', xboat: 'yes' }), true);
+  eq('4 no', XB.onXboat({ id: '1910', xboat: 'no' }), false);
+  eq('4 old true loads as yes', XB.xboatSetting({ xboat: true }), 'yes');
+  eq('4 old false loads as auto', XB.xboatSetting({ xboat: false }), 'auto');
+  eq('4 trade link does not count', XB.onXboat({ id: '0101' }, XB.parseRoutes('0101 0102 trade').routes), false);
+  const small = { id: '1910', hex: '1910', name: 'Small', uwp: 'E200100-3' };
+  eq('4 port minimum from route', P.portSize(small, [small]).size, 6);
+  eq('4 port minimum off with no', P.portSize({ ...small, xboat: 'no' }, [small]).size < 6, true);
+  // manual routes survive Replace
+  XB.addManual('0101', '0103', 'xboat');
+  await XB.importRoutes(XB.parseRoutes('0501 0502').routes, { replace: true });
+  eq('4 replace keeps manual', store.all('routes').map(r => r.a + r.b + r.source).sort(), ['01010103manual', '05010502import']);
+  // 5. news delay on a chain of 5 links
+  const chain = XB.parseRoutes('0101 0102\n0102 0103\n0103 0104\n0104 0105\n0105 0106').routes;
+  let n = XB.newsDelay('0101', '0106', chain);
+  eq('5 chain', [n.connected, n.hops, n.days, n.lo, n.hi], [true, 5, 40, 35, 45]);
+  eq('5 path', n.path, ['0101', '0102', '0103', '0104', '0105', '0106']);
+  n = XB.newsDelay('0101', '0108', chain);
+  eq('5 two pc off the chain', [n.days, n.toShip], [60, 2]);
+  n = XB.newsDelay('0101', '0110', XB.parseRoutes('0101 0102\n0109 0110').routes);
+  eq('5 different networks', [n.connected, n.days], [false, 90]);
+  eq('5 no routes', XB.newsDelay('0101', '0104', []).days, 30);
+  eq('5 fewest hops beats fewer parsecs', XB.newsDelay('0101', '0105', XB.parseRoutes('0101 0105\n0101 0102\n0102 0103\n0103 0104\n0104 0105').routes).hops, 1);
+  // 6. a 5-parsec Xboat link is flagged too long
+  const long = XB.makeRoute({ a: '0101', b: '0106' });
+  eq('6 length 5', XB.routeLen(long), 5);
+  ok('6 flagged on the map', /class="xr xboat long"/.test(XB.layer((c, r) => [c * 10, r * 10], () => true, { routes: [long] })));
+  // the real Spinward Marches metadata (travellermap.com, 1105)
+  const sm = await (await fetch('data/spinward-marches-routes.xml')).text();
+  p = XB.parseRoutes(sm);
+  eq('SM 127 links', p.routes.length, 127);
+  ok('SM Regina 1910 on the network', XB.xboatHexes(p.routes).has('1910'));
+  eq('SM non-Imperial networks are other', p.routes.filter(r => r.type === 'other').map(r => r.allegiance).filter((v, i, a) => a.indexOf(v) === i).sort(), ['DaCf', 'SwCf', 'ZhCo']);
+  eq('SM 91 Xboat links', p.routes.filter(r => r.type === 'xboat').length, 91);
+  ok('SM some leave the sector', p.routes.some(r => !XB.inSector(r)));
+  const regRhy = XB.newsDelay('1910', '2716', p.routes);
+  ok('SM Regina to Rhylanor connected', regRhy.connected && regRhy.hops >= 2, JSON.stringify(regRhy));
+  const tooLong = p.routes.filter(r => r.type === 'xboat' && XB.routeLen(r) > 4);
+  eq('SM no Xboat link over 4 pc', tooLong.map(r => r.a + '-' + r.b), []);
+  // 7. generating a network (X6-X8)
+  const S = (id, uwp, extra = {}) => ({ id, hex: id, name: 'W' + id, uwp, allegiance: 'ImDd', ...extra });
+  let g = XG.generateNetwork([S('0101', 'A000000-0'), S('0105', 'C000000-0'), S('0109', 'A000000-0')]);
+  eq('7 two key worlds through one stop', g.routes.map(r => r.a + '-' + r.b), ['0101-0105', '0105-0109']);
+  eq('7 stop listed', g.stops, ['0105']);
+  g = XG.generateNetwork([S('0101', 'A000000-0'), S('0105', 'C000000-0', { zone: 'R' }), S('0109', 'A000000-0')]);
+  eq('7 no Red zone stop: two isolated', [g.routes.length, g.isolated], [0, ['0101', '0109']]);
+  g = XG.generateNetwork([S('0101', 'A000000-0'), S('0105', 'C000000-0', { allegiance: 'ZhCo' }), S('0109', 'A000000-0')]);
+  eq('7 no non-Imperial stop', [g.routes.length, g.nonImperial], [0, 1]);
+  g = XG.generateNetwork([S('0101', 'B000000-0', { bases: 'N' }), S('0103', 'C000000-0', { bases: 'W' }), S('0105', 'C000000-0', { remarks: 'Ri Cp' })]);
+  eq('7 key worlds: naval, W, capital', g.keys, ['0101', '0103', '0105']);
+  eq('7 options off', XG.generateNetwork([S('0101', 'B000000-0', { bases: 'N' }), S('0103', 'C000000-0', { bases: 'W' }), S('0105', 'C000000-0', { remarks: 'Ri Cp' })], { wBases: false, capitals: false }).keys, ['0101']);
+  // apply: old generated links go, hand-made ones win over a generated one with the same id
+  for (const r of store.all('routes')) await store.del('routes', r.id);
+  XB.addManual('0101', '0105', 'xboat');
+  store.put('routes', XB.makeRoute({ a: '0201', b: '0202', source: 'generated' }), 0);
+  await XG.applyGenerated(XG.generateNetwork([S('0101', 'A000000-0'), S('0105', 'C000000-0'), S('0109', 'A000000-0')]).routes);
+  eq('7 apply', store.all('routes').map(r => r.a + '-' + r.b + ' ' + r.source).sort(), ['0101-0105 manual', '0105-0109 generated']);
+  await XB.importRoutes(XB.parseRoutes('0301 0302').routes, { replace: true });
+  eq('7 import Replace keeps generated', store.all('routes').length, 3);
+  // the Spinward Marches, generated from its systems and compared with TravellerMap's network
+  const smSys = parseSector(await (await fetch('data/spinward-marches.tab')).text()).systems;
+  const t0 = performance.now();
+  g = XG.generateNetwork(smSys);
+  const ms = Math.round(performance.now() - t0);
+  ok('SM gen no link over 4 pc', g.routes.every(r => XB.routeLen(r) <= 4));
+  eq('SM gen deterministic', XG.generateNetwork(smSys).routes.map(r => r.id), g.routes.map(r => r.id));
+  ok('SM gen Regina on it', XB.xboatHexes(g.routes).has('1910'));
+  ok('SM gen every key world placed', g.keys.length === g.networks.flat().length + g.isolated.length);
+  ok('SM gen under 3 s', ms < 3000, ms + ' ms');
+  const real = XB.xboatHexes(p.routes.filter(r => r.type === 'xboat')), mine = XB.xboatHexes(g.routes);
+  const both = [...real].filter(h => mine.has(h)).length;
+  out.push(`info: SM generated ${g.routes.length} links (${g.shortcuts} shortcuts), ${g.keys.length} key worlds, ${g.networks.length} networks, ${g.isolated.length} isolated, ${g.stops.length} stops, ${ms} ms. Official network ${real.size} hexes, generated ${mine.size}, in both ${both}.`);
+  ok('SM gen size near the official 91 links', g.routes.length >= 80 && g.routes.length <= 100, g.routes.length);
+  ok('SM gen covers 50+ of the official 84 network hexes', both >= 50, both);
+  const noSc = XG.generateNetwork(smSys, { shortcuts: false });
+  ok('SM gen shortcuts only add', noSc.routes.every(r => g.routes.some(x => x.id === r.id)) && noSc.routes.length <= g.routes.length);
+} catch (e) { fail++; out.push('THROW ' + (e.stack || e)); }
+document.getElementById('o').textContent = `${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

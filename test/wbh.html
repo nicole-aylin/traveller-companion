@@ -5,6 +5,14 @@ import * as WS from '../js/wbh-social.js';
 import { parseUWP } from '../js/rules.js';
 const FORCE = new URLSearchParams(location.search).get('force');
 const N = +(new URLSearchParams(location.search).get('n') || 300);
+const PRESET = new URLSearchParams(location.search).get('preset') || 'wbh';
+const PRESETS = {
+  wbh: {},
+  hybrid: { fiType: true, popModel: 'mspr', tlFloor: 'raise', secondaryCap: true },
+  real: { starMix: 'real', bdPrimaries: true, fMultDM: 'real', giants: 'real', giantPlacement: 'snowline', hzModel: 'optimistic', fiType: true, popModel: 'mspr', tlFloor: 'raise', secondaryCap: true },
+};
+const P = PRESETS[PRESET] || {};
+const dist = { prim: {}, nonBD: 0, gG: 0, gJ: 0 };
 const errs=[]; const stats={stars:{},special:{},flags:{},atm:{},locked:0,life:0,settled:0,bodies:0,runaway:0,maxLog:0,ms:0};
 const bad = v => typeof v==='number' && !isFinite(v);
 const KINDS=['Black Hole','Pulsar','Neutron Star','White Dwarf','Brown Dwarf','Protostar','Nebula','Star Cluster'];
@@ -12,9 +20,9 @@ const KINDS=['Black Hole','Pulsar','Neutron Star','White Dwarf','Brown Dwarf','P
 function forcePrimary(sys,i){ const want=KINDS[i%KINDS.length]; let log; for(let g=0;g<20000;g++){ log=W.stepPrimary(sys,{unusual:true}); const s=sys.stars[0]; const f=sys.flags||{}; if(s.special===want||(want==='Protostar'&&f.protostar)||(want==='Nebula'&&f.nebula)||(want==='Star Cluster'&&f.cluster)) return log; } return log; }
 const t0=performance.now();
 for(let i=0;i<N;i++){
-  const sys={ rules:{ dimStar:true, hill: i%4==1, runaway:true, youngO2: i%3==0, outerHyd: i%5==0 } }; let k='';
+  const sys={ rules:{ dimStar:true, hill: i%4==1, runaway:true, youngO2: i%3==0, outerHyd: i%5==0, ...P, ...(PRESET!=='wbh' && i%6==5 ? { mainworldBy:'population' } : {}) } }; let k='';
   try{
-    const steps=[['primary',()=>FORCE?forcePrimary(sys,i):W.stepPrimary(sys,{unusual:i%3==0, peculiar: i%7==0?'reroll':'detail'})],['comp',()=>W.stepCompanions(sys)],['counts',()=>W.stepWorldCounts(sys)],['orbits',()=>W.stepOrbits(sys)],['sizes',()=>[...W.stepSizes(sys),...WW.stepDims(sys)]],['cand',()=>WW.stepCandidates(sys)],['phys',()=>WW.stepPhysical(sys)],['soc',()=>WS.stepSocial(sys)],['sec',()=>WS.stepSecondary(sys)]];
+    const steps=[['primary',()=>FORCE?forcePrimary(sys,i):W.stepPrimary(sys,{unusual:i%3==0, peculiar: i%7==0?'reroll':'detail', starMix:P.starMix, bdPrimaries:P.bdPrimaries})],['comp',()=>W.stepCompanions(sys)],['counts',()=>W.stepWorldCounts(sys)],['orbits',()=>W.stepOrbits(sys)],['sizes',()=>[...W.stepSizes(sys),...WW.stepDims(sys)]],['cand',()=>WW.stepCandidates(sys)],['phys',()=>WW.stepPhysical(sys)],['soc',()=>WS.stepSocial(sys)],['sec',()=>WS.stepSecondary(sys)]];
     for(const [n,f] of steps){k=n; const log=f(); stats.maxLog=Math.max(stats.maxLog, log.length); const b=log.find(l=>/NaN|undefined|Infinity|\[object/.test(l)); if(b) errs.push(i+' '+n+' log: '+b);}
     const s=WS.summarise(sys);
     if(!parseUWP(s.uwp)||/\?/.test(s.uwp)) errs.push(i+' bad uwp '+s.uwp);
@@ -25,8 +33,27 @@ for(let i=0;i<N;i++){
     if(!(sys.age>0)) errs.push(i+' age '+sys.age);
     stats.stars[sys.stars.length]=(stats.stars[sys.stars.length]||0)+1;
     JSON.stringify(sys);
+    // spec 09 checks
+    const pr=sys.stars[0]; const pk=pr.special||(pr.type+' '+pr.cls); dist.prim[pk]=(dist.prim[pk]||0)+1; if(pr.special!=='Brown Dwarf') dist.nonBD++;
+    if(pr.type==='G' && sys.counts.ggClass){ dist.gG++; if(sys.counts.ggClass.jovian>0||sys.slots.some(x=>x.ggClass==='jovian')) dist.gJ++; }
+    for(const b of WW.bodies(sys)){ const p=b.obj.phys; if(!p) continue; const belt=!b.isMoon&&b.w.type==='Planetoid Belt'; const gg=b.obj.gg||b.obj.code==='GS';
+      if(gg||belt){ if(p.mspr!==null && p.mspr!==undefined) errs.push(i+' mspr on gg/belt '+b.name); continue; }
+      if(b.obj.code==='R') continue;
+      if(!(Number.isInteger(p.mspr)&&p.mspr>=0&&p.mspr<=9)) errs.push(i+' mspr '+b.name+' '+p.mspr);
+      if(((p.atm<=3)||(p.atm>=10&&p.atm<=12))&&p.mspr!==0) errs.push(i+' mspr nonzero atm '+p.atm);
+      if(P.fiType && !p.fiType) errs.push(i+' no fiType '+b.name); }
+    for(const g of sys.groupInfo||[]){ const [lo,hi]=W.hzBand(sys,g.label); if(!(lo<hi) && W.groupLum(sys,g.label)>0) errs.push(i+' hzBand '+g.label+' '+lo+' '+hi); }
+    for(const c of sys.candidates||[]){ const w=sys.worlds.find(x=>x.id===c.world); if(w && P.hzModel){ const [lo,hi]=W.hzBand(sys,w.group); if(w.orbit<lo||w.orbit>hi) errs.push(i+' candidate outside band'); } }
+    const so=sys.social, mw=sys.mw||{};
+    if(P.tlFloor==='raise' && so.pop>0){ const f=WS.tlFloors(so.pop,mw.mspr,mw.minTL??0); if(so.tl<f.floor) errs.push(i+' TL '+so.tl+' below floor '+f.floor); }
+    if(P.secondaryCap){ for(const b of WW.bodies(sys)) if(b.obj.social){ if(so.tl<=6) errs.push(i+' secondary with TL<=6'); const cap=(b.obj.phys?.mspr??0)+2*(so.tl-7); if(!(b.obj.social.pop<cap)) errs.push(i+' secondary pop '+b.obj.social.pop+' cap '+cap); } }
   }catch(e){errs.push(i+' '+k+' THROW '+e.message+' '+(e.stack||'').split('\n').slice(1,3).join(' | '));}
 }
 stats.ms=Math.round((performance.now()-t0)/N);
+const share=k=>dist.nonBD?+(100*(dist.prim[k]||0)/dist.nonBD).toFixed(1):0;
+if(PRESET==='real' && N>=1000){ const m=share('M V'), g=share('G V'), j=dist.gG?+(100*dist.gJ/dist.gG).toFixed(1):0;
+  if(m<67||m>73) errs.push('distribution: M V share '+m+'% (want 67-73)'); if(g<5.5||g>8.5) errs.push('distribution: G V share '+g+'% (want 5.5-8.5)'); if(j<12||j>18) errs.push('distribution: jovian on G '+j+'% (want 12-18) of '+dist.gG);
+  stats.dist={M:m,G:g,jovianG:j,nG:dist.gG}; }
+stats.preset=PRESET;
 document.getElementById('o').textContent=JSON.stringify(stats)+'\n'+errs.length+' errors\n'+[...new Set(errs)].slice(0,40).join('\n');
 </script></body></html>

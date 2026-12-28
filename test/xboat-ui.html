@@ -1,0 +1,82 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../css/app.css"></head><body>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<main id="main" style="padding:12px"><pre id=o>running</pre><div id="map"></div></main>
+<script type=module>
+// The sector map with Xboat routes, without signing in (local store): Spinward Marches systems and routes,
+// the Regina subsector drawn, the system panel, the news tool, hand editing and the import tab.
+import * as store from '../js/store.js';
+import * as map from '../js/map.js';
+import * as XB from '../js/xboat.js';
+
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const tick = () => new Promise(r => setTimeout(r, 0));
+const $ = s => document.querySelector(s);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+try {
+  await store.init({ local: true });
+  const { systems } = map.parseSector(await (await fetch('data/spinward-marches.tab')).text());
+  await store.putMany('systems', systems);
+  await XB.importRoutes(XB.parseRoutes(await (await fetch('data/spinward-marches-routes.xml')).text()).routes);
+  const root = $('#map'); const rerender = () => map.render(root);
+  map.bind(root, rerender, () => {});
+  map.selectHex('1910'); rerender();
+  ok('routes drawn', root.querySelectorAll('.xroutes line.xr.xboat').length >= 10, root.querySelectorAll('.xroutes line').length);
+  ok('routes under the world symbols', (() => { const svg = root.querySelector('svg.hexmap'); const kids = [...svg.children]; return kids.findIndex(k => k.classList.contains('xroutes')) < kids.findIndex(k => k.classList.contains('hexcs')); })());
+  ok('legend', /Xboat \(91\)/.test(root.querySelector('.xr-legend')?.textContent || ''), root.querySelector('.xr-legend')?.textContent);
+  ok('panel lists links', /Xboat route:.*links to/.test($('#sys-panel').textContent), $('.xr-panel')?.textContent);
+  ok('panel says Xboat route', /Xboat route/.test($('#sys-panel').textContent));
+  ok('way station tag', !/W/.test(store.get('systems', '1910').bases) || /Xboat way station/.test($('#sys-panel').textContent));
+  // news tool: Regina to Rhylanor
+  $('#xr-to').value = '2716'; click(root.querySelector('[data-xrnews]')); await tick();
+  ok('news result', /days<\/b> old/.test($('.xr-news').innerHTML), $('.xr-news').textContent);
+  ok('path highlighted', !!root.querySelector('.xr-path'));
+  // hand editing: add a trade link from 1910 to 1908
+  click(root.querySelector('[data-xradd]')); await tick();
+  ok('linking hex marked', !!root.querySelector('g.hex.linking'));
+  click(root.querySelector('g.hex[data-hex="1908"]')); await tick();
+  click(document.querySelector('[data-xrtype="trade"]')); await tick();
+  const man = store.all('routes').find(r => r.source === 'manual');
+  ok('manual link saved', man && man.type === 'trade' && man.b === '1910' && man.a === '1908', JSON.stringify(man));
+  ok('manual link listed', /Trade route:/.test($('#sys-panel').textContent));
+  // legend toggle hides Xboat lines
+  const cb = root.querySelector('[data-xrv="xboat"]'); cb.checked = false; cb.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+  ok('toggle hides xboat', !root.querySelector('line.xr.xboat'));
+  const cb2 = root.querySelector('[data-xrv="xboat"]'); cb2.checked = true; cb2.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+  // flag select: set Never
+  const sel = root.querySelector('select[data-xboat]'); sel.value = 'no'; sel.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+  ok('flag no saved', store.get('systems', '1910').xboat === 'no');
+  ok('flag no shown', !/· Xboat route/.test($('#sys-panel').textContent));
+  const sel2 = root.querySelector('select[data-xboat]'); sel2.value = 'auto'; sel2.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+  ok('flag auto clears', !('xboat' in store.get('systems', '1910')));
+  // import dialog has a Routes tab
+  click(root.querySelector('[data-act="import"]')); await tick();
+  click(document.querySelector('[data-imptab="rt"]')); await tick();
+  ok('routes tab shown', !document.querySelector('[data-imppane="rt"]').hidden && document.querySelector('[data-imppane="sys"]').hidden);
+  document.querySelector('#rt-text').value = 'route 1910 2109\nbad line'; click(document.querySelector('#rt-go')); await tick();
+  ok('routes preview', /Found <b>1<\/b>/.test(document.querySelector('#rt-out').innerHTML) && /1 line skipped/.test(document.querySelector('#rt-out').textContent));
+  document.querySelector('.modal-wrap .close').click();
+  // generate a network: options dialog, preview with a banner, keep
+  click(root.querySelector('[data-act="xgen"]')); await tick();
+  click(document.querySelector('#xg-go')); await new Promise(r => setTimeout(r, 1500));
+  ok('proposal banner', /Proposed Xboat network/.test(root.querySelector('.xr-proposal')?.textContent || ''));
+  ok('proposal drawn', root.querySelectorAll('.xroutes.preview line').length > 5);
+  const before = store.all('routes').filter(r => r.source === 'generated').length;
+  click(root.querySelector('[data-xgkeep]')); await new Promise(r => setTimeout(r, 300));
+  const gen = store.all('routes').filter(r => r.source === 'generated').length;
+  ok('kept', before === 0 && gen > 50 && !root.querySelector('.xr-proposal'), `${before} ${gen}`);
+  ok('manual link survives', store.all('routes').some(r => r.source === 'manual'));
+  // discard leaves the saved routes alone
+  click(root.querySelector('[data-act="xgen"]')); await tick();
+  click(document.querySelector('#xg-go')); await new Promise(r => setTimeout(r, 1500));
+  click(root.querySelector('[data-xgdrop]')); await tick();
+  ok('discard', !root.querySelector('.xr-proposal') && store.all('routes').filter(r => r.source === 'generated').length === gen);
+} catch (e) { fail++; out.push('THROW ' + (e.stack || e)); }
+document.getElementById('o').textContent = `xboat-ui: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

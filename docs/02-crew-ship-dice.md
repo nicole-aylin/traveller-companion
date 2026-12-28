@@ -52,6 +52,8 @@ If no character is assigned, the roll is made as an unskilled average person (ch
 
 ## Characters (Crew view)
 
+**Names.** The character name, each contact name (nickname chance 15%) and the ship name have a name button that suggests six names; ship names are picked by type, not by the ship's class. The Dice dialog has NPC, ship and system name buttons for naming things in play without a record. See [01 Names](01-architecture.md#names).
+
 - **Sheet:** name, species, ancestry, age, homeworld, rank, careers.
   - **Ancestry** (not built yet) is a free-text box beside Species, for the character's descent or lineage within their species, such as Solomani, Vilani or mixed. It's empty by default and no roll uses it. In the sheet's top row it sits between Species and Age.
 - **UPP:** the six characteristics as eHex digits, from current scores. eHex digits are `0123456789ABCDEFGHJKLMNPQRSTUVWXYZ`; I and O are skipped.
@@ -633,6 +635,68 @@ An **Animal encounter** button appears on the system panel for each body with po
 
 ---
 
+
+## Starports rules: ship and crew
+
+From ***GURPS Traveller: Starports*** p.29 and p.47, built 2026-12-29 (`js/ports.js`). GURPS structure and numbers only; every roll stays Mongoose. Options and conventions are in [03](03-sector-map-trade.md#starports-rules-system-panel); interpretations S8-S11 are listed in [03](03-sector-map-trade.md#starports-rules).
+
+### 3. Ship certification
+
+Starports p.29. Ship view. Option `certification`.
+
+- **The certificate** proves the ship is spaceworthy. It is valid for **5 years**.
+- **Getting one:** a Recertify button.
+  - It costs **Cr1 per ton** of the ship, plus the tonnage of any small craft carried. A new ship field, `carriedTons`, defaults to 0.
+  - It takes **one day**. A tick box, "Done during annual maintenance", records it without advancing the clock. Otherwise the clock moves forward 1 day ([Companion §0.2](05-travel.md#02-shared-the-campaign-hour)), with the usual "Advance the clock" tick box.
+  - It writes a ledger entry and sets `cert: { at, until }`, with `until` = `at` + 5 years.
+- **Sheet:** a "Certificate" line shows the expiry date, amber in the last 3 months and red once expired. With no `cert`, it shows "No certificate on record".
+- **Arrival warning.** When the ship's location is set to a Class A, B or C port (III or better) while the certificate has expired or is missing, the app warns that the port may berth the ship apart and inspect it at once, and may refuse departure until it passes.
+- **Spot inspections.** Inspectors can check any Imperial-registered ship at any time, though they rarely do unless something draws their attention. The book gives no odds, so the app doesn't roll for them. A "Spot inspection" button runs a compliance list for the referee:
+  - the certificate is valid;
+  - maintenance isn't overdue (`maintMonths` 0);
+  - there are no unrepaired critical hits (`crits` empty);
+  - the jump drive state is `ok` (Companion §1.5, when on);
+  - the transponder isn't tampered (Companion §4, when on).
+
+  A pass costs nothing but time. A failure cancels the certificate (`cert.until` set to now). The fine is left to the referee; the book gives none.
+
+- *Built:* the certificate line, the small-craft tonnage, **Recertify** and **Spot inspection** sit in the ship sheet's top card; the arrival warning is added to "Set as ship location" on the map.
+
+### 4. Arrest and detention
+
+Starports p.47. Crew view. Option `detention`. It needs the Companion `law` option ([Companion §3](03-sector-map-trade.md#3-law-crime-and-weapons)), because it uses that section's crime severities and wanted records.
+
+#### 4.1 Before arrest
+
+A Traveller in trouble short of arrest (a botched Streetwise deal, slow to leave a brawl) can usually talk their way out and pay. The Arrest tool offers a Persuade or Deception check (Average 8+, interpretation of the GURPS reaction or Fast-Talk roll). On a success the matter ends, and the referee enters the payment, which is logged.
+
+#### 4.2 Detention (`DETENTION`, p.47)
+
+Pre-trial detention, in days:
+
+```
+days = (Law Level + 1) × severity multiplier
+```
+
+| Starports band | Companion severities (§3.1) | Multiplier | Settled by |
+|---|---|---|---|
+| Minor | Insignificant, Trivial, Very minor, Minor | ×1 | Plea, fine or promise to leave |
+| Average | Moderate | ×3 | Plea, fine or promise to leave |
+| Serious | Serious and worse | ×10 | Trial: Core Sentencing (p.225) |
+
+The mapping of Companion severities to the three bands is an interpretation. Starports says serious crimes give "10 or more" times the minor time; the app uses ×10 and the referee can edit it.
+
+#### 4.3 Bail and an advocate
+
+Posting bail and hiring an advocate cuts one day of detention per point of Effect on the advocate's check (p.47). The app makes it an Advocate (EDU) check, Average 8+ (interpretation of the GURPS Law roll). The advocate can be a crew member or a hired NPC with a skill level typed in. The book leaves fees and bail to the referee, so they are typed in and logged. Detention can't go below 0 days.
+
+#### 4.4 Results
+
+- The Traveller gets a condition ([Companion §0.1](02-crew-ship-dice.md#01-shared-character-conditions)) named "Detained", with no DM, `until` = now + the days. A tick box can advance the campaign clock by those days.
+- **Minor and average charges** end with the settlement the referee picks: plea, fine, or a promise not to return. "Promise not to return" adds a wanted record (§3.4) with the response "banned from the world".
+- **Serious charges** go to trial. The Traveller's local record is reported to Imperial authorities even if they escape a sentence or skip bail (p.47). The wanted record gets `reported: true`, and the Companion extradition check (§3.3) treats the record as known on every Imperial world.
+
+- *Built:* an **Arrest and detention** button on the Wanted card (shown when the Companion `law` option is on as well). The advocate can be any character or a hired NPC (skill and EDU DM typed in). A record marked `reported` counts as wanted on every Imperial world (§5) for the map badge and the system panel.
 
 ## Interpretations
 

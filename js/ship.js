@@ -1,13 +1,16 @@
 import * as store from './store.js';
 import { SHIP_RANGES, SHIP_WEAPONS, CREW_ROLES } from './rules.js';
 import { rollExpr, nd, sum } from './dice.js';
-import { $, esc, sgn, cr, renderInto, setPath, openRoll, confirmBox, modal, diceHTML, logRoll, skillLevel } from './ui.js';
+import { $, esc, sgn, cr, renderInto, setPath, openRoll, confirmBox, modal, diceHTML, logRoll, skillLevel, toast } from './ui.js';
 import { now } from './campaign.js';
 import { effective } from './crew.js';
 import * as SX from './shipx.js';
+import { nameBtn } from './names-ui.js';
+import * as P from './ports.js';
 import * as C from './companion.js';
 import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
+import * as B from './biz.js';
 
 let wind = 'none';
 
@@ -55,11 +58,12 @@ function sheet(s) {
   return `
   <article class="sheet">
     <section class="card hero">
-      <div class="hero-main"><input class="name-input" id="s-name" data-k="name" value="${esc(s.name)}" aria-label="Ship name">
+      <div class="hero-main"><div class="name-row"><input class="name-input" id="s-name" data-k="name" value="${esc(s.name)}" aria-label="Ship name">${nameBtn('ship', 's-name')}</div>
         <div class="upp">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} tons · TL${esc(s.tl)}</div></div>
       <div class="grid4">${t('cls', 'Class')}${t('type', 'Type')}${n('tons', 'Tons')}${n('tl', 'TL')}</div>
       <p class="small">Location: <b>${loc ? esc(loc.name) + ' (' + esc(loc.hex) + ')' : s.location?.hex ? esc(s.location.hex) + ' (no system recorded' + (s.location.hex.includes(',') ? ', outside the mapped sector' : '') + ')' : 'not set'}${s.location?.body ? ' · at ' + esc(s.location.body) : ''}</b> <a href="#map">set on the map</a></p>
       ${SX.jumpStateHTML(s)}
+      ${P.certHTML(s)}
     </section>
 
     <section class="card">
@@ -144,13 +148,14 @@ function sheet(s) {
     <section class="card">
       <h3>Finances <span class="hint">Monthly costs ${cr(monthly(s.finance))}${SX.piracyMarkup(s) ? ` · maintenance here +${SX.piracyMarkup(s)}% (piracy): ${cr((+s.finance?.maintenance || 0) * (1 + SX.piracyMarkup(s) / 100))}` : ''}${o.transponder && s.finance?.mortgage ? ' · the mortgage goes into escrow' : ''}</span></h3>
       <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
-      <div class="row wrap"><button data-act="paymonth">Pay one month (${cr(monthly(s.finance))})</button>
+      <div class="row wrap"><button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s))}${B.loansMonthly(s) ? ', loans included' : ''})</button>
         <input id="led-desc" placeholder="Ledger entry" aria-label="Ledger description"><input id="led-amt" type="number" inputmode="numeric" placeholder="+/- Cr" class="short" aria-label="Amount"><button data-act="ledger">Add entry</button></div>
       <table class="stack"><thead><tr><th>When</th><th>Entry</th><th>Amount</th></tr></thead><tbody>
       ${(s.ledger || []).slice(-12).reverse().map(l => `<tr><td>${esc(new Date(l.at).toLocaleDateString())}</td><td>${esc(l.desc)}</td><td class="${l.amount < 0 ? 'neg' : 'pos'}">${cr(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No entries yet.</td></tr>'}
       </tbody></table>
     </section>
     ${SX.transponderHTML(s)}
+    ${B.shipCardHTML(s)}
     <section class="card"><h3>Notes</h3><textarea id="s-notes" data-k="notes" rows="4" aria-label="Ship notes">${esc(s.notes)}</textarea></section>
     <div class="row end"><button class="danger ghost" data-act="delete">Delete ship</button></div>
   </article>`;
@@ -158,7 +163,7 @@ function sheet(s) {
 const getv = (o, k) => k.split('.').reduce((x, p) => (x == null ? '' : x[p]), o) ?? '';
 
 export function addLedger(s, desc, amount) {
-  s.ledger = s.ledger || []; s.ledger.push({ at: Date.now(), desc, amount: Math.round(amount) });
+  s.ledger = s.ledger || []; s.ledger.push({ at: Date.now(), t: now(), desc, amount: Math.round(amount) });
   s.finance = s.finance || {}; s.finance.funds = Math.round((+s.finance.funds || 0) + amount);
 }
 
@@ -175,6 +180,11 @@ export function bind(root, rerender) {
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
+    if (s && (e.target.dataset.bzk || e.target.dataset.share != null)) {
+      const r = B.shipChange(e.target, s);
+      if (r && typeof r === 'object') { const w = store.get('systems', r.hex); if (!B.money(s, w, -r.cost, r.desc, addLedger)) { toast(`Not enough funds for ${r.desc} (${cr(r.cost)})`); } else r.then(); }
+      save(s, 0); rerender(); return;
+    }
     if (s && /^weapons\.\d+\.name$/.test(e.target.dataset.k || '')) {
       const w = s.weapons[+e.target.dataset.k.split('.')[1]]; const d = SHIP_WEAPONS.find(x => x.name === w.name);
       if (d) { w.damage = d.damage; w.dm = d.dm; w.range = d.range; save(s, 0); }
@@ -188,6 +198,8 @@ export function bind(root, rerender) {
     if (act === 'new') { const x = save(BLANK(), 0); current = x.id; rerender(); return; }
     if (!s) return;
     if (b.dataset.sx) { await SX.action(b, s, save, rerender, wind); return; }
+    if (b.dataset.px) { await P.shipAction(b, s, save, rerender, addLedger); return; }
+    if (b.dataset.bz) { await B.shipAction(b, s, save, rerender, addLedger); return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }
     if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; rerender(); } return; }
@@ -197,7 +209,7 @@ export function bind(root, rerender) {
     if (b.dataset.del) { const parts = b.dataset.del.split('.'); const i = +parts.pop(); const arr = parts.reduce((o, k) => o[k], s); arr.splice(i, 1); save(s, 0); rerender(); }
     if (act === 'burnjump') { const f = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1)); s.fuel.cur = Math.max(0, (+s.fuel.cur || 0) - f); save(s, 0); rerender(); }
     if (act === 'refuel') { const need = (+s.fuel.max || 0) - (+s.fuel.cur || 0); const mk = SX.corpMarkup(s); s.fuel.cur = s.fuel.max; if (need > 0) addLedger(s, `Refuel ${need} tons (${s.unrefined ? 'unrefined' : 'refined'})${mk ? `, corporate freeport +${mk}%` : ''}`, -need * (s.unrefined ? 100 : 500) * (1 + mk / 100)); save(s, 0); rerender(); }
-    if (act === 'paymonth') { if (opts().transponder) SX.payMonth(s, monthly(s.finance), addLedger); else { const pm = SX.piracyMarkup(s); addLedger(s, `Monthly costs${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
+    if (act === 'paymonth') { for (const l of s.finance?.loans || []) if ((l.paid || 0) < l.months) { addLedger(s, `Loan payment (${l.lender})`, -B.loanPayment(l)); l.paid = (l.paid || 0) + 1; } if (s.finance?.loans) s.finance.loans = s.finance.loans.filter(l => l.paid < l.months); if (opts().transponder) SX.payMonth(s, monthly(s.finance), addLedger); else { const pm = SX.piracyMarkup(s); addLedger(s, `Monthly costs${pm ? `, maintenance +${pm}% piracy` : ''}`, -(monthly(s.finance) + (+s.finance?.maintenance || 0) * pm / 100)); } save(s, 0); rerender(); }
     if (act === 'ledger') { const d = $('#led-desc', root).value || 'Entry', a = +$('#led-amt', root).value || 0; if (a) { addLedger(s, d, a); save(s, 0); rerender(); } }
     if (b.dataset.roll) shipRoll(s, b.dataset.roll);
     if (b.dataset.fire) {

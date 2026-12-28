@@ -1,0 +1,163 @@
+<!DOCTYPE html><html><body><pre id=o>running</pre>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for trade economics (app/docs/03-sector-map-trade.md, "Trade economics"; spec 11 §12.7)
+import * as store from '../js/store.js';
+import * as E from '../js/econ.js';
+import * as R from '../js/econ-rules.js';
+import * as TO from '../js/tradeopts.js';
+import * as T from '../js/trade.js';
+import * as B from '../js/biz.js';
+import * as EU from '../js/econ-ui.js';
+import { routeInfo } from '../js/routes.js';
+import { parseUWP, GOODS } from '../js/rules.js';
+import { hexDist } from '../js/map.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const near = (name, a, b, tol = 1e-6) => ok(name, Math.abs(a - b) <= tol, `got ${a} want ${b}`);
+try {
+  await store.init({ local: true });
+  const sys = (id, uwp, extra = {}) => ({ id, hex: id, name: 'W' + id, uwp, ...extra });
+  store.put('meta', { id: 'travel', year: 1105, day: 10, hour: 0 }, 0);
+
+  // 1. Core preset: Trade view figures identical to the Core formulas
+  TO.setTradeOpts(TO.ECON_PRESETS.core.set);
+  eq('1 preset reads back core', TO.presetOf(), 'core');
+  const ag = sys('0101', 'A867974-C'), g0 = GOODS.find(g => g.d === 11);
+  const coreBuy = 0 + 0 - 0 - 2; // negotiator none selected yet → broker 0, supplier 2
+  ok('1 buyMod has no friction with core', T.buyMod(g0, ['Hi'], ag) === T.buyMod(g0, ['Hi'], null));
+  eq('1 friction DM 0 with friction off', E.frictionDM(E.friction(ag).score, { ...TO.tradeOpts(), frictionBaseline: 2 }) <= 0, true);
+
+  // 2. WTN against Far Trader (pop digit, TL, port class)
+  const W = (pop, tl, port) => E.wtn(parseUWP(`${port}000${pop.toString(16).toUpperCase()}00-${tl.toString(16).toUpperCase()}`)).wtn;
+  eq('2 Zeycude 6/9/III', W(6, 9, 'C'), 4.0); eq('2 Reno 7/9/III', W(7, 9, 'C'), 4.5); eq('2 Chronor 9/10/V', W(9, 10, 'A'), 5.5);
+  eq('2 Rasatt 4/7/0', W(4, 7, 'X'), 0.0); eq('2 Plaven 3/5/I', W(3, 5, 'E'), 1.5); eq('2 Frond 3/9/I', W(3, 9, 'E'), 2.5);
+
+  // 3. BTN: symmetric, capped, steps at distance band edges
+  const a = sys('0101', 'A867974-C', { allegiance: 'ImDd' }), b = sys('0103', 'C544322-8', { allegiance: 'ImDd' });
+  const ab = E.btn(a, b, 2), ba = E.btn(b, a, 2);
+  eq('3 symmetric', ab.btn, ba.btn); ok('3 capped at smaller WTN + 5', ab.btn <= Math.min(ab.wa, ab.wb) + 5);
+  const steps = [1, 2, 3, 5, 6, 9, 10, 19, 20, 29, 30, 59, 60].map(pc => E.distMod(pc));
+  ok('3 distance modifier never falls', steps.every((x, i) => !i || x >= steps[i - 1]), JSON.stringify(steps));
+  ok('3 BTN drops 0.5 at a band edge', [2, 3, 6, 10, 20, 30, 60].some(pc => Math.abs(E.btn(a, b, pc - 1).raw - E.btn(a, b, pc).raw - 0.5) < 1e-9));
+
+  // 4. Routes never cross a gap over routeJump; path ends on the two worlds
+  const worlds = [sys('0101', 'A867974-C'), sys('0102', 'B564779-9'), sys('0104', 'A788A99-D'), sys('0108', 'A9A6A86-E'), sys('0201', 'C544322-8'), sys('0303', 'B300543-B')];
+  const rs = E.buildRoutes(worlds, { jump: 2, range: 6, dist: hexDist });
+  ok('4 some routes built', rs.length > 0);
+  for (const r of rs) {
+    ok(`4 ${r.a}-${r.b} path ends`, r.path[0] === r.a && r.path.at(-1) === r.b || r.path[0] === r.b && r.path.at(-1) === r.a, JSON.stringify(r.path));
+    ok(`4 ${r.a}-${r.b} no gap over 2 (3 only on Feeder+ jump-3 routes)`, r.path.every((h, i) => !i || hexDist(r.path[i - 1], h) <= (r.jump3 && r.btn >= 9 ? 3 : 2)), JSON.stringify(r.path));
+  }
+  ok('4 0108 isolated (gap of 4)', !rs.some(r => r.a === '0108' || r.b === '0108'));
+
+  // 2b. Far Trader's District 268 table (FT p.131): population rating, TL, port class → WTN
+  const PC = { V: 'A', IV: 'B', III: 'C', II: 'D', I: 'E', '0': 'X' };
+  const D268 = [['0931',4,9,'IV',3.5],['0938',3,9,'II',2.5],['0940',6,6,'II',3.5],['1031',5,5,'I',2.5],['1037',5,9,'III',3.5],['1040',7,9,'III',4.5],['1131',6,5,'I',2.5],['1132',3,9,'II',2.5],['1133',6,9,'III',4.0],['1138',6,9,'IV',4.0],['1232',3,8,'III',2.5],['1233',4,6,'I',2.5],['1237',9,10,'IV',5.5],['1238',8,6,'III',4.5],['1331',6,8,'I',3.0],['1332',0,0,'0',0],['1337',0,8,'I',0],['1339',8,10,'IV',5.0],['1340',6,6,'IV',4.0],['1433',7,6,'I',3.0],['1434',6,7,'III',3.5],['1435',8,9,'IV',5.0],['1436',5,9,'I',3.0],['1531',0,0,'I',0],['1532',4,8,'IV',3.0],['1533',9,9,'II',4.5],['1537',7,9,'IV',4.5],['1631',4,6,'III',3.0],['1632',7,7,'I',3.0],['1634',8,5,'III',4.0],['1635',2,9,'V',3.0],['1637',4,10,'IV',3.5]];
+  for (const [h, pr, tl, pc, w] of D268) eq(`2b D268 ${h} WTN`, W(pr, tl, PC[pc]), w);
+
+  // 4b. Promote and merge (FT p.18-19)
+  near('4b credits round trip', E.creditsBtn(E.btnCredits(8)), 8, 0);
+  ok('4b credits rise with BTN', E.btnCredits(8.5) > E.btnCredits(8));
+  const ps = (await import('../js/map.js')).parseSector(await (await fetch('data/spinward-marches.tab')).text());
+  const smSys = (ps.systems || ps).map(x => ({ ...x, id: x.id || x.hex }));
+  const sector = E.buildRoutes(smSys, { jump: 2, range: 6, dist: hexDist });
+  ok('4b Spinward Marches loads', smSys.length > 400, smSys.length);
+  const pro = sector.filter(r => r.promoted);
+  for (const r of pro) { ok(`4b promoted ${r.from} had no other route`, !sector.some(x => !x.promoted && x.path.includes(r.from))); ok(`4b promoted ${r.from} adds up to Minor`, r.sum >= E.btnCredits(8)); }
+  { const S = (id, uwp, x = {}) => ({ id, hex: id, name: 'W' + id, uwp, allegiance: 'ImDd', ...x });
+    const mk = wx => [S('0101', 'C555600-8', wx), S('0103', 'C555544-8'), ...['0105', '0204', '0303', '0305'].map(h => S(h, 'B555866-A'))];
+    const pr = E.buildRoutes(mk(), { jump: 2, range: 6, dist: hexDist }).filter(r => r.path.includes('0101'));
+    eq('4b promote: four BTN 7.5 partners through one neighbour give a Minor route', pr.map(r => [r.promoted, r.cls, r.a, r.b]), [[true, 'minor', '0101', '0103']]);
+    eq('4b promote: no single pair reaches 8', E.btn(mk()[0], mk()[2], 4).btn < 8, true);
+    eq('4b promote: removing it by hand sticks', E.buildRoutes(mk({ trade: { routes: { remove: ['0103'] } } }), { jump: 2, range: 6, dist: hexDist }).filter(r => r.path.includes('0101')).length, 0); }
+  const net = E.routeNetwork(sector, smSys);
+  const seg = k => net.segs.get(k);
+  ok('4b D268: Collace-Judice suggests a Feeder merge (FT p.125 map)', seg('1237-1337')?.merge === 'feeder', JSON.stringify(seg('1237-1337')));
+  ok('4b D268: Judice-Mertactor suggests a Feeder merge', seg('1337-1537')?.merge === 'feeder', JSON.stringify(seg('1337-1537')));
+  ok('4b D268: Avastan-Collace suggests a Feeder merge', seg('1037-1237')?.merge === 'feeder');
+  ok('4b suggestions are never above Main and always one size up', [...net.segs.values()].every(g => !g.merge || ({ minor: 1, feeder: 2, main: 3 })[g.merge] > ({ minor: 1, feeder: 2, main: 3 })[g.base]));
+  const acc = smSys.map(x => x.id === '1237' ? { ...x, trade: { routes: { merge: ['1337'] } } } : x);
+  const net2 = E.routeNetwork(sector, acc);
+  eq('4b accepted merge draws one size up', net2.segs.get('1237-1337').cls, 'feeder'); eq('4b accepted merge lifts the hex class', net2.classes.get('1337'), 'feeder');
+  eq('4b unaccepted stays', net.segs.get('1237-1337').cls, 'minor');
+  ok('4b jump-3 only on Feeder+', sector.filter(r => r.jump3).every(r => r.btn >= 9));
+
+  // 5. Friction in 1-6 whatever the UWP; override wins
+  let lo = 9, hi = 0;
+  for (const port of 'ABCDEX') for (let gov = 0; gov < 16; gov++) for (const law of [0, 5, 9, 15]) for (const z of ['', 'A', 'R']) {
+    const f = E.friction(sys('0101', `${port}7777${gov.toString(16).toUpperCase()}${law.toString(16).toUpperCase()}-9`, { zone: z })).calc; lo = Math.min(lo, f); hi = Math.max(hi, f);
+  }
+  ok('5 friction within 1-6', lo >= 1 && hi <= 6, `${lo}-${hi}`);
+  eq('5 override wins', E.friction(sys('0101', 'A867974-C', { trade: { friction: 5 } })).score, 5);
+  eq('5 friction DM baseline', [1, 2, 3, 6].map(f => E.frictionDM(f, { frictionBaseline: 2, frictionScale: 1 })), [-0, -0, -1, -4]);
+
+  // 6. Series: 52 weeks at once = one at a time
+  const avg = { rate: 1000, freight: 200, pax: 9000, paxVol: 10 };
+  const start = E.seriesAt(null, avg, 48, 'k'); const once = E.seriesAt(start, avg, 100, 'k');
+  let st = start; for (let w = 49; w <= 100; w++) st = E.seriesAt(st, avg, w, 'k');
+  ok('6 lazy steps agree', ['rate', 'freight', 'pax', 'paxVol'].every(k => Math.abs(once[k] - st[k]) < 1e-9), JSON.stringify([once, st]));
+  ok('6 rates stay non-negative', once.rate >= 0 && once.freight >= 0);
+
+  // 7. Supply cap: pop/5000 × market access; the rolled tons are capped, not multiplied
+  const pop7 = sys('0101', 'A867700-C', { pbg: '100' }); // 10^7 × 1
+  eq('7 cap', E.supplyCap(pop7), 2000); eq('7 market access doubles the cap', E.supplyCap(pop7, 2), 4000);
+
+  // 8. Trouble: thresholds and tables well formed (backing out is refused in the dialog: the close handler completes the deal)
+  for (const [k, t] of Object.entries(R.SOG_TYPES)) ok(`8 ${k} table has 6 rows`, t.table.length === 6 && t.table.every(r => ['delay', 'loss', 'friction'].includes(r[0])));
+  ok('8 threshold 0-5', [sys('1', 'A867974-C'), sys('2', 'X000000-0', { zone: 'R' })].every(s => { const t = E.troubleThreshold(s).t; return t >= 0 && t <= 5; }));
+  eq('8 corp security lowers the threshold', E.troubleThreshold(sys('3', 'C544322-8'), { security: 1 }).t, E.troubleThreshold(sys('3', 'C544322-8')).t - 1);
+
+  // 10. Exchange and local prices
+  const tl12 = sys('0101', 'A867A00-C'); const base = E.basePci(12);
+  near('10 basePci TL12 is 15,000', base, 15000, 1);
+  near('10 TL12 at its base PCI trades 1:1', E.exchange({ ...tl12, trade: {} }).localPerImp * (E.pci(tl12) / base), 1, 1e-6);
+  eq('10 local prices TL10 ×1', E.localPriceMult(10), 1);
+
+  // 11. Transfers
+  eq('11 BTN 10.5 no fee', E.transferTerms(10.5, 50000, 1).fee, 0);
+  eq('11 BTN 9 1%', E.transferTerms(9, 50000, 1).fee, 0.01);
+  ok('11 BTN 8 no bank', !/bank/i.test(E.transferTerms(8, 50000, 1).kind) || /Chain/.test(E.transferTerms(8, 500000, 1).kind));
+  eq('11 BTN 8 mail under Cr10,000', E.transferTerms(8, 5000, 1).kind, 'Mail');
+
+  // 12. Loading
+  near('12 180 t containers 1 h', E.loadHours(180, 'container'), 1); near('12 30 t breakbulk 1 h', E.loadHours(30, 'breakbulk'), 1);
+  near('12 hazardous ×4/3', E.loadHours(30, 'breakbulk', { hazard: true }), 4 / 3);
+  eq('12 handling minimum Cr500', E.handlingFee(10, 'breakbulk'), 500); eq('12 ro-ro no fee', E.handlingFee(100, 'roro'), 0);
+
+  // Extras: options, presets, freight multipliers, advertising, business
+  eq('x tramp freight = Core rate', E.freightRateMult(0, 1), 1); ok('x booking ahead is cheaper', E.freightRateMult(16, 1) < 1); ok('x express dearer', E.freightRateMult(0, 1, true) > 1);
+  const t0 = { year: 1105, day: 1, hour: 0 }, t3 = { year: 1105, day: 22, hour: 0 };
+  eq('x advert 3 weeks at Cr30', E.advertDM([{ hex: '0101', posted: t0, spend: 30 }], '0101', t3), 3);
+  eq('x advert capped', E.advertDM([{ hex: '0101', posted: t0, spend: 3000 }], '0101', t3), R.ADVERT_CAP);
+  TO.setTradeOpt('frictionBaseline', 0); eq('x number option 0 kept', TO.tradeOpts().frictionBaseline, 0);
+  TO.setTradeOpt('traffic', 'ftAdvanced'); eq('x choice option', TO.tradeOpts().traffic, 'ftAdvanced');
+  TO.setTradeOpt('traffic', 'nonsense'); eq('x bad choice → default', TO.tradeOpts().traffic, 'core');
+  TO.setTradeOpts(TO.ECON_PRESETS.princes.set); eq('x princes preset', TO.presetOf(), 'princes');
+  eq('x hq points', [0, 1, 5].map(E.hqPoints), [0, R.HQ_LEVELS[1][1], R.HQ_LEVELS[5][1]]);
+  ok('x hq cost scales with level', E.hqCost(2, ag, TO.tradeOpts()) > E.hqCost(1, ag, TO.tradeOpts()));
+  ok('x trade table has 10 goods', E.tradeTable(ag).length === 10 && E.tradeTable(ag).every(d => GOODS.some(g => g.d === d)));
+  eq('x trade table stable', E.tradeTable(ag), E.tradeTable(ag));
+  ok('x reaction pct', typeof E.reaction(10, 'moderate').pct === 'number');
+  // money in local currency round-trips through the ledger
+  TO.setTradeOpt('currency', 'local');
+  const ship = { name: 'T', finance: { funds: 1000 }, ledger: [] }; const here = sys('0101', 'A867974-C', { allegiance: 'ZhCo' });
+  eq('x Imperial worlds use Imperial credits', EU.currencyOf(sys('0102', 'A867974-C', { allegiance: 'ImDd' })), null);
+  const cur = EU.currencyOf(here); ok('x currency resolved', !!cur);
+  ok('x short local balance refused', !B.money(ship, here, -100, 'x', () => {}));
+  B.money(ship, here, 200, 'in', () => {}); ok('x local balance credited', (ship.finance.balances?.[cur.key] || 0) > 0);
+  // UI render smoke tests
+  store.put('systems', { ...here, name: 'Here' }, 0); store.put('systems', { ...b, name: 'There' }, 0);
+  const div = document.createElement('div'); T.setHere('0101'); T.render(div); ok('x trade view renders', /Goods|best deals/.test(div.innerHTML));
+  ok('x panel renders', typeof EU.panelHTML(store.get('systems', '0101'), parseUWP(here.uwp)) === 'string');
+  ok('x ship card renders', /Business/.test(B.shipCardHTML({ ...ship, crew: [], cargo: { lots: [] } })));
+  ok('x routeInfo', Array.isArray(routeInfo().routes));
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `econ: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

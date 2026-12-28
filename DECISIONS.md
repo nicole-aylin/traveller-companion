@@ -2,12 +2,13 @@
 
 This file records the choices made when building the World Builder's Handbook (WBH) rules into the system wizard. Page numbers are printed WBH pages unless noted.
 
-Most of the wizard follows the book exactly. The decisions below fall into four groups:
+Most of the wizard follows the book exactly. The decisions below fall into five groups:
 
 1. **Gaps**: the book leaves a value open or says "Referee's choice", and the wizard needs a number.
 2. **Breakdowns at extremes**: a formula works for normal worlds but gives impossible results at the edges.
 3. **Readings of unclear text**: the printed rule is garbled or ambiguous.
 4. **App design**: how the rules are organised and shown.
+5. **Hybrid and realism options**: values borrowed from GURPS First In and from astronomy, or invented to join them to WBH.
 
 Every rule decision from groups 1 to 3 is also marked "interpretation" in the wizard's roll log, so you can see where it was used. The wizard's start page lists the main ones.
 
@@ -277,8 +278,60 @@ Every rule decision from groups 1 to 3 is also marked "interpretation" in the wi
   - an invalid UWP;
   - a temperature of 0 or over 3,000 K.
 
-  Add `?force=1` to the address to build every system around a peculiar star.
+  Add `?force=1` to the address to build every system around a peculiar star. Add `&preset=hybrid` or `&preset=real` to run with the hybrid or realism options (see section 5).
 - **Why:** Random rolls only rarely hit the special-object rules, so they need to be forced to be tested. The last runs (500 ordinary and 240 peculiar systems) had no errors. The only results over 3,000 K were worlds close to extremely bright O and B stars, which is what the rules give.
+
+
+### Name generator
+- **Decision:** the wizard's system-name field, each body name, the map's system name, character, contact and ship names get a name button that suggests six names. The lists are kept in the campaign database (`names` collection), seeded from the referee's files in `campaign/NAMES_*.md` and editable in the app. The default body names (`A I`, `A II a`) stay, and a new draft still opens unnamed. Details: [docs/01-architecture.md](docs/01-architecture.md#names).
+- **Why:**
+  - Naming is the referee's choice, so the app suggests and never fills a name by itself.
+  - The lists are in the database so every device and player shares them, and so they can be edited in play. The artifact can't read the campaign folder, so the files only provide the defaults (`js/names-data.js`, built by `tools/build_names.py`).
+  - Seeding writes only when the server has no document, so a device with an empty offline cache can't wipe lists edited elsewhere.
+  - Ship names are picked by type (merchant, naval, pirate…), not guessed from the ship's class: there are too many classes to match reliably.
+  - Names already used anywhere in the campaign, and names the referee retires, are never suggested. This does in the app what striking out a name does in the files.
+  - Name draws are unseeded and stay out of the roll log, since rerolling names isn't a game roll.
+
+## 5. Hybrid and realism options
+
+These options borrow rules from *GURPS Traveller: First In* (FI, a setting source with a different rules engine) and from published astronomy. They are described in [docs/04-system-generator.md](docs/04-system-generator.md#hybrid-and-realism-options). The campaign uses the Hybrid + realism preset (house rule HR-5). Each decision below is marked "interpretation", "house rule" or "realism" in the log.
+
+### Defaults reproduce the book wizard
+- **Decision:** every option defaults to the WBH rule, and with defaults no step makes an extra random draw or changes the draw order. The new MSPR value is computed from values already rolled.
+- **Why:** sketch systems for map hexes are rebuilt from a seed every time they are shown, so any change to the draws would move their worlds. A one-off check ran 300 seeded systems through the old and new code (full wizard and sketch steps) and found them identical apart from the new `mspr` and `popModel` fields.
+
+### Realistic values (realism)
+- **Decision:** the star mix (`REAL_PRIMARY`, brown dwarfs 250 per 1,000), the gas giant odds (`GIANT_ODDS`), the snow line at 2.7 × √L AU, the 1-in-100 hot Jupiter and the Kopparapu et al. 2014 habitable zone coefficients are approximate published figures, kept in named constants.
+- **Why:** they are meant to be corrected without code changes. The habitable zone coefficients were checked against Kopparapu's own 2014 calculator (`hzcalc.py` on his Penn State page, 1 Earth mass rows), which also uses the 2,600-7,200 K range; at 5,780 K they give the familiar 0.75-1.77 and 0.95-1.67 × √L AU.
+- **Check:** in 5,000 realism systems the primary was M V in 70.5% of non-brown-dwarf systems and G V in 7.5%, and 13.6% of G-star systems had a jovian (targets 67-73%, 5.5-8.5%, 12-18%).
+
+### Habitable zone luminosity and temperature
+- **Decision:** `hzBand` uses the summed luminosity of the group's stars (the HZCO's luminosity, unrounded) and the temperature of the group's brightest star, clamped to 2,600-7,200 K.
+- **Why:** the stored HZCO is rounded to three decimals, which collapses to 0 for brown dwarfs and white dwarfs. The clamp keeps the fit inside the range it was made for; brown dwarfs, white dwarfs and black holes use the clamped value.
+
+### Gas giant quantities and classes (house rule)
+- **Decision:** jovians 1D 1-3 → 1, 4-5 → 2, 6 → 3; ice giants 1D 1-4 → 1, 5-6 → 2; a jovian is GM on 1D 1-3 and GL on 4-6. The WBH DMs become count changes: −1 jovian for 4+ stars, and −1 per dead star taken from the jovians first.
+- **Why:** the observed figures give presence, not counts or sizes. Taking dead-star losses from the largest planets first is a reading of "−1 per dead star".
+
+### MSPR, resources and world types (house rule)
+- **Decision:** MSPR follows FI p.91 with these additions: Atmosphere E counts as thin; mean temperature 304-352 K or 123-222 K is −1, and 353 K+ or under 123 K is −2 (the `gasMix` band edges standing in for FI's Very Hot, Very Cold, Frozen and Uninhabitable); unusual atmospheres that may have livable bands or layers (ellipsoid, layered, panthalassic, variable pressure, variable composition) are worked out as breathable, then −2. The WBH Resource rating maps to FI's resource modifier as 2-3 −2, 4-5 −1, 6-8 0, 9-10 +1, 11-12 +2. The FI world type is worked backwards from the WBH codes, with `Barren` for a watered, lifeless world FI has no name for.
+- **Why:** FI derives these from its own world-building, which the WBH codes don't map onto exactly.
+
+### TL floor warning with the book options
+- **Decision:** the combined First In and WBH floor is used whenever `popModel` is `mspr` or `tlFloor` is `raise`. With both at their defaults, the step keeps the old WBH-only warning.
+- **Why:** WBH populations often exceed MSPR, so the First In floor would add warnings to systems built with the book rules alone.
+
+### Mainworld by population
+- **Decision:** the bodies that lose keep their rolled populations for step 9 (as FI does), still limited by the WBH limit and the First In cap, and still needing the mainworld's TL to be settled. The option is off in both presets and does nothing when the hex keeps its published UWP.
+- **Why:** it can move the mainworld after the physical step, which is surprising, so it stays a choice. Keeping the WBH limit stops a kept population from exceeding what WBH allows the system's other worlds.
+
+### Secondary cap at low TL
+- **Decision:** with `secondaryCap` on, no other world is settled when the mainworld is TL 6 or lower.
+- **Why:** FI gives this as an optional rule; applying it whenever the cap is on keeps the cap formula (which goes negative below TL 7) meaningful.
+
+### F-star multiplicity
+- **Decision:** `fMultDM: real` drops the DM+1 for F-type primaries on the companion and secondary presence rolls; hotter stars keep it.
+- **Why:** WBH gives about 73% of F primaries a companion; the observed figure is about 50%, which the roll without the DM gives (about 52%). M, G and K rates already match.
 
 
 ---

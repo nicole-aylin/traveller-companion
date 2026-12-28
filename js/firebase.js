@@ -88,6 +88,8 @@ export async function connect() {
     doc: path => ({
       set: v => Fs.setDoc(ref(path), pack(v)),
       delete: () => Fs.deleteDoc(ref(path)),
+      // write only if the server has no such document (needs a connection)
+      createIfMissing: v => Fs.runTransaction(fs, async t => { const s = await t.get(ref(path)); if (s.exists()) return false; t.set(ref(path), pack(v)); return true; }),
     }),
   };
 }

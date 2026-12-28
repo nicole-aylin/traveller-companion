@@ -235,6 +235,8 @@ export async function jumpDialog(ship, { from = null } = {}) {
 export function arrive(ship, sys) {
   const o = opts(); const port = parseUWP(sys?.uwp)?.port;
   ship.daysInSpace = 0;
+  // port time (spec 11 §12.4): days in port, trouble delays and revenue since arrival
+  ship.finance = ship.finance || {}; ship.finance.inPort = { hex: sys.id, since: now(), delayWeeks: 0, loadHours: 0, ledgerFrom: (ship.ledger || []).length };
   if (o.transponder) {
     transponderLog(ship, sys.id, 'in');
     const f = ship.finance || {};

@@ -31,7 +31,7 @@ Each view module exposes two functions:
 
 ## Storage and sync
 
-There are six collections, each holding one document per item, keyed by `id`:
+The main collections each hold one document per item, keyed by `id`:
 
 | Collection | Holds |
 |---|---|
@@ -40,7 +40,9 @@ There are six collections, each holding one document per item, keyed by `id`:
 | `systems` | One record per occupied hex (the id is the 4-digit hex, e.g. `0304`) |
 | `drafts` | Wizard drafts in progress (one per hex) |
 | `markets` | Rolled market results per world (id = hex) |
-| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method) |
+| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`) |
+| `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
+| `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
 
 **Back ends** (chosen in this order):
 
@@ -104,6 +106,15 @@ The current score of a characteristic is `max(0, score − damage)`. All rolls u
 ```
 `pbg` is Population multiplier, Planetoid belts, Gas giants (one digit each). `stars` is a TravellerMap-style stellar string.
 
+### Route (`routes`)
+```
+{ id: 'rt-xboat-1910-2109', a: '1910', b: '2109',   // the end with the lower absolute column, then row, first
+  aOff: [0, 0], bOff: [0, 0],                       // sector offsets [x, y] (TravellerMap convention)
+  type: 'xboat' | 'trade' | 'other', allegiance,     // allegiance only when imported with one
+  source: 'import' | 'manual' | 'generated', note }
+```
+The id is `rt-<type>-<a>-<b>`, where an end outside the sector is written `<hex>_<x>.<y>`. See [03 Xboat and other routes](03-sector-map-trade.md#xboat-and-other-routes). The backup includes the collection; `firestore.rules` needs no change.
+
 ### WBH system object (`systems[].wbh`, `drafts[].sys`)
 This is the complete output of the wizard. It is described step by step in [04-system-generator.md](04-system-generator.md). The parts the travel and map features read are:
 
@@ -125,6 +136,22 @@ phys:         { diameter (km), density, gravity (G), mass (⊕), atm, hyd, hydPc
 sys.main:     { world: <world id>, moon: <moon index or null> }
 sys.social:   { port, pop, gov, law, tl, uwp, codes, bases, p (population multiplier), pcr, culture }
 ```
+
+Fields added by the hybrid and realism options ([04-system-generator.md](04-system-generator.md#hybrid-and-realism-options)). Each is absent until its step runs, so older saved systems still load:
+
+| Field | Step | Type |
+|---|---|---|
+| `drafts[].opts.starMix`, `bdPrimaries`, `fMultDM`, `giants`, `giantPlacement`, `hzModel`, `fiType`, `popModel`, `mainworldBy`, `tlFloor`, `secondaryCap`, `preset` | draft | string or boolean (`preset`: `wbh`, `hybrid`, `real` or `custom`) |
+| `meta/wizard.preset` | start page | the preset for new drafts |
+| `sys.counts.ggClass` | 3 | `{ jovian, ice }` (realistic giants only) |
+| `slot.ggClass`, `slot.hotJupiter` | 4 | `'jovian'`, `'ice'`; boolean |
+| `sys.snowLine` | 4 | `{ <group label>: AU }` (snow-line placement only) |
+| `phys.mspr` | 7 | integer 0-9 for terrestrial bodies, `null` for gas giants and belts (always computed) |
+| `phys.fiType` | 7 | First In world type (when `fiType` is on) |
+| `social.popModel` | 8 | `'wbh'` or `'mspr'` |
+| `social.tlFloor` | 8 | `{ fi, wbh, raisedFrom }` (when MSPR population or the TL raise is on) |
+| `sys.fiPops` | 8 | `{ "<world id>|<moon index>": pop }` (mainworld by population) |
+| `obj.social.cap` | 9 | integer (First In cap) |
 
 ### Companion rule fields
 
@@ -187,6 +214,208 @@ Ordinary rolls use the platform random generator (`Math.random`). Anything that 
 | Terrain, warp, moisture and cloud noise | world-map seed + `:elev`, `:warp`, `:moist`, `:cloud` |
 | Cities | world-map seed + `:cities` |
 
+## Names
+
+The app suggests names for **star systems** (and the bodies in them), **NPCs** (characters and contacts) and **ships**, from the referee's lists. No rulebook gives name tables for the Third Imperium, so every weight and chance here is marked **house**.
+
+### Source lists
+
+| Kind | Campaign file | What the app takes from it |
+|---|---|---|
+| System | [`campaign/NAMES_STAR_SYSTEMS.md`](../../campaign/NAMES_STAR_SYSTEMS.md) | 150 names in 7 categories; the builder's roots, suffixes and modifiers |
+| NPC | [`campaign/NAMES_NPCS.md`](../../campaign/NAMES_NPCS.md) | 23 cultural groups (male, female, surnames each); gender-neutral first names; spacer nicknames |
+| Ship | [`campaign/NAMES_SHIPS.md`](../../campaign/NAMES_SHIPS.md) | Ready-made names in 7 owner groups (pirates split three ways); the four d66 tables; the registry prefixes |
+
+The sample lines in the files (the "Quick mix-and-match samples", the builder examples) are illustrations and are not loaded.
+
+### Where the lists live
+
+The lists the app uses are in the campaign database, in the **`names`** collection, one document per kind:
+
+```
+names/system: { id: 'system', categories: [ { key, label, names: [...] } ],   // 7 categories
+                roots: [...], suffixes: [...], modifiers: ['New ___', '___ Prime', ...] }
+names/npc:    { id: 'npc', cultures: [ { key, label, male: [...], female: [...], surnames: [...] } ],  // 23
+                neutral: [...], nicknames: [...] }
+names/ship:   { id: 'ship', lists: { merchant, corporate, scout, naval, yacht, pirateFearsome,
+                pirateMocking, transponder, religious }, tables: { adjective, noun, possessive, ofThe } }
+```
+
+- With Firebase they are at `campaigns/<CAMPAIGN>/names/<kind>`, stored like every other record (`{ json, updated }`). `firestore.rules` needs no change: the campaign rule covers every collection.
+- **Defaults.** `js/names-data.js` (`NAME_DEFAULTS`) holds the same three documents, built from the campaign files by `python app/tools/build_names.py`. Don't edit it by hand. A name struck out in a campaign file (`~~Name~~`) is left out.
+- **Seeding.** Once the `names` collection has loaded, any kind with no document gets the default copied in (`seedDefaults` in `js/names.js`, once per kind per session). It uses `store.seed`, which writes only if the database has no such document. With Firebase that is a transaction against the server, so a new device whose offline cache is still empty can't overwrite lists edited elsewhere. Offline, nothing is written and the defaults are used until a later session.
+- **Reading.** The generators use the database copy. Until it arrives, or if a document is damaged (missing its `categories`, `cultures`, or `lists` and `tables`), they use the defaults.
+- **Editing.** The picker's **Edit lists** panel changes the database copy (see [The name picker](#the-name-picker)). **Reset** puts the defaults back for one kind.
+- The campaign files are now only the source of the defaults. A change to them reaches the app only after `build_names.py` is run and that kind is reset, which loses edits made in the app.
+- `tables` entries are in d66 order: index `(tens − 1) × 6 + (units − 1)`, exactly 36 each.
+- The backup (Settings) includes the `names` collection.
+
+### Names in use
+
+A suggested name must not belong to anything already in the campaign. The **used set** is built fresh each time the picker opens, case-insensitive, from:
+
+| Kind | Names in the used set |
+|---|---|
+| System | every `systems[].name`; every world and moon name in every `systems[].wbh` and every draft's `sys` |
+| NPC | every `chars[].name`; every `chars[].contacts[].name` |
+| Ship | every `ships[].name` |
+| All | `meta/names.retired` |
+
+For NPCs a name counts as used if its full form matches. A first name or surname on its own does not: two NPCs can share a surname. **House.**
+
+**Retired names.** The picker has a "Never suggest" action on each suggestion. It adds the name to `meta/names.retired`. This is how the referee strikes a name out from inside the app. It doesn't change the campaign files. The retired list can be viewed and cleared in the same picker (under **Options**).
+
+### Generators
+
+All three use `Math.random`, not a seed: a name is a suggestion the user takes or rerolls, and nothing has to look the same on reopening. Name draws are **not** added to the roll log, because rerolling would flood it. **House.**
+
+Every generator returns `{ text, kind, source }`, where `source` says how the name was made (`list:classical`, `builder`, `npc:anglo+korean`, `ship:table 23+42` and so on). The picker shows the source in small text.
+
+**Drawing without repeats.** A generator draws up to 50 times until it gets a name that isn't in the used set and isn't already on screen. If every try fails, it falls back as each kind describes below. It never returns an empty name and never loops forever.
+
+#### Star system names
+
+Options (`prefs.system`):
+
+| Option | Values | Default |
+|---|---|---|
+| `categories` | any subset of the 7 list categories | all |
+| `builder` | chance from 0 to 1 that a name is built instead of drawn from a list | 0.25 (house) |
+| `fit` | on / off: weight categories by the system's data | on |
+
+**List draw.** Pick a category, then a name from it uniformly. Without `fit`, each chosen category is weighted by its length, so every name is equally likely.
+
+**Fit to the system (house).** With `fit` on and system data available (from the draft, or from the hex record), multiply the category weights:
+
+| Condition | Multiply |
+|---|---|
+| Mainworld Population 0 | catalogue ×4, every other category ×0.5 |
+| Population 1-5 | explorer ×2, descriptive ×2 |
+| Population 9+ | classical ×2, colonial ×2, catalogue ×0 |
+| Government D (religious dictatorship) | virtue ×4 |
+| Zone A or R | descriptive ×2 |
+
+Before the mainworld has a UWP (wizard steps 1-7), there's nothing to fit, so the weights stay plain. The multipliers combine. A category the user hasn't ticked stays at 0. If every weight comes out 0, drop `fit` for this draw.
+
+**Builder.** Root + suffix (uniform), then a modifier with chance 0.3 (house), else none. When the root ends in the vowel the suffix starts with, one is dropped (`Dra` + `-ara` → `Drara`). A modifier's `___` is replaced by the built name, so `___'s World` gives `Talion's World`.
+
+**Fallback.** When the list draws all fail, use the builder. When the builder fails 50 times, add a Roman numeral (II, III…) to the last name built.
+
+#### Body names (the wizard)
+
+The wizard names bodies by group and orbit (`A I`, `A II`, moons `A II a`). The generator doesn't change that default. It adds two things:
+
+- A name button on each body's name field in the bodies table. It draws a system name, with `fit` judged on that body's own UWP when it has one.
+- On the mainworld step and the review, **Mainworld takes the system name**. With the system name set, this renames the mainworld to match, which is how Traveller systems are usually listed. It is offered, not automatic, because some systems should keep a different mainworld name.
+
+#### NPC names
+
+Options (`prefs.npc`):
+
+| Option | Values | Default |
+|---|---|---|
+| `gender` | any, male, female, neutral | any |
+| `mix` | `mixed`, `matched` | mixed |
+| `cultures` | any subset of the 23 groups | all |
+| `double` | chance of a double-barrelled surname | 0.1 (house) |
+| `nickname` | chance of adding a spacer nickname | 0 (house; the contacts picker uses 0.15) |
+
+Steps:
+
+1. **First name.**
+   - `male` or `female`: pick a culture from `cultures` uniformly, then a name from its list.
+   - `neutral`: pick from `neutral`.
+   - `any`: male 45%, female 45%, neutral 10% (house), then as above.
+2. **Surname.**
+   - `matched`: from the first name's culture. A neutral first name has none, so pick a culture from `cultures`.
+   - `mixed`: from a culture picked again, independently.
+3. **Double-barrelled** with chance `double`: add a second surname from another culture, joined with a hyphen (`Haraldsen-Wu`). Skip it if the first surname already has a hyphen or a space (`Walker-Rangi`, `van der Berg`).
+4. **Nickname** with chance `nickname`: put a nickname from `nicknames` in quotes between the names (`Dmitri "Sparks" Bautista`).
+
+The result's `source` names the cultures used (`npc:anglo+korean`), so the referee can see the mix. The name is stored as plain text: the character record has no gender or culture field, and the generator adds none.
+
+**Fallback.** After 50 used draws, double-barrel the surname whatever `double` says, for up to 100 more draws. If those fail too, add a Roman numeral. A name with a nickname also counts as used if its plain form (without the nickname) is.
+
+#### Ship names
+
+Options (`prefs.ship`):
+
+| Option | Values | Default |
+|---|---|---|
+| `type` | `any`, `merchant`, `corporate`, `scout`, `naval`, `yacht`, `pirate`, `religious` | any |
+| `tables` | chance from 0 to 1 that a name comes from the d66 tables instead of a list | 0.3 (house) |
+
+**Type.** The user picks the type in the picker, from a row of chips at the top: Any, Merchant, Corporate, Scout, Naval, Yacht, Pirate, Religious. The app doesn't guess it from the ship's class, because classes are too many and too varied to match reliably. The last type picked is saved in `prefs.ship.type`, so it stays selected the next time the picker opens. Changing the chip redraws the six suggestions at once.
+
+| Type | Lists drawn from |
+|---|---|
+| Merchant | merchant (free traders and merchants) |
+| Corporate | corporate (liners and line ships) |
+| Scout | scout |
+| Naval | naval |
+| Yacht | yacht |
+| Pirate | fearsome 50%, mocking 30%, transponder 20% (house) |
+| Religious | religious |
+| Any | merchant 30%, scout 15%, corporate 15%, naval 10%, yacht 10%, religious 10%, pirate 10% (house) |
+
+**Tables.** Roll d66 on each table needed, by pattern (house weights):
+
+| Pattern | Weight | Example |
+|---|---|---|
+| Adjective + Noun | 50% | *Restless Heron* |
+| Possessive + Noun | 30% | *Widow's Lantern* |
+| Noun + "of the ___" | 15% | *Lantern of the Rim* |
+| Adjective + Noun + "of the ___" | 5% | *Copper Dragon of the Rim* |
+
+The table rolls are shown in the source line (`ship:table 23+42`).
+
+**Prefix.** The picker shows a suggested prefix next to each name by type: INS for Naval, ISS for Scout, PS for Yacht, IMS for Merchant, Corporate and Religious, none for Pirate. With Any, the prefix follows the list the name came from. It isn't added to the name. The ship record has no prefix field, and adding the prefix to the name would break matching with the used set.
+
+**Fallback.** When list draws fail, use the tables. When the tables fail 50 times, add a Roman numeral, as for systems.
+
+### The name picker
+
+One component, used by every name field below.
+
+- **The name button** is a die icon just right of the field: 44 px touch target, `aria-label="Suggest a name"` (`nameBtn(kind, fieldId, ctx)` in `js/names-ui.js`; one document-level click handler opens the picker).
+- Tapping it opens a dialog (a bottom sheet on phones) with **six suggestions**. Each row shows the name, its source in small muted text and, for ships, the suggested prefix. For ships, a row of type chips sits above the suggestions; for NPCs, gender chips (Any, Male, Female, Neutral).
+- Tapping a suggestion **puts it in the field** and closes the picker. The picker fires the field's `input` and `change` events, so the field saves as it would after typing. The picker never changes a field that the user hasn't tapped a suggestion for.
+- **Reroll** replaces the six. The ones replaced count as "on screen" only for that draw, so the next six differ from the last.
+- **Never suggest** (a small ✕ on each row) retires the name and draws a replacement in that row.
+- **Options** opens the options for that kind (the tables above) and the retired list. Option changes save to `meta/names.prefs` and redraw the suggestions.
+- **Edit lists** opens the list editor: pick any list of that kind, edit it one name per line, then **Save list**. Blank lines and repeats are dropped; a list can't be saved empty, and a d66 table needs exactly 36 lines. **Reset all … lists to the defaults** (after a confirmation) puts back `NAME_DEFAULTS` for that kind. New categories or cultures can't be added here: add them to the campaign file, run `build_names.py` and reset.
+- The picker works offline and doesn't need Ask Claude.
+
+### Where the button appears
+
+| Screen | Field | Kind | Context passed |
+|---|---|---|---|
+| WBH wizard: the draft header (every step) | `wz-name` (system name) | system | the draft's `sys` (mainworld UWP from step 8 on, zone) |
+| WBH wizard: bodies table (sizes step) | each `wd<i>-name` | system | that body's social UWP when it has one |
+| WBH wizard: mainworld step (once rolled) and review | "Mainworld takes the system name" button | (none) | the system name |
+| Map: system panel | `sys-name` | system | the hex record (UWP, zone) |
+| Crew: character sheet | character name | NPC | none |
+| Crew: contacts (Companion option `contacts`) | each contact name | NPC | nickname chance 0.15 |
+| Ship sheet | ship name | ship | none (the type is picked in the picker) |
+| Map: quick roll and blank system | (none) | (none) | unchanged; these still default to `World <hex>` and `Unnamed` |
+
+The **wizard** is the main place. A new draft opens with its name field empty and the name button beside it. Saving with an empty name keeps today's fallback (`summarise()` → mainworld name → `Unnamed`), so the generator never names a system the user didn't choose.
+
+The **Dice** dialog has **NPC name**, **Ship name** and **System name** buttons. They open the picker with a kind switch at the top, for naming an NPC or a passing ship during play without making a record. Its suggestions are copied to the clipboard on tap instead of filling a field.
+
+### Name records
+
+The lists are in `names/<kind>` ([above](#where-the-lists-live)). The options and retired names are in:
+
+```
+meta/names: { retired: [ string ],
+              prefs: { system: { categories, builder, fit },
+                       npc:    { gender, mix, cultures, double, nickname },
+                       ship:   { type, tables } } }
+```
+
+`meta/names` is missing until the picker is first used; missing options take the defaults above. It syncs like the other `meta` singletons.
+
 ## Ask Claude
 
 Some screens (character and wizard) have "Ask Claude" buttons. These send a prompt built from the record to the artifact's language-model capability and stream back plain text. It is shown as paragraphs and bullets and never interpreted as HTML. The buttons are hidden when the capability isn't available.
@@ -204,6 +433,121 @@ The system map SVG and the world map PNG and SVG are saved with `saveFile(filena
 - Light and dark themes follow the system (CSS `light-dark()`).
 - Every roll shows its dice, modifiers and result, and is added to the roll log (last 60 rolls, kept in `localStorage`).
 - Money is shown as `Cr1,234`, with a true minus sign for negatives.
+
+## Starports rule options
+
+Section numbers refer to the starports sections of [03](03-sector-map-trade.md#starports-rules-system-panel) (§1, §2, §5) and [02](02-crew-ship-dice.md#starports-rules-ship-and-crew) (§3, §4).
+
+The switches are in `meta/trade` (`tradeOpts()` and `setTradeOpt()` in `ports.js`), shown as the **Starports** group of the Campaign settings sheet. Spec 11 added its own options to the same singleton.
+
+| Option | Default | Effect |
+|---|---|---|
+| `economy` | on | The World Trade Number line in the port card (trade economics §1). Display only |
+| `portSize` | on | Port size after the starport code (`B-6`), and the port size and traffic card (§1, §2). Display only |
+| `certification` | off | Certificate line on the ship sheet, Recertify, Spot inspection and arrival warnings (§3) |
+| `detention` | off | The Arrest and detention tool on the Wanted card (§4). Needs the Companion `law` option |
+| `imperialRelation` | on | The relation menu and its summary in the system panel (§5). Display only |
+
+### Starports rule fields
+
+All new fields are optional, so old saved data loads unchanged.
+
+| Field | Record | Type | § |
+|---|---|---|---|
+| `meta/trade.economy`, `.portSize`, `.certification`, `.detention`, `.imperialRelation` | meta | boolean | options |
+| `xboat` | system | `'yes'` or `'no'`; absent means derived from the routes. An old `true` reads as `'yes'` ([03 The Xboat flag](03-sector-map-trade.md#the-xboat-flag)) | 1.1 |
+| `portTraffic` | system | `{ sysFreight, transFreight, sysPax, transPax, highport, locals, localShare }` (yearly figures; each optional) | 1.2, 2 |
+| `relation` | system | `'imperial' \| 'friendly' \| 'neutral' \| 'opposed' \| 'war'` | 5 |
+| `cert` | ship | `{ at, until }` (campaign stamps) | 3 |
+| `carriedTons` | ship | number | 3 |
+| `wanted[].reported` | character | boolean | 4.4 |
+
+## Trade economics rule options
+
+Section numbers refer to the trade economics section of [03](03-sector-map-trade.md#trade-economics-far-trader-and-suns-of-gold). The switches share `meta/trade` with the Starports options (`tradeOpts()`, `setTradeOpt()` and `setTradeOpts()` in `js/tradeopts.js`, re-exported by `ports.js`) and show as the **Trade rules** group of the Campaign settings sheet, with a preset menu. Typed options are numbers or choices; `setTradeOpt` clamps or falls back to the default. The **business** collection holds one record per world with a headquarters, keyed by hex.
+
+#### 12.1 Rule options
+
+A new meta singleton `meta/trade` holds the switches. It sits beside `meta/companion` ([10](01-architecture.md#rule-options)), in the same settings sheet under "Trade rules".
+
+| Option | Values | Default | Effect |
+|---|---|---|---|
+| `economy` | on, off | on | Shows WTN, GWP and traffic class (§1). Display only |
+| `routes` | on, off | off | Computes BTN and routes, and adds the map layer (§2) |
+| `routeJump` | 1-6 | 2 | Jump length for route paths (§2.1) |
+| `routeJump3` | on, off | on | Jump-3 hops where a Feeder or Main route saves a jump by them (§2.4, FT p.18) |
+| `routeRange` | 1-12 | 6 | Pair search radius in parsecs (§2.4) |
+| `traffic` | `core`, `ftBasic`, `ftAdvanced` | `core` | Freight and passengers (§3) |
+| `friction` | on, off | off | Friction DMs (§4.2) |
+| `frictionBaseline` | 0-3 | 2 | Friction that equals Core (§4.2) |
+| `frictionScale` | 1, 2 | 1 | Friction strength (§4.2) |
+| `trouble` | on, off | off | Trouble checks (§4.3) |
+| `sogMarket` | on, off | off | Best-deals table, supply cap, monthly prices (§5) |
+| `ftSpec` | on, off | off | Far Trader speculative lots (§6) |
+| `business` | on, off | off | HQs, factors, holdings, warehouses (§7) |
+| `businessCost` | number | 10 | Holding cost multiplier (§7.1) |
+| `currency` | `imperial`, `local` | `imperial` | Local credits (§8) |
+| `localPrices` | on, off | off | Local cost of living by TL (§8.2) |
+| `finance` | on, off | off | Bank loans, loan sharks, business organisation (§10) |
+| `stocks` | on, off | off | Corporations and the stock market; needs `finance` (§10.4) |
+| `portOps` | on, off | off | Loading time, port fees, terms of shipping, cargo liability, crew shares, advertising (§11) |
+| `tradeTags` | on, off | off | Trade tags and schemes (§9) |
+
+**Presets** on the sheet:
+
+- **Core:** everything off except `economy`.
+- **Living economy:** `routes`, `ftAdvanced`.
+- **Merchant campaign:** Living economy plus `friction`, `trouble`, `sogMarket`, `tradeTags`, `portOps`.
+- **Merchant princes:** all on except `localPrices`, with `currency: local` offered but not set.
+
+#### 12.2 Data
+
+| Where | New fields | Rolled or derived |
+|---|---|---|
+| `systems[].trade` | `friction` (override), `troubleType` (override), `table` (10 good ids), `tags` ([key]), `slots` ({authority, antagonist, thing, place, complication, regulation}), `routes` (user edits: `add` and `remove` partner hexes, and accepted `merge` segments by the hex at the other end) | Overrides and referee choices only; everything else is derived |
+| `markets[]` | `month` (campaign month index), `series` ({ dest hex: { rate, vol, pRate, pVol, week } }), `rerolls` (count this month), `table` (the two best-deal rolls) | Rolled |
+| `routes` (meta singleton `meta/routes`) | Cached route list, `[ { a, b, btn, pbtn, cls, pc, path: [hex…], added?, jump3?, promoted?, from?, sum? } ]`, plus a hash of the inputs. Segments and merges are worked out from it on load (`routeNetwork` in `econ.js`) | Derived. Rebuilt when any system's UWP, PBG, allegiance, bases, remarks or route edits change, or `routeJump` / `routeRange` / `routeJump3` change |
+| `business` (new collection) | §7.4 | User data |
+| `ships[].finance` | `balances` ({ currency: amount }) when `currency: local`; `inPort` ({ hex, since, delayWeeks, loadHours }); `loans` ([ { lender: 'bank' \| 'short' \| 'shark', principal, rate, months, paid } ]); `transfers` ([ { from, to, amount, fee, arrives } ]) | User data |
+| `ships[]` | `ownHandling` (bool, §11.3); `adverts` ([ { hex, posted, spend } ], §11.7) | User data |
+| `ships[].crew[]` | `share` (fraction of profits, §11.6) | User data |
+| `business[]` | `org` (`sole` \| `partnership` \| `corporation`), `partners` ([charId]), and with `stocks`: `shares`, `price`, `exchange` (hex) | User data |
+| `ships[].cargo.lots[]` | `type` (`core` / `ft`), `risk`, `affinity`, `origin` (origin price, for FT lots), `terms` (`EXW` … `DFD`, §11.4), `packing` (§11.2) | User data |
+
+#### 12.3 Seeding
+
+All seeds follow [01-architecture.md](01-architecture.md#randomness):
+
+| Seeded thing | Seed string |
+|---|---|
+| Route volume roll (§2.2) | `btn:<hexA>:<hexB>:<uwpA>:<uwpB>` (hexes sorted) |
+| A world's trade table (§5.1) | `tradetable:<hex>:<uwp>` |
+| Weekly price series step (§3.2) | `series:<hex>:<dest>:<week index>` |
+| Suggested trade tags (§9) | `tags:<hex>:<uwp>` |
+| Stock exchange level and monthly stock step (§10.4) | `stock:<exchange hex>:<month index>` and `stock:<company id>:<month index>` |
+
+Trouble checks, price rolls, forecasts and lot finding are ordinary rolls. They go in the roll log.
+
+#### 12.4 Time
+
+All of this needs a campaign calendar. `meta/travel` already holds the campaign date ([05](05-travel.md)).
+
+- **Week index** = ⌊days since 001-0000 ÷ 7⌋. **Month index** = ⌊days ÷ 28⌋ (house: the Imperial calendar has no months, and SoG's month is read as four weeks).
+- **Docking time:** a ship's `inPort.since` is set when it arrives (set location or jump). The Trade view shows the weeks in port.
+- **Trouble delays** add to `inPort.delayWeeks`. The Ship screen can charge the pro-rata costs to the ledger with one button.
+- The price series and month-fixed prices step only when the campaign date moves. If nobody advances the date, the market stays frozen, which is a fair result.
+
+#### 12.5 Modules
+
+| File | Contents |
+|---|---|
+| `js/econ-rules.js` (new) | All new constants (`FT_*`, `FRICTION_*`, `TROUBLE_*`, `HQ_LEVELS`, `HOLDINGS`, `GOOD_TYPES`, `GOOD_PACKING`, `TRADE_TAGS`, `BANK_DMS`). Data only, like `rules.js` |
+| `js/econ.js` (new) | Pure functions: `uwtn`, `wtn`, `portMod`, `gwp`, `pci`, `wtcm`, `btn`, `pbtn`, `volume`, `friction`, `troubleThreshold`, `sogType`, `jumpPath`, `buildRoutes`, `exchangeRate`, `transferTerms`, `loadHours`, `portFees`. No DOM, so they're easy to test |
+| `js/trade.js` | Reads `meta/trade`. Routes the market, freight and passenger panels to Core or FT and SoG paths. The buy and sell dialogs gain Friction lines, the trouble roll and the "Friction waived" tick |
+| `js/map.js` | Route layer toggle and drawing |
+| `js/ui.js` or the system panel code | Economy card and trade profile card |
+| `js/ship.js` | Business tab, balances, transfers, loans, crew shares, adverts, in-port costs |
+| `test/econ.html` (new) | Invariants (below) |
 
 ## Companion rule options
 

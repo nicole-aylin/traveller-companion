@@ -8,14 +8,22 @@ import { openSystem } from './sysmap.js';
 import { openWorld } from './wmview.js';
 import { systemModel, travelBodies } from './travel.js';
 import * as MX from './mapx.js';
+import * as P from './ports.js';
+import * as EU from './econ-ui.js';
 import * as SX from './shipx.js';
 import { opts } from './campaign.js';
 import { wantedHexes } from './crewx.js';
+import { nameBtn } from './names-ui.js';
+import * as XB from './xboat.js';
+import * as XU from './xboat-ui.js';
 
 const COLS = 32, ROWS = 40, SUB = 'ABCDEFGHIJKLMNOP';
 let view = 'A';          // subsector letter or 'all'
 let selected = null;     // hex string
 let zoom = 1;
+let linking = null;       // hex at the first end of a hand-made route
+let news = null;          // news tool state { hex, from, to, res }; its path is highlighted
+let proposal = null;      // a generated Xboat network shown before it is kept
 export const selectHex = h => { selected = h; if (h) view = subOf(h); };
 
 export const hexId = (c, r) => String(c).padStart(2, '0') + String(r).padStart(2, '0');
@@ -49,13 +57,16 @@ function svgMap() {
   const here = ship?.location?.hex; const J = +ship?.jump || 0;
   const small = view === 'all';
   const wanted = opts().law ? wantedHexes() : null;
-  let out = '';
+  // Two passes: hex cells (the click targets), then routes, then world symbols that let clicks through
+  let base = '', out = '';
   for (let c = c0; c <= c1; c++) for (let r = r0; r <= r1; r++) {
     const id = hexId(c, r); const [x, y] = center(c, r); const s = store.get('systems', id);
     const inJump = here && J && id !== here && hexDist(id, here) <= J;
-    const cls = ['hex', id === selected ? 'sel' : '', inJump ? 'jump' : '', id === here ? 'here' : ''].join(' ');
-    out += `<g class="${cls}" data-hex="${id}" tabindex="-1"><polygon points="${hexPts(x, y)}"/>`;
-    if (!small) out += `<text class="hexnum" x="${x}" y="${y - H / 2 + 11}">${id}</text>`;
+    const cls = ['hex', id === selected ? 'sel' : '', inJump ? 'jump' : '', id === here ? 'here' : '', id === linking ? 'linking' : ''].join(' ');
+    base += `<g class="${cls}" data-hex="${id}" tabindex="-1"><polygon points="${hexPts(x, y)}"/>`;
+    if (!small) base += `<text class="hexnum" x="${x}" y="${y - H / 2 + 11}">${id}</text>`;
+    base += '</g>';
+    out += '<g class="hexc">';
     if (s) {
       const u = parseUWP(s.uwp) || {};
       const water = u.hyd >= 4; const belt = u.size === 0;
@@ -70,11 +81,14 @@ function svgMap() {
         out += `<text class="wname ${(u.pop >= 9) ? 'hi' : ''}" x="${x}" y="${y + 23}">${esc((s.name || '').slice(0, 14))}</text>`;
       } else out += `<text class="wname tiny" x="${x}" y="${y + 24}">${esc((s.name || '').slice(0, 10))}</text>`;
     }
-    if (wanted?.has(id)) out += `<g class="wanted"><title>Wanted: ${esc(wanted.get(id).map(w => w.who).join(', '))}</title><circle cx="${x - 16}" cy="${y + 14}" r="5"/><text x="${x - 16}" y="${y + 17}">!</text></g>`;
+    if (wanted?.has(id)) out += `<g class="wanted" data-hex="${id}"><title>Wanted: ${esc(wanted.get(id).map(w => w.who).join(', '))}</title><circle cx="${x - 16}" cy="${y + 14}" r="5"/><text x="${x - 16}" y="${y + 17}">!</text></g>`;
     if (id === here) out += `<path class="shipmark" d="M${x + 12} ${y + 6} l10 4 l-10 4 z"/>`;
     out += '</g>';
   }
-  return `<svg class="hexmap ${small ? 'small' : ''}" viewBox="${minx.toFixed(0)} ${miny.toFixed(0)} ${w.toFixed(0)} ${h.toFixed(0)}" style="width:${small ? 100 * zoom * 2.4 : 100 * zoom}%" role="img" aria-label="Sector hex map">${out}</svg>`;
+  const vis = (c, r) => c >= c0 && c <= c1 && r >= r0 && r <= r1;
+  const routes = EU.routeLayer(h => center(...hexCR(h)), h => vis(...hexCR(h))) + (proposal ? XB.layer(center, vis, { routes: store.all('routes').filter(r => r.source !== 'generated'), R }) + XB.layer(center, vis, { routes: proposal.routes, R, extra: ' preview' })
+    : XB.layer(center, vis, { path: news?.res?.connected ? news.res.path : null, R }));
+  return `<svg class="hexmap ${small ? 'small' : ''}" viewBox="${minx.toFixed(0)} ${miny.toFixed(0)} ${w.toFixed(0)} ${h.toFixed(0)}" style="width:${small ? 100 * zoom * 2.4 : 100 * zoom}%" role="img" aria-label="Sector hex map">${base}${routes}<g class="hexcs" pointer-events="none">${out}</g></svg>`;
 }
 
 export function render(root) {
@@ -90,9 +104,12 @@ export function render(root) {
         <div class="row tight"><button class="icon" data-zoom="-1" aria-label="Zoom out">−</button><button class="icon" data-zoom="1" aria-label="Zoom in">+</button></div>
         <button data-act="import">Import sector data</button>
         <button class="ghost" data-act="populate">Fill empty hexes</button>
+        <button class="ghost" data-act="xgen">Generate Xboat routes</button>
       </div>
+      ${proposal ? XU.proposalHTML(proposal) : ''}
       ${view !== 'all' ? `<label class="inline small">Subsector name <input id="sub-name" value="${esc(meta.subsectors?.[view] || '')}"></label>` : ''}
       <div class="map-scroll">${svgMap()}</div>
+      ${XU.legendHTML()}
       <p class="small muted">${count} systems in the sector. Tap a hex to see its system. Shaded hexes are within your ship's jump range.</p>
     </div>
     <aside class="map-side card" id="sys-panel">${selected ? panel(selected, s) : '<h3>Select a hex</h3><p class="muted">Tap any hex. Empty hexes can be filled with the World Builder\'s Handbook wizard or a quick Core roll.</p>'}</aside>
@@ -101,18 +118,18 @@ export function render(root) {
 
 function panel(hex, s) {
   const ship = store.get('ships', currentShipId());
-  if (!s) return `<h3>Hex ${hex}</h3><p class="muted">No system recorded here.</p>
+  if (!s) return `<h3>Hex ${hex}</h3><p class="muted">No system recorded here.</p>${XU.panelHTML(hex, s, { linking })}
     <div class="col"><a class="btn primary" href="#create" data-wizard="${hex}">Create with the WBH wizard</a><button data-quick="${hex}">Quick roll mainworld (Core)</button><button class="ghost" data-blank="${hex}">Add system by hand</button></div>`;
   const u = parseUWP(s.uwp);
   const codes = s.codes || (u ? tradeCodes(u) : []);
   const near = store.all('systems').filter(x => x.id !== hex && hexDist(x.id, hex) <= Math.max(1, +ship?.jump || 2)).sort((a, b) => hexDist(a.id, hex) - hexDist(b.id, hex));
   const wb = s.wbh;
   return `
-    <div class="panel-head"><input class="name-input" id="sys-name" value="${esc(s.name)}" aria-label="System name"><span class="hexnum-big">${hex}</span></div>
+    <div class="panel-head"><input class="name-input" id="sys-name" value="${esc(s.name)}" aria-label="System name">${nameBtn('system', 'sys-name', { uwp: s.uwp, zone: s.zone })}<span class="hexnum-big">${hex}</span></div>
     <div class="uwp-line"><span class="uwp">${esc(s.uwp)}</span>${s.zone ? `<span class="zonetag ${s.zone === 'R' ? 'red' : 'amber'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</span>` : ''}</div>
-    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}</p>
+    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}${/W/.test(s.bases || '') ? ' <span class="tag base" title="Base code W, Core p.260">W: Xboat way station</span>' : ''}</p>
     ${u ? `<table class="uwp-table"><tbody>
-      <tr><th>Starport ${esc(u.port)}</th><td>${esc(PORT_DESC[u.port] || '')}</td></tr>
+      <tr><th>Starport ${esc(u.port)}${P.tradeOpts().portSize ? '-' + (P.portSize(s)?.size ?? '') : ''}</th><td>${esc(PORT_DESC[u.port] || '')}</td></tr>
       <tr><th>Size ${ehex(u.size)}</th><td>${esc(SIZE_DESC[u.size] || 'Large')}</td></tr>
       <tr><th>Atmosphere ${ehex(u.atm)}</th><td>${esc(ATM_DESC[u.atm] || '')}${ATM_GEAR[u.atm] ? ' · needs ' + esc(ATM_GEAR[u.atm]) : ''}</td></tr>
       <tr><th>Hydrographics ${ehex(u.hyd)}</th><td>${esc(HYD_DESC[u.hyd] || '')}</td></tr>
@@ -120,7 +137,9 @@ function panel(hex, s) {
       <tr><th>Government ${ehex(u.gov)}</th><td>${esc(GOV_DESC[u.gov] || '')}${GOV_CONTRABAND[u.gov] && u.pop ? ' · contraband: ' + esc(GOV_CONTRABAND[u.gov]) : ''}</td></tr>
       <tr><th>Law ${ehex(u.law)}</th><td>${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</td></tr>
       <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr></tbody></table>` : ''}
-    <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}</p>
+    <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}${XU.flagNote(s)}</p>
+    ${XU.panelHTML(hex, s, { linking, news, ship })}
+    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${EU.panelHTML(s, u)}
     ${wb ? wbhSummary(wb) : ''}
     ${MX.extraPanelHTML(hex, s, u)}
     <details><summary>Edit system</summary>
@@ -132,6 +151,7 @@ function panel(hex, s) {
         <label>Stars<input id="sys-stars" value="${esc(s.stars)}"></label>
         <label>Allegiance<input id="sys-alleg" value="${esc(s.allegiance)}"></label>
       </div>
+      <label>On an Xboat route (port size at least 6, Starports p.59)<select data-xboat="1">${[['auto', `From the routes (${XB.xboatHexes().has(hex) ? 'on a route' : 'not on a route'})`], ['yes', 'Always'], ['no', 'Never']].map(([k, t]) => `<option value="${k}" ${XB.xboatSetting(s) === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Remarks / trade codes<input id="sys-remarks" value="${esc(s.remarks ?? codes.join(' '))}"></label>
       <button class="danger ghost" data-delsys="${hex}">Delete system</button>
     </details>
@@ -255,24 +275,33 @@ export function bind(root, rerender, go) {
   const sysSave = (s, d = 600) => store.put('systems', s, d);
   root.addEventListener('click', async e => {
     const g = e.target.closest('g[data-hex]');
-    if (g) { selected = g.dataset.hex; rerender(); if (matchMedia('(max-width: 900px)').matches) $('#sys-panel', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (g && linking) { const a = linking, bh = g.dataset.hex; if (bh === a) { toast('Tap a different hex'); return; } linking = null; XU.pickType(a, bh, rerender); rerender(); return; }
+    if (g) { if (g.dataset.hex !== selected) news = null; selected = g.dataset.hex; rerender(); if (matchMedia('(max-width: 900px)').matches) $('#sys-panel', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     const b = e.target.closest('button,a'); if (!b) return;
     if (b.dataset.zoom) { zoom = Math.max(0.6, Math.min(3, zoom + (+b.dataset.zoom) * 0.25)); rerender(); }
-    if (b.dataset.goto) { selected = b.dataset.goto; view = subOf(selected); rerender(); }
+    if (b.dataset.goto) { if (b.dataset.goto !== selected) news = null; selected = b.dataset.goto; view = subOf(selected); rerender(); }
+    if (b.dataset.xradd) { linking = b.dataset.xradd; rerender(); toast('Tap the hex at the other end of the route'); return; }
+    if (b.dataset.xrcancel) { linking = null; rerender(); return; }
+    if (b.dataset.xrdel) { if (await confirmBox('Remove this route?', 'Remove')) { await store.del('routes', b.dataset.xrdel); rerender(); } return; }
+    if (b.dataset.xrnews) { const q = XU.runNews(root, b.dataset.xrnews); if (q) { news = q; rerender(); } return; }
     if (b.dataset.quick) { sysSave(quickWorld(b.dataset.quick), 0); rerender(); toast('Mainworld rolled with the Core Rulebook method'); }
     if (b.dataset.blank) { sysSave({ id: b.dataset.blank, hex: b.dataset.blank, name: 'New system', uwp: 'X000000-0', bases: '', zone: '', pbg: '000', stars: '', notes: '' }, 0); rerender(); }
     if (b.dataset.delsys) { if (await confirmBox('Delete this system and everything recorded for it?')) { store.del('systems', b.dataset.delsys); rerender(); } }
     if (b.dataset.here) { const sh = store.get('ships', currentShipId()); if (!sh) { toast('Add a ship first (Ship tab)'); return; } const to = b.dataset.here; if (sh.location?.hex === to) { toast(`${sh.name} is already here`); return; }
-      const warn = MX.arrivalWarnings(to); if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;
+      const warn = [...MX.arrivalWarnings(to), ...P.arrivalWarnings(to, sh)]; if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;
       if (sh.location?.hex) SX.transponderLog(sh, sh.location.hex, 'out');
       sh.location = { hex: to }; const sys = store.get('systems', to); if (sys) SX.arrive(sh, sys); store.put('ships', sh, 0); rerender(); toast(`${sh.name} is now at ${sys?.name}`); }
     if (b.dataset.mx) { const s = store.get('systems', selected); if (s) MX.action(b, s, rerender); return; }
+    if (b.dataset.ea) { const s = store.get('systems', selected); if (s) EU.action(b, s, sysSave, rerender); return; }
     if (b.dataset.sysmap) { openSystem(store.get('systems', b.dataset.sysmap)); return; }
     if (b.dataset.wmap) { const rec = store.get('systems', b.dataset.wmap); const md = systemModel(rec); const mb = md && travelBodies(md.sys).find(x => x.isMain); if (mb && mb.kind !== 'belt') openWorld(rec, md.sys, mb); else toast('The mainworld is a planetoid belt or station: no world map'); return; }
     if (b.dataset.wizard) { e.preventDefault(); go('create', { hex: b.dataset.wizard }); }
     if (b.dataset.tradefrom) { e.preventDefault(); go('trade', { hex: b.dataset.tradefrom }); }
     const act = b.dataset.act;
     if (act === 'import') importDialog(rerender);
+    if (act === 'xgen') XU.generateDialog(p => { proposal = p; news = null; rerender(); });
+    if (b.dataset.xgkeep && proposal) { b.disabled = true; const n = await XU.applyProposal(proposal); proposal = null; rerender(); toast(`${n} Xboat links saved`); return; }
+    if (b.dataset.xgdrop) { proposal = null; rerender(); return; }
     if (act === 'populate') {
       const [c0, r0, c1, r1] = bounds();
       if (!(await confirmBox(`Roll for a system in every empty hex of ${view === 'all' ? 'the whole sector' : 'subsector ' + view} (1D 4+ per hex, Core p.247), with quick Core mainworlds?`, 'Fill hexes'))) return;
@@ -285,10 +314,13 @@ export function bind(root, rerender, go) {
   root.addEventListener('change', e => {
     const id = e.target.id;
     if (id === 'map-view') { view = e.target.value; rerender(); return; }
+    if (e.target.dataset.xrv) { XB.setRoutesView(e.target.dataset.xrv, e.target.checked); rerender(); return; }
     if (id === 'sec-name' || id === 'sub-name') { const m = sectorMeta(); if (id === 'sec-name') m.name = e.target.value; else { m.subsectors = m.subsectors || {}; m.subsectors[view] = e.target.value; } store.put('meta', m, 0); rerender(); return; }
     const s = selected && store.get('systems', selected); if (!s) return;
     const map = { 'sys-name': 'name', 'sys-uwp': 'uwp', 'sys-bases': 'bases', 'sys-zone': 'zone', 'sys-pbg': 'pbg', 'sys-stars': 'stars', 'sys-alleg': 'allegiance', 'sys-notes': 'notes', 'sys-remarks': 'remarks' };
     if (e.target.dataset.mxk) { if (MX.change(e.target, s)) rerender(); return; }
+    if (e.target.dataset.ek) { if (EU.change(e.target, s)) { sysSave(s, 0); rerender(); } return; }
+    if (e.target.dataset.pt || e.target.dataset.rel || e.target.dataset.xboat) { if (P.change(e.target, s)) { sysSave(s, 0); rerender(); } return; }
     if (!map[id]) return;
     s[map[id]] = e.target.value;
     if (id === 'sys-uwp') { const u = parseUWP(s.uwp); if (u) s.codes = tradeCodes(u); }
@@ -300,12 +332,18 @@ export function bind(root, rerender, go) {
 
 function importDialog(rerender) {
   const m = modal('Import sector data', `
+    <div class="tabs" role="tablist"><button class="on" data-imptab="sys" role="tab">Systems</button><button data-imptab="rt" role="tab">Routes</button></div>
+    <div data-imppane="rt" hidden>${XU.importTabHTML()}</div>
+    <div data-imppane="sys">
     <p>Paste sector data from <a href="https://travellermap.com" target="_blank" rel="noopener">travellermap.com</a> (choose a sector, then Data → Tab Delimited or Column format), or older SEC files. Lines need a 4-digit hex and a UWP.</p>
     <textarea id="imp-text" rows="10" placeholder="Hex&#9;Name&#9;UWP&#9;Bases&#9;Remarks&#9;Zone&#9;PBG&#9;Allegiance&#9;Stars"></textarea>
     <div class="row wrap"><label class="check"><input type="checkbox" id="imp-replace"> Replace systems already in those hexes</label><button class="primary" id="imp-go">Preview</button></div>
-    <div id="imp-out"></div>`, { wide: true });
+    <div id="imp-out"></div></div>`, { wide: true });
   let parsed = null;
+  XU.bindImportTab(m.el, rerender, m.close);
   m.el.addEventListener('click', async e => {
+    const tab = e.target.closest('[data-imptab]')?.dataset.imptab;
+    if (tab) { for (const b of m.el.querySelectorAll('[data-imptab]')) b.classList.toggle('on', b.dataset.imptab === tab); for (const p of m.el.querySelectorAll('[data-imppane]')) p.hidden = p.dataset.imppane !== tab; return; }
     if (e.target.id === 'imp-go') {
       parsed = parseSector($('#imp-text', m.el).value);
       $('#imp-out', m.el).innerHTML = parsed.systems.length ? `<p>Found <b>${parsed.systems.length}</b> systems${Object.keys(parsed.subs).length ? ` and ${Object.keys(parsed.subs).length} subsector names` : ''}. First few: ${parsed.systems.slice(0, 4).map(s => esc(`${s.hex} ${s.name} ${s.uwp}`)).join('; ')}</p><button class="primary" id="imp-save">Import ${parsed.systems.length} systems</button>` : '<p>No systems found. Check that each line has a hex like 0101 and a UWP like A788899-C.</p>';

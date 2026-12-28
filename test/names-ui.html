@@ -1,0 +1,50 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../css/app.css"></head><body>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<main id="main" style="padding:12px"><pre id=o>running</pre><div id="wz"></div></main>
+<script type=module>
+// The name picker and its place in the WBH wizard, without signing in (local store).
+import * as store from '../js/store.js';
+import * as NU from '../js/names-ui.js';
+import * as wizard from '../js/wizard.js';
+
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const tick = () => new Promise(r => setTimeout(r, 0));
+try {
+  await store.init({ local: true });
+  NU.install();
+  const root = document.getElementById('wz');
+  const rerender = () => wizard.render(root);
+  wizard.bind(root, rerender, () => {});
+  store.put('drafts', { id: '0101', hex: '0101', name: '', step: 0, sys: {}, logs: {}, done: {}, opts: {}, claude: {} }, 0);
+  wizard.openFor('0101'); rerender();
+  const btn = root.querySelector('[data-namepick="system"][data-target="wz-name"]');
+  ok('wizard name button', !!btn);
+  // 7. The picker never overwrites by itself
+  btn.click(); await tick();
+  const np = document.getElementById('np');
+  ok('picker opens with six', np && np.querySelectorAll('.np-use').length === 6);
+  np.querySelector('[data-reroll]').click(); np.querySelector('[data-retire="0"]').click(); await tick();
+  ok('reroll and retire leave the field', document.getElementById('wz-name').value === '');
+  ok('retired', store.get('meta', 'names')?.retired?.length === 1);
+  const pickName = np.querySelector('[data-use="2"] b').textContent;
+  np.querySelector('[data-use="2"]').click(); await tick();
+  ok('tap fills the field', document.getElementById('wz-name').value === pickName, document.getElementById('wz-name').value);
+  ok('draft saved the name', store.get('drafts', '0101').name === pickName);
+  ok('picker closed', !document.getElementById('np'));
+  // options and editor panels draw
+  NU.openPicker({ kind: 'npc', switchKind: true }); await tick();
+  let p = document.getElementById('np');
+  p.querySelector('[data-panel="more"]').click(); ok('options panel', !!p.querySelector('[data-tick="cultures"]'));
+  p.querySelector('[data-panel="edit"]').click(); ok('editor panel', !!p.querySelector('#np-text'));
+  p.querySelector('[data-pref="_kind"][data-val="ship"]').click(); ok('kind switch to ship', !!p.querySelector('[data-pref="type"]'));
+  p.querySelector('[data-pref="type"][data-val="naval"]').click(); ok('type chip saves', store.get('meta', 'names').prefs.ship.type === 'naval');
+} catch (e) { fail++; out.push('CRASH ' + (e.stack || e)); }
+document.getElementById('o').textContent = `names-ui: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

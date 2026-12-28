@@ -37,7 +37,7 @@ Every push to `main` updates the website within a minute or two.
 
 The old copy's data is in the Claude artifact's own database. Only its owner can read that.
 
-- **Owner's Claude, in Claude Code:** ask it to read every collection of the artifact's database (`chars`, `ships`, `systems`, `drafts`, `markets`, `meta`, `creatures`) with `db_list`, and save a backup file in this shape:
+- **Owner's Claude, in Claude Code:** ask it to read every collection of the artifact's database (`chars`, `ships`, `systems`, `drafts`, `markets`, `meta`, `creatures`, `business`) with `db_list`, and save a backup file in this shape:
 
   ```json
   { "app": "traveller-companion", "version": 1, "collections": { "chars": [ … ], "ships": [ … ], … } }

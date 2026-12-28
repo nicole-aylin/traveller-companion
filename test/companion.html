@@ -25,7 +25,7 @@ const force = (q, def = 7) => C.setRoller(e => (q.length ? q.shift() : def));
 const realRoll = () => C.setRoller(null);
 
 try {
-  await store.init();
+  await store.init({ local: true }); // no sign-in: the redirected localStorage above is the store
 
   // 1. Characteristic DMs
   setExtendedDM(false); const core = [...Array(16).keys()].map(charDM);
