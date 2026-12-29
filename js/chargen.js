@@ -7,6 +7,8 @@ import * as K from './careers.js';
 import * as S from './spica-tables.js';
 import { CORE_TABLES, CORE_SUB } from './spica-core-tables.js';
 import { ASSIGN_TABLES, ASSIGN_SUB } from './spica-assign-tables.js';
+import { ALT_BENEFITS, SPICA_INJURY } from './spica-benefits.js';
+export { ALT_BENEFITS, SPICA_INJURY };
 // every SPICA mishap/event table by key: the house careers' and the CB1 career-wide ones
 export const ASUB = ASSIGN_SUB;
 export const TABLES = { ...S.TABLES, ...CORE_TABLES, ...ASSIGN_TABLES };
@@ -37,7 +39,18 @@ export const WIDE = { agent: 'agentX', drifter: 'drifterX', entertainer: 'entert
 
 let rx = expr => rollExpr(expr)?.total ?? 0;
 export const setRoller = f => { rx = f || (expr => rollExpr(expr)?.total ?? 0); };
-export const roll = expr => rx(expr);
+export const getRoller = () => rx;
+// What the next roll is for, so the Enter roll mode can ask for it by name
+let rollCtx = '';
+export const rollContext = () => rollCtx;
+export const setRollContext = why => { rollCtx = why || ''; };
+// The range a typed result may take: [min, max], with D66 as digit pairs; null for anything else
+export function exprRange(expr) {
+  if (expr === 'D66') return [11, 66];
+  const m = String(expr).match(/^(\d*)D(\d*)$/); if (!m) return null;
+  const n = +(m[1] || 1), s = +(m[2] || 6); return [n, n * s];
+}
+export const roll = (expr, why) => { if (why) rollCtx = why; return rx(expr); };
 
 // ---------- the draft ----------
 export function newDraft(opts = {}) {
@@ -163,7 +176,7 @@ export function betray(g, to = 'rival') {
 
 // ---------- checks (Core p.12: characteristic checks add the DM; skill checks add only the skill level) ----------
 export function check(g, what, target, dm = 0, why = '') {
-  const nat = rx('2D'); let mod;
+  rollCtx = `${why || 'a check'}: ${what} ${target}+`; const nat = rx('2D'); let mod;
   if (K.CHAR_KEYS.includes(what)) mod = dmOf(g, what);
   else if (what === '2D' || what === '1D') mod = 0;
   else { const m = what.match(/^(.+?)(?: \((.+)\))?$/); const l = levelOf(g.ch, canonical(m[1]), m[2] ? normSpec(canonical(m[1]), m[2]) : ''); mod = l < 0 ? -3 : l; }
@@ -171,7 +184,7 @@ export function check(g, what, target, dm = 0, why = '') {
   say(g, `${why ? why + ': ' : ''}${what} ${target}+ (2D ${nat} ${mod + dm >= 0 ? '+' : ''}${mod + dm})`, total);
   return { nat, mod: mod + dm, total, ok, effect: total - target, two: nat === 2 };
 }
-export function rollDie(g, die, why) { const n = rx(die); say(g, `${why}: ${die} = ${n}`, n); return n; }
+export function rollDie(g, die, why) { rollCtx = why || ''; const n = rx(die); say(g, `${why}: ${die} = ${n}`, n); return n; }
 
 // ---------- careers and terms (Core p.18-20) ----------
 export const career = id => K.CAREERS[id];
@@ -221,6 +234,7 @@ export function beginTerm(g, cid, aid, { how = 'qualified' } = {}) {
   g.term = { n: g.terms.length + 1, kind: 'career', career: cid, assign: aid, how, firstInCareer: first, firstCareer,
     phase: first ? 'basic' : 'skills', skillRolls: first && !g.opts.firstTermRoll ? 0 : 1, rolled: [], fx: [], eject: false, stay: false, keepBenefit: false };
   g.cur = cid; g.forced = null;
+  if (g.ana) g.term.ana = true;
   // Commission before the first term: university or academy graduates (Core p.16-17)
   // A licensed physician is commissioned on entering a career with officers (SPICA CB3 p.18)
   if (first && g.licensed && c.commission && !rec(g, cid).officer) { const r = rec(g, cid); r.officer = true; r.rank = 1; g.term.commissioned = true; g.term.licComm = rankBonus(g, cid, aid, 1, true) || true; }
@@ -255,7 +269,8 @@ export function skillRoll(g, key) {
 export function survival(g) {
   const t = g.term, a = career(t.career).assign[t.assign];
   const dm = g.dm.surv + (rec(g, t.career).survDM || 0); g.dm.surv = 0;
-  const r = check(g, a.surv[0], a.surv[1], dm, 'Survival');
+  let r = check(g, a.surv[0], a.surv[1], dm, 'Survival');
+  if (t.ana) { const r2 = check(g, a.surv[0], a.surv[1], dm, 'Survival (second roll, anagathics)'); r = { ...r, ok: r.ok && r2.ok, second: r2 }; }   // Core p.49
   t.survived = r.ok; t.phase = r.ok ? 'event' : 'mishap';
   if (!r.ok) { if (career(t.career).prison) t.stay = true; else t.eject = true; }   // prisoners are never ejected (Core p.52)
   return r;
@@ -330,6 +345,32 @@ export function license(g) {
 }
 export function unlicense(g) { if (!g.licensed) return false; g.licensed = null; say(g, 'Medical licence revoked', 0); return true; }
 export const licTitle = g => g.licensed ? (LICENSED.ranks[g.licensed.lrank] || `licensed rank ${g.licensed.lrank}`) : '';
+// The Connections rule (Core p.19): up to two links, each with a different Traveller; both gain one skill of their
+// choice, not Jack-of-All-Trades and not above level 3. Returns the other Traveller's record with its skill and a note.
+export function applyLink(g, link, other) {
+  const [name, spec = ''] = (link.skill || '').split('|');
+  if (name && levelOf(g.ch, name, spec) < 3) gainSkill(g, name, spec, null, `connection with ${other?.name || 'another Traveller'}`);
+  if (!other) return null;
+  const o = JSON.parse(JSON.stringify(other)); const [on, os = ''] = (link.oskill || '').split('|');
+  if (on && levelOf(o, on, os) < 3) gainSkill({ ch: o, log: [], opts: {}, terms: [] }, on, os, null, `connection with ${g.ch.name || 'a new Traveller'}`);
+  o.notes = [o.notes, `Connection (Core p.19) with ${g.ch.name || 'a new Traveller'}${link.event ? ': ' + link.event : ''}`].filter(Boolean).join('\n');
+  return o;
+}
+// Anagathics (Core p.49): start at the beginning of a career term on SOC 10+; a natural 2 means Prisoner this term
+export const canStartAna = g => { const t = g.term; return !!t && t.kind === 'career' && !g.ana && !t.anaTried && !career(t.career).prison && ['basic', 'skills'].includes(t.phase) && !t.rolled.length; };
+export const canStopAna = g => { const t = g.term; return !!t && !!g.ana && !t.anaStopped && ['basic', 'skills'].includes(t.phase) && !t.rolled.length; };
+export function startAna(g) {
+  const t = g.term; t.anaTried = true; const res = check(g, 'SOC', 10, 0, 'Obtaining anagathics');
+  if (res.two) { rec(g, t.career).left = true; say(g, 'Caught obtaining anagathics: Prisoner this term', 2); beginTerm(g, 'prisoner', 'inmate', { how: 'caught obtaining anagathics' }); return { ...res, prison: true }; }
+  if (res.ok) { g.ana = { from: t.n, terms: 0, free: 0 }; g.anaUsed = true; t.ana = true; }
+  return res;
+}
+export function freeAna(g, why = 'anagathics supplied') {   // Assistant event 65: an employer supplies them for 1D terms
+  const n = rollDie(g, '1D', 'Free anagathics, terms');
+  if (g.ana) g.ana.free += n; else { g.ana = { from: g.term?.n || 0, terms: 0, free: n }; if (g.term) g.term.ana = true; }
+  g.anaUsed = true; say(g, `${why}: free anagathics for ${n} term${n === 1 ? '' : 's'}`, n); return n;
+}
+export function stopAna(g) { g.ana = null; if (g.term) { g.term.anaStopped = true; g.term.ana = false; } say(g, 'Anagathics stopped: an ageing roll now (Core p.49)', 0); return ageing(g); }
 // Commission (Core p.19): military, once unless SOC 9+, DM−1 per term after the first
 export function canCommission(g) {
   const t = g.term, c = career(t.career), r = rec(g, t.career);
@@ -374,6 +415,11 @@ export function closeTerm(g) {
   r.terms++; g.age += 4;
   if (!t.survived && !t.keepBenefit) r.lostTerm = (r.lostTerm || 0) + 1; else r.benefit++;
   t.rank = r.rank; t.officer = r.officer; t.ageAtEnd = g.age;
+  if (t.ana && g.ana) {   // a term on anagathics: count it, and pay 1D × Cr25,000 unless supplied free
+    g.ana.terms++;
+    if (g.ana.free > 0) { g.ana.free--; say(g, `Anagathics supplied free (${g.ana.free} more term${g.ana.free === 1 ? '' : 's'})`, 0); }
+    else { const cost = rollDie(g, '1D', 'Anagathics cost') * 25000; g.anaCost = (g.anaCost || 0) + cost; say(g, `Anagathics cost Cr${cost.toLocaleString()} this term, Cr${g.anaCost.toLocaleString()} in all`, cost); }
+  }
   g.terms.push(t); g.term = null;
   if (t.eject && !t.stay && !t.mustStay) { r.left = true; r.ejected = !t.released && !t.outgrown; }
   for (const f of endHooks) f(g, t);
@@ -385,8 +431,9 @@ export const onTermEnd = f => { if (!endHooks.includes(f)) endHooks.push(f); };
 export const needsAgeing = g => totalTerms(g) >= 4;
 export const needsAgeingNow = g => totalTerms(g) + 1 >= 4;   // during a term: ageing from the end of the fourth term (Core p.48)
 export function ageing(g) {
-  const n = rollDie(g, '2D', 'Ageing'); const total = n - totalTerms(g);
-  const row = K.ageingRow(total); say(g, `Ageing 2D ${n} − ${totalTerms(g)} terms = ${total}: ${row.t}`, total);
+  const ana = g.ana && g.term?.ana ? g.ana.terms + 1 : 0;   // anagathics: + terms since starting them (Core p.49)
+  const n = rollDie(g, '2D', 'Ageing'); const total = n - totalTerms(g) + ana;
+  const row = K.ageingRow(total); say(g, `Ageing 2D ${n} − ${totalTerms(g)} terms${ana ? ` + ${ana} anagathics` : ''} = ${total}: ${row.t}`, total);
   return { n, total, row };
 }
 export function applyLosses(g, picks, why) {   // picks: [{ k, d }] with d negative
@@ -402,9 +449,21 @@ export function applyLosses(g, picks, why) {   // picks: [{ k, d }] with d negat
 }
 // Injury (Core p.49): returns the row; the player picks which characteristics
 export function rollInjury(g, mode = 'roll') {
+  if (g.opts.spicaInjury) return spicaInjury(g, mode);
   if (mode === 'severe') { say(g, 'Injury: severely injured (as a 2)', 2); return { n: 2, row: K.INJURY[2] }; }
   if (mode === 'twiceLow' || mode === 'twiceHigh') { const a = rx('1D'), b = rx('1D'); const n = mode === 'twiceLow' ? Math.min(a, b) : Math.max(a, b); say(g, `Injury twice (${a}, ${b}), take the ${mode === 'twiceLow' ? 'lower' : 'higher'}: ${n}`, n); return { n, row: K.INJURY[n] }; }
   const n = rollDie(g, '1D', 'Injury'); return { n, row: K.INJURY[n] };
+}
+// SPICA Injury table (CB2 p.5), 2D: "severely injured" is its row 3; radiation and trauma apply at once
+function spicaInjury(g, mode) {
+  let n;
+  if (mode === 'severe') { n = 3; say(g, 'Injury (SPICA): severely injured, row 3', 3); }
+  else if (mode === 'twiceLow' || mode === 'twiceHigh') { rollCtx = 'Injury (twice)'; const a = rx('2D'), b = rx('2D'); n = mode === 'twiceLow' ? Math.min(a, b) : Math.max(a, b); say(g, `Injury (SPICA) twice (${a}, ${b}), take the ${mode === 'twiceLow' ? 'lower' : 'higher'}: ${n}`, n); }
+  else n = rollDie(g, '2D', 'Injury (SPICA)');
+  n = Math.max(2, Math.min(12, n)); const row = SPICA_INJURY[n];
+  if (row.rads) addRads(g, row.rads, 'Injury: radiation');
+  if (row.hook) g.hooks.push({ text: row.hook, source: 'injury' });
+  return { n, row };
 }
 export function injure(g, picks) {   // [{ k, d }]
   const cid = g.term?.career || g.cur; const r = cid ? rec(g, cid) : null;
@@ -462,13 +521,32 @@ export function benefitDM(g, cid, kind) {
 }
 export function rollBenefit(g, cid, kind, extraDM = 0) {
   const c = career(cid), r = g.careers[cid];
-  if (kind === 'cash' && g.cashRolls >= 3) return { refused: 'Three Cash rolls in all careers already (Core p.46)' };
-  const dm = benefitDM(g, cid, kind) + extraDM; const n = rx('1D'); const row = Math.min(7, Math.max(1, n + dm));
+  if (kind === 'cash' && g.cashRolls >= 3 && !(g.cashExtra > 0)) return { refused: 'Three Cash rolls in all careers already (Core p.46)' };
+  const dm = benefitDM(g, cid, kind) + extraDM;
+  if (g.opts.spicaAltBenefits && ALT_BENEFITS[cid]) return rollAltBenefit(g, cid, kind, dm);
+  rollCtx = `${c.name} ${kind === 'cash' ? 'Cash' : 'Benefits'}`; const n = rx('1D'); const row = Math.min(7, Math.max(1, n + dm));
   r.taken = (r.taken || 0) + 1;
   if (kind === 'cash') { g.cashRolls++; const amt = c.cash[row - 1]; g.cash += amt; say(g, `${c.name} Cash: 1D ${n}${dm ? ` + ${dm}` : ''} = ${row}: Cr${amt.toLocaleString()}`, row); g.benefitsTaken.push({ career: cid, kind, row, text: `Cr${amt.toLocaleString()}` }); return { row, cash: amt }; }
   const cell = c.benefits[row - 1]; say(g, `${c.name} Benefits: 1D ${n}${dm ? ` + ${dm}` : ''} = ${row}: ${cell}`, row);
   g.benefitsTaken.push({ career: cid, kind, row, text: cell });
   return { row, cell, opts: benefitOptions(g, cell) };
+}
+// SPICA 2D tables (CB3 p.4-10): 2- nothing, 13+ Roll Twice (the roll comes back with one more; a Cash 13+ doesn't count
+// towards the three Cash rolls, and the two it gives may go past them)
+function rollAltBenefit(g, cid, kind, dm) {
+  const c = career(cid), r = g.careers[cid], T = ALT_BENEFITS[cid];
+  rollCtx = `${c.name} ${kind === 'cash' ? 'Cash' : 'Benefits'} (2D)`; const n = rx('2D'); const total = n + dm;
+  const head = `${c.name} ${kind === 'cash' ? 'Cash' : 'Benefits'} (SPICA ${T.src}): 2D ${n}${dm ? ` ${dm > 0 ? '+' : '−'} ${Math.abs(dm)}` : ''} = ${total}`;
+  r.taken = (r.taken || 0) + 1;
+  if (total >= 13) { r.taken -= 2; if (kind === 'cash') g.cashExtra = (g.cashExtra || 0) + 2; say(g, `${head}: Roll Twice`, total); g.benefitsTaken.push({ career: cid, kind, row: total, text: 'Roll Twice' }); return { row: total, twice: true }; }
+  if (kind === 'cash') {
+    if (g.cashRolls >= 3) g.cashExtra--; g.cashRolls++;
+    const amt = total <= 2 ? 0 : T.cash[total - 3]; g.cash += amt; say(g, `${head}: ${amt ? 'Cr' + amt.toLocaleString() : 'nothing'}`, total);
+    g.benefitsTaken.push({ career: cid, kind, row: total, text: amt ? `Cr${amt.toLocaleString()}` : 'nothing' }); return { row: total, cash: amt };
+  }
+  const cell = total <= 2 ? 'None' : T.ben[total - 3]; say(g, `${head}: ${cell === 'None' ? 'nothing' : cell}`, total);
+  g.benefitsTaken.push({ career: cid, kind, row: total, text: cell === 'None' ? 'nothing' : cell });
+  return { row: total, cell, opts: cell === 'None' ? null : benefitOptions(g, cell) };
 }
 // A benefit cell as a list of choices, each a list of effects
 export function benefitOptions(g, cell) {
@@ -521,8 +599,8 @@ export function toRecord(g) {
     homeworld: ch.homeworld ? `${ch.homeworld.name}${ch.homeworld.uwp ? ' ' + ch.homeworld.uwp : ''}` : '',
     careers: cdesc, rank: (title ? `${title} (rank ${lr.rank}${lr.officer ? ', officer' : ''})` : lr ? `Rank ${lr.rank}` : '') + (g.licensed ? `; Licensed Physician, ${licTitle(g)}` : ''),
     chars: { ...ch.chars }, dmg: { STR: 0, DEX: 0, END: 0 }, skills: ch.skills.map(s => ({ ...s })),
-    weapons: [], armour: [], gear: g.gear.join('\n'), credits: g.cash, pension: pension(g), debt: g.debt,
-    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', g.rads ? `Radiation exposure: ${g.rads} rads (Core p.81)` : '', g.licensed ? `Licensed Physician: may use the title Doctor (SPICA CB3 p.18), licensed rank ${g.licensed.lrank} ${licTitle(g)}` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
+    weapons: [], armour: [], gear: g.gear.join('\n'), credits: Math.max(0, g.cash - (g.anaCost || 0)), pension: pension(g), debt: g.debt + Math.max(0, (g.anaCost || 0) - g.cash),
+    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', g.rads ? `Radiation exposure: ${g.rads} rads (Core p.81)` : '', g.anaCost ? `Anagathics cost Cr${g.anaCost.toLocaleString()}, paid from Cash benefits, any shortfall as debt (Core p.49)` : '', g.ana ? `Still taking anagathics (${g.ana.terms} term${g.ana.terms === 1 ? '' : 's'}): stopping means an ageing roll at once (Core p.49, p.115)` : '', g.licensed ? `Licensed Physician: may use the title Doctor (SPICA CB3 p.18), licensed rank ${g.licensed.lrank} ${licTitle(g)}` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
     contacts: conns, contactsText: g.conns.map(c => `${c.kind}: ${c.name || '(unnamed)'}${c.note ? ' – ' + c.note : ''}`).join('\n'),
     augments: '', shipShares: g.shares, hooks: g.hooks, terms: g.terms.map(t => ({ ...t })),
     homeworldRef: ch.homeworld?.hex || null, gender: ch.gender || '', concept: ch.concept || '',

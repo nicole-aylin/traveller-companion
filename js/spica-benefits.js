@@ -1,0 +1,53 @@
+// SPICA alternative 2D mustering-out tables (CB3 p.4-10), for the wizard's `spicaAltBenefits` option.
+// Each career: cash and benefits for 2D totals 3 to 12. A total of 2 or less gives nothing; 13+ is Roll Twice.
+// 1e benefit names converted to the app's 2e ones: Combat Implant -> Cybernetic Implant, TAS -> TAS Membership,
+// +1 Trust, Network (Agent 8) -> Contact (interpretation SP29).
+export const ALT_BENEFITS = {
+  agent: { src: 'CB3 p.4', cash: [1000, 2000, 3000, 4000, 5000, 7500, 10000, 20000, 30000, 50000],
+    ben: ['High Passage', 'Cybernetic Implant', 'EDU +1', 'Law Enforcement Gear', 'Weapon', 'Contact', 'INT +1', 'Ship Share', 'SOC +1', 'TAS Membership'] },
+  army: { src: 'CB3 p.4', cash: [1000, 2000, 3000, 5000, 10000, 10000, 20000, 20000, 20000, 30000],
+    ben: ['High Passage', 'Cybernetic Implant', 'INT +1', 'Weapon', 'Ship Share', 'EDU +1', 'END +1', 'Cybernetic Implant', 'Vehicle', 'SOC +1'] },
+  citizen: { src: 'CB3 p.4', cash: [1000, 2000, 3000, 5000, 10000, 10000, 10000, 20000, 50000, 100000],
+    ben: ['High Passage', 'Vehicle', 'Ship Share', 'INT +1', 'Ally', 'EDU +1', 'Weapon', 'Ally', 'Two Ship Shares', 'TAS Membership'] },
+  drifter: { src: 'CB3 p.4', cash: [0, 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
+    ben: ['Contact', 'Mid Passage', 'Ally', 'Weapon', 'Weapon', 'Weapon', 'EDU +1', 'Vehicle', 'TAS Membership', 'Two Ship Shares'] },
+  entertainer: { src: 'CB3 p.4', cash: [0, 0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000],
+    ben: ['Ally', 'Vehicle', 'SOC +1', 'INT +1', 'Contact', 'SOC +1', 'Ship Share', 'High Passage', 'Two Ship Shares', 'EDU +1 and SOC +1'] },
+  marine: { src: 'CB3 p.5', cash: [1000, 2000, 2000, 5000, 5000, 5000, 10000, 20000, 30000, 40000],
+    ben: ['Contact', 'Armour', 'EDU +1', 'END +1', 'Weapon', 'Armour', 'INT +1', 'Weapon', 'TAS Membership', 'SOC +2'] },
+  merchant: { src: 'CB3 p.5', cash: [1000, 2000, 5000, 10000, 20000, 20000, 20000, 40000, 40000, 40000],
+    ben: ['Ship Share', 'Weapon', 'Contact', 'INT +1', 'Weapon', 'Armour', 'Contact', 'Ship Share', 'Free Trader', 'Free Trader'] },
+  navy: { src: 'CB3 p.5', cash: [1000, 5000, 5000, 5000, 5000, 10000, 20000, 30000, 50000, 50000],
+    ben: ['Contact', 'Vehicle', 'Ship Share', 'INT +1', 'Weapon', 'EDU +1', 'Two Ship Shares', 'TAS Membership', 'SOC +2', 'Ship\u2019s Boat'] },
+  noble: { src: 'CB3 p.5', cash: [5000, 10000, 20000, 30000, 50000, 60000, 70000, 100000, 150000, 200000],
+    ben: ['Ship Share', 'Contact', 'Ally', 'Ship Share', 'Weapon', 'SOC +1', 'Two Ship Shares', 'TAS Membership', 'SOC +1', 'Yacht'] },
+  rogue: { src: 'CB3 p.5', cash: [0, 0, 0, 5000, 10000, 10000, 10000, 50000, 100000, 100000],
+    ben: ['Contact', 'Contact', 'DEX +1', 'Armour', 'Weapon', 'INT +1', 'Ship Share', 'Vehicle', 'Two Ship Shares', 'Corsair'] },
+  scholar: { src: 'CB3 p.5', cash: [5000, 5000, 10000, 10000, 20000, 20000, 30000, 40000, 60000, 100000],
+    ben: ['Contact', 'Ally', 'Ship Share', 'INT +1', 'Scientific Equipment', 'EDU +1', 'SOC +1', 'Two Ship Shares', 'Lab Ship', 'Lab Ship'] },
+  scout: { src: 'CB3 p.5', cash: [10000, 20000, 20000, 20000, 30000, 30000, 30000, 50000, 50000, 50000],
+    ben: ['Vehicle', 'Ally', 'Contact', 'EDU +1', 'Weapon', 'Weapon', 'INT +1', 'Ship Share', 'Scout Ship', 'Scout Ship'] },
+  clergy: { src: 'CB3 p.6', cash: [0, 0, 1000, 2000, 2000, 5000, 5000, 10000, 20000, 50000],
+    ben: ['Contact', 'Contact', 'Vehicle', 'INT +1', 'Ally', 'EDU +1', 'Ally', 'Ship Share', 'TAS Membership', 'Holy Relic'] },
+  companion: { src: 'CB3 p.7', cash: [0, 0, 1000, 1000, 2000, 3000, 5000, 5000, 10000, 20000],
+    ben: ['Contact', 'Contact', 'High Passage', 'INT +1', 'Contact', 'EDU +1', 'Ally', 'High Passage', 'Ship Share', 'TAS Membership'] },
+  prisoner: { src: 'CB3 p.8', cash: [0, 0, 0, 1000, 1000, 1000, 2000, 2000, 2000, 5000],
+    ben: ['None', 'None', 'None', 'INT +1', 'Contact', 'EDU +1', 'Contact', 'Contact', 'Ally', 'Ally'] },
+  mariner: { src: 'CB3 p.9', cash: [1000, 3000, 5000, 10000, 20000, 30000, 40000, 50000, 60000, 100000],
+    ben: ['Contact', 'Weapon', 'Ally', 'INT +1', 'Scientific Equipment', 'EDU +1', 'Weapon', 'Vehicle (a boat or submersible)', 'Ship Share', 'Five Ship Shares'] },
+};
+
+// SPICA alternative Injury table (CB2 p.5), 2D, for the `spicaInjury` option. Losses as in careers.js INJURY.
+export const SPICA_INJURY = {
+  2: { t: 'Nearly killed: one physical characteristic −1D, both others −2.', loss: [['1D', 1], [2, 2]] },
+  3: { t: 'Severely injured: one physical characteristic −1D, both others −1.', loss: [['1D', 1], [1, 2]] },
+  4: { t: 'Seriously injured: one physical characteristic −2, both others −1.', loss: [[2, 1], [1, 2]] },
+  5: { t: 'Missing a limb: STR or END −2.', loss: [[2, 1, ['STR', 'END']]] },
+  6: { t: 'Missing an eye or an ear: DEX −2.', loss: [[2, 1, ['DEX']]] },
+  7: { t: 'Injured: any two physical characteristics −1.', loss: [[1, 2]] },
+  8: { t: 'Radiation: 2D × 10 rads.', loss: [], rads: '2D' },
+  9: { t: 'Lightly injured: one physical characteristic −1.', loss: [[1, 1]] },
+  10: { t: 'Traumatised: PTSD or a similar disorder, no physical effect.', loss: [], hook: 'Traumatised: PTSD or a similar disorder (from a career injury)' },
+  11: { t: 'Scarred: no other permanent effect.', loss: [] },
+  12: { t: 'Flesh wound: no permanent effect.', loss: [] },
+};

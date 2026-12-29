@@ -168,7 +168,7 @@ try {
 
   // ---------- stage 3a: SPICA tables (HR-12) ----------
   { const D66 = []; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) D66.push(a * 10 + b);
-    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM', 'noReturn', 'plain', 'all', 'tableEvent', 'parole', 'eject', 'assignPick', 'mult', 'license', 'unlicense']);
+    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM', 'noReturn', 'plain', 'all', 'tableEvent', 'parole', 'eject', 'assignPick', 'mult', 'license', 'unlicense', 'anagathics']);
     const bad = []; const names = new Set(SKILLS.map(x => x.name));
     const cell = (c, where) => { if (/^contact/.test(c)) return; const o = G.options(c); if (!o.length || o.some(x => x.kind === 'skill' && !names.has(x.name))) bad.push(`${where}: ${c}`); };
     const walk = (fx, where) => { for (const f of fx || []) { for (const k of Object.keys(f)) if (!KNOWN.has(k)) bad.push(`${where}: unknown effect ${k}`);
@@ -307,6 +307,59 @@ try {
     const h = draft(); G.beginTerm(h, 'scholar', 'physician'); G.gainSkill(h, 'Medic', '', 3); h.ch.chars.EDU = 9; h.step = 'terms'; const rec = { wiz: h }; const opts = { save: () => {}, rerender: () => {}, root: document.createElement('div') };
     h.term.phase = 'licence'; dice({ '2D': 9 }); await WZ.click({ dataset: { wz: 'licence' } }, rec, opts); eq('a pass skips advancement', [!!h.licensed, h.term.phase === 'advance'], [true, false]);
     const k = draft(); G.beginTerm(k, 'scholar', 'physician'); k.step = 'terms'; k.term.phase = 'licence'; dice({ '2D': 3 }); await WZ.click({ dataset: { wz: 'licence' } }, { wiz: k }, opts); eq('a fail goes on to advancement', [!!k.licensed, k.term.phase], [false, 'advance']); }
+
+  const WZh = (await import('../js/chargen-ui.js')).html;
+  // ---------- stage 4: SPICA injury and benefit tables ----------
+  { eq('every career has a SPICA 2D benefit table', Object.keys(K.CAREERS).filter(k => !G.ALT_BENEFITS[k]), []);
+    eq('each 2D table has ten rows of cash and benefits', Object.values(G.ALT_BENEFITS).every(t => t.cash.length === 10 && t.ben.length === 10), true);
+    eq('the SPICA injury table runs 2 to 12', Object.keys(G.SPICA_INJURY).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    const g = draft(); g.opts.spicaInjury = true; G.beginTerm(g, 'army', 'infantry');
+    dice({ '2D': 6 }); eq('SPICA injury 6', G.rollInjury(g).row.loss, [[2, 1, ['DEX']]]);
+    eq('severely injured is row 3', G.rollInjury(g, 'severe').n, 3);
+    dice({ '2D': [9, 5] }); eq('twice, take the lower', G.rollInjury(g, 'twiceLow').n, 5);
+    const rads = g.rads || 0; dice({ '2D': [8, 4] }); G.rollInjury(g); eq('row 8: 2D × 10 rads', g.rads - rads, 40);
+    dice({ '2D': 10 }); G.rollInjury(g); eq('row 10: a trauma hook', g.hooks.at(-1).text.startsWith('Traumatised'), true);
+    g.opts.spicaInjury = false; dice({ '1D': 3 }); eq('option off: Core 1D', G.rollInjury(g).row, K.INJURY[3]); }
+  { const g = draft(); g.opts.spicaAltBenefits = true; const r = G.rec(g, 'agent'); r.terms = 3; r.benefit = 3; r.rank = 0; r.assign = 'law';
+    const n0 = G.benefitRolls(g, 'agent');
+    dice({ '2D': 6 }); eq('2D Cash 6: Cr4,000', G.rollBenefit(g, 'agent', 'cash').cash, 4000);
+    dice({ '2D': 2 }); const b = G.rollBenefit(g, 'agent', 'benefit'); eq('2D Benefits 2: nothing', [b.cell, b.opts], ['None', null]);
+    dice({ '2D': 12 }); const t = G.rollBenefit(g, 'agent', 'cash', 1); eq('13+: Roll Twice, the roll back plus one, past the Cash limit', [t.twice, G.benefitRolls(g, 'agent'), g.cashExtra, g.cashRolls], [true, n0 - 2 + 1, 2, 1]);
+    g.cashRolls = 3; dice({ '2D': 11 }); eq('a Roll Twice Cash roll past the limit', [G.rollBenefit(g, 'agent', 'cash').cash, g.cashExtra], [30000, 1]);
+    dice({ '2D': 8 }); eq('2D Benefits 8 (1e Trust/Network): a Contact', G.rollBenefit(g, 'agent', 'benefit').cell, 'Contact'); }
+  // ---------- stage 4: anagathics (Core p.49) ----------
+  { const g = draft(); g.ch.chars.SOC = 9; G.beginTerm(g, 'merchant', 'mm'); eq('anagathics offered at the start of a term', G.canStartAna(g), true);
+    dice({ '2D': 9 }); eq('SOC 10+ obtains them', [G.startAna(g).ok, !!g.ana, g.term.ana], [true, true, true]);
+    g.term.phase = 'survival'; dice({ '2D': [12, 3] }); eq('two Survival rolls: one failure is a mishap', G.survival(g).ok, false);
+    g.terms.push({ kind: 'career' }, { kind: 'career' }, { kind: 'career' }); dice({ '2D': 7 }); eq('ageing DM+1 in the first term on them', G.ageing(g).total, 7 - G.totalTerms(g) + 1);
+    g.terms.length = 0; g.term.phase = 'end'; const cash = 1000; g.cash = cash; dice({ '1D': 4 }); G.closeTerm(g); eq('a term costs 1D × Cr25,000', [g.anaCost, g.ana.terms], [100000, 1]);
+    const out = G.toRecord(g); eq('paid from cash, the rest as debt', [out.credits, out.debt - (g.debt || 0)], [0, 99000]);
+    G.beginTerm(g, 'merchant', 'mm', { how: 'continuing' }); eq('stop offered while on them', [G.canStopAna(g), G.canStartAna(g)], [true, false]);
+    dice({ '2D': 8 }); const x = G.stopAna(g); eq('stopping: an ageing roll without the DM', [g.ana, x.total], [null, 8 - G.totalTerms(g)]); }
+  { const g = draft(); G.beginTerm(g, 'merchant', 'mm'); dice({ '2D': 2 }); eq('a natural 2: Prisoner this term', [G.startAna(g).prison, g.term.career, G.rec(g, 'merchant').left], [true, 'prisoner', true]); }
+  { const g = draft(); G.beginTerm(g, 'citizen', 'corp'); dice({ '1D': 2 }); G.freeAna(g, 'Assistant 65'); g.term.phase = 'end'; G.closeTerm(g);
+    eq('free anagathics: no cost, one free term left', [g.anaCost || 0, g.ana.free, g.anaUsed], [0, 1, true]); }
+  { const WZ = await import('../js/chargen-ui.js'); const C = await import('../js/companion.js'); const g = draft(); g.ch.name = 'T'; g.conns = [{ id: 'a', kind: 'ally', name: 'Ann', note: 'school friend' }, { id: 'b', kind: 'rivalOrEnemy', name: 'Bo', note: '' }]; g.anaUsed = true; g.ch.chars.SOC = 8;
+    const prevC = C.rx; C.setRoller(e => ({ '2D': 9, '1D': 4, '1D+1': 5, '1D-1': 3, '1D-1 ': 3 })[e] ?? 7);
+    const out = WZ.finishRecord(g, { id: 'x' }, { contacts: true, wlt: true }); C.setRoller(prevC);
+    eq('Companion ratings rolled for each contact, names and notes kept', [out.contacts.length >= 2, out.contacts[0].name, out.contacts[0].affinity > 0, out.contacts[0].notes.startsWith('school friend'), typeof out.contacts[1].enmity], [true, 'Ann', true, true, 'number']);
+    eq('WLT −3 for anagathics', out.chars.WLT, Math.max(0, 8 + g.cashRolls - 3)); }
+  // ---------- stage 4: the Connections rule (Core p.19) ----------
+  { const g = draft(); g.ch.name = 'Erik'; const other = { id: 'k', name: 'Kathya', skills: [{ name: 'Pilot', spec: 'Small craft', level: 3 }], chars: { INT: 8, EDU: 8 }, notes: 'Old notes' };
+    const o = G.applyLink(g, { other: 'k', event: 'the undercover mission', skill: 'Streetwise|', oskill: 'Recon|' }, other);
+    eq('both gain a skill and the other gets a note', [G.levelOf(g.ch, 'Streetwise'), G.levelOf(o, 'Recon'), o.notes.includes('Connection (Core p.19) with Erik: the undercover mission'), other.skills.length], [1, 1, true, 1]);
+    const o2 = G.applyLink(g, { skill: '', oskill: 'Pilot|Small craft' }, other); eq('not above level 3', G.levelOf(o2, 'Pilot', 'Small craft'), 3); }
+  // ---------- stage 4: Enter roll mode ----------
+  { eq('typed ranges', [G.exprRange('2D'), G.exprRange('D3'), G.exprRange('D66'), G.exprRange('1D x 5')], [[2, 12], [1, 3], [11, 66], null]);
+    const WZ = await import('../js/chargen-ui.js'); const g = draft(); g.opts.rollMode = 'enter'; G.beginTerm(g, 'merchant', 'mm'); g.term.phase = 'survival'; g.step = 'terms';
+    const asked = []; const realPrompt = window.prompt; window.prompt = q => (asked.push(q), '11');
+    const prev = G.getRoller(); await WZ.click({ dataset: { wz: 'survival' } }, { wiz: g }, { save: () => {}, rerender: () => {}, root: document.createElement('div') });
+    window.prompt = realPrompt;
+    eq('Enter mode asks for the roll by name and uses it', [asked.length, /Survival/.test(asked[0]), g.log.some(l => /^Survival: .* \(2D 11 /.test(l.label)), g.term.survived], [1, true, true, true]);
+    eq('the app roller is back afterwards', G.getRoller() === prev, true); }
+  { const g = draft(); g.opts.rollMode = 'choose'; const rec = { wiz: g }; g.step = 'identity'; const h1 = WZh(rec);
+    g.ch.chars.SOC = 9; G.beginTerm(g, 'merchant', 'mm'); g.step = 'terms'; const h2 = WZh(rec); g.term = null; g.step = 'finish'; const h3 = WZh(rec); g.step = 'looks'; const h4 = WZh(rec);
+    eq('screens show the new options, anagathics, connections and Choose mode', [/spicaInjury/.test(h1) && /spicaAltBenefits/.test(h1) && /opts.rollMode/.test(h1), /Start anagathics/.test(h2), /Connections with other Travellers/.test(h3), /Choose mode/.test(h4)], [true, true, true, true]); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);

@@ -775,7 +775,7 @@ export const ASSIGN_TABLES = {
       62: E('An affair with your employer.', { benefit: 1 }, soc(1)),
       63: E('A senior assistant praises you.', { advDM: 2 }),
       64: E('Good advice from a retiring assistant.', { advDM: 4 }),
-      65: E('Anagathics from your employer: no ageing for 1D terms.', { hook: 'Anagathics: no ageing rolls for 1D terms (roll when it matters)' }),
+      65: E('Anagathics from your employer: no ageing for 1D terms.', { anagathics: 'free' }),
       66: promo('Your employer notices: automatic promotion.'),
     }) },
   broker: { name: 'Broker', src: 'SPICA CB3 p.23',
