@@ -267,6 +267,7 @@ The mainworld's detail is copied to `sys.mw` (`syncMain`). A gas giant mainworld
 - **Population concentration rating (PCR)** 1D + DMs (p.150-153). Population under 6 can become PCR 9.
 - **Culture profile** DXUS-CPEM (p.182-187).
 - **UWP and trade codes.**
+- **World tags** (ruling R-10): d66 on Table A and Table B of campaign/WORLD_TAGS.md, rerolling any result that contradicts this society or the mainworld (government above all). They show under the step's results and on the review step, where they can be rerolled, chosen (fitting tags only) or removed. Editing a society or mainworld field rerolls a tag that now clashes; saving checks them once more. See [03 World tags](03-sector-map-trade.md#world-tags).
 
 ## Step 9: other settled worlds (p.155-197)
 
@@ -283,6 +284,7 @@ The review step shows:
 
 - the whole system as a table of bodies: orbit, AU, type, size, UWP or physical summary, and habitable-zone class;
 - flags (nebula, cluster, protostar, primordial…);
+- the world tags;
 - every log;
 - Ask Claude prompts for descriptions.
 

@@ -1,0 +1,166 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../css/app.css"></head><body><pre id=o>running</pre><div id="ui" style="max-width:900px"></div>
+<script>
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for world tags (ruling R-10, campaign/WORLD_TAGS.md): data, the no-contradiction rules, rolling in every generation path, and the UI actions
+import * as store from '../js/store.js';
+import * as WT from '../js/worldtags.js';
+import * as WTU from '../js/worldtags-ui.js';
+import * as W from '../js/wbh.js';
+import * as WW from '../js/wbh-world.js';
+import * as WS from '../js/wbh-social.js';
+import { parseUWP } from '../js/rules.js';
+import * as map from '../js/map.js';
+import { quickWorld } from '../js/map.js';
+import * as wizard from '../js/wizard.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const F = (uwp, extra) => WT.factsOf(parseUWP(uwp), extra);
+try {
+  await store.init({ local: true });
+  // 1. Data: 72 tags, 36 per table, every d66 cell, five lists each and a Fits line
+  eq('1 count', WT.TAGS.length, 72);
+  for (const tb of ['A', 'B']) for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) ok(`1 cell ${tb}${a}${b}`, !!WT.TAG[`${tb}${a}${b}`]);
+  ok('1 lists', WT.TAGS.every(t => ['E', 'F', 'C', 'T', 'P'].every(k => t[k].length >= 2) && t.fits && t.desc));
+  eq('1 names', [WT.TAG.A14.name, WT.TAG.B66.name], ['Captive Government', 'Anomaly']);
+  // 2. Government rules are hard
+  const capt = F('B766660-9');   // Gov 6
+  const demo = F('B766620-9');   // Gov 2
+  ok('2 Captive Government fits Gov 6', WT.fits('A14', capt));
+  ok('2 Captive Government clashes with Gov 2', !WT.fits('A14', demo));
+  ok('2 reason names the government', /Government 6/.test(WT.check('A14', demo).hard[0]), WT.check('A14', demo).hard[0]);
+  ok('2 Religious Authority needs D or E', !WT.fits('A51', F('B7667A7-9')) && WT.fits('A51', F('B7667D7-9')));
+  ok('2 Religious Authority needs Law 6+', !WT.fits('A51', F('B7667D5-9')));
+  ok('2 Civil War Gov 7 or 0', WT.fits('A16', F('C766770-7')) && WT.fits('A16', F('C766700-7')) && !WT.fits('A16', F('C766740-7')));
+  ok('2 Charismatic Leader Gov A or C', WT.fits('A15', F('C7667A7-7')) && WT.fits('A15', F('C7667C7-7')) && !WT.fits('A15', F('C7667B7-7')));
+  // every Table A tag that names governments rejects the others
+  const GOVS = { A11: [1, 6, 3], A12: [7], A13: [8, 9], A14: [6], A15: [10, 12], A16: [7, 0], A21: [1], A22: [11, 15, 10], A23: [3, 7, 0], A24: [3, 1, 15], A25: [3, 12, 15], A32: [5, 3, 11], A33: [0, 1, 2], A34: [3, 5, 13, 14], A36: [15, 13, 10], A43: [6], A46: [15, 10, 11, 13], A51: [13, 14], A56: [1, 2, 3, 4], A62: [15, 9, 10], A63: [5, 9, 4], A65: [2, 4, 5] };
+  for (const [k, gs] of Object.entries(GOVS)) for (let g = 0; g <= 15; g++) {
+    const f = { ...F('A867000-C'), pop: 7, gov: g, law: 9 };
+    const govClash = WT.check(k, f).hard.some(x => /Government/.test(x));
+    if (govClash === gs.includes(g)) ok(`2 ${k} gov ${g}`, false, WT.check(k, f).hard.join('; '));
+  }
+  ok('2 gov sweep', true);
+  // 3. Other hard rules
+  ok('3 Table A needs people', WT.allowed('A', F('X000000-0')).length === 0);
+  ok('3 Wild Frontier needs Pop 1-4 and Law 0-3 and port D/E', WT.fits('B65', F('D766322-6')) && !WT.fits('B65', F('A766322-6')) && !WT.fits('B65', F('D766932-6')));
+  ok('3 Ocean Depths needs Hyd 9+', WT.fits('B46', F('C76A544-8')) && !WT.fits('B46', F('C766544-8')));
+  ok('3 Shipyard needs A/B and TL10+', WT.fits('B56', F('A766544-A')) && !WT.fits('B56', F('A766544-9')) && !WT.fits('B56', F('C766544-C')));
+  ok('3 Floating Cities: dense atmosphere or water world', WT.fits('B32', F('C8A9544-9')) && WT.fits('B32', F('C55A544-9')) && !WT.fits('B32', F('C556544-9')));
+  ok('3 Lost Technology needs TL 0-7', WT.fits('B43', F('C766544-7')) && !WT.fits('B43', F('C766544-8')));
+  ok('3 Extreme Weather needs air', !WT.fits('B25', F('C200544-8')));
+  // 4. WBH detail: native life, sophonts, tidal lock
+  const noLife = F('C766544-8', { mw: { biomass: 0, temp: 288 } });
+  const life = F('C766544-8', { mw: { biomass: 5, sophonts: 'Native sophonts', temp: 288, locked: 'star' } });
+  ok('4 Exotic Life needs life under the WBH', !WT.fits('B24', noLife) && WT.fits('B24', life));
+  ok('4 Exotic Life on a Core world is allowed', WT.fits('B24', F('C766544-8')));
+  ok('4 Native Sophonts is a lost human colony (HR-20): allowed without WBH sophonts', WT.fits('B31', noLife) && WT.fits('B31', F('C766544-8')) && !WT.fits('B31', F('C200544-8')));
+  ok('4 lost colony note shown and sent to Claude', /lost colony of humans/.test(WTU.tagsHTML([{ key: 'B31' }], F('C766544-8'))) && /lost colony/.test(WT.describe([{ key: 'B31' }])[0]));
+  ok('4 Twilight Band needs a lock to the star', !WT.fits('B61', noLife) && WT.fits('B61', life) && WT.fits('B61', F('C766544-8')));
+  // 5. Soft rules show but do not block
+
+  const ab = WT.check('A11', F('C766300-9'));
+  ok('5 soft clause listed', ab.hard.length === 1 && /Government/.test(ab.hard[0]));
+  const ab2 = WT.check('A11', F('C9A3361-9'));
+  ok('5 soft only', ab2.hard.length === 0 && ab2.soft.length === 1, JSON.stringify(ab2));
+  // 6. Rolling: many worlds, never a clash; at most one tag per table
+  let bad = 0, rolled = 0, none = 0;
+  for (let i = 0; i < 400; i++) {
+    const s = quickWorld('0101'); const f = WT.systemFacts(s);
+    rolled += s.worldTags.length;
+    if (WT.clashes(s.worldTags, f).length) bad++;
+    if (new Set(s.worldTags.map(x => x.key[0])).size !== s.worldTags.length) bad++;
+    if (f.pop >= 1 && s.worldTags.length !== 2) none++;
+    if (f.pop < 1 && s.worldTags.some(x => x.key[0] === 'A')) bad++;
+  }
+  eq('6 quick worlds never clash', bad, 0);
+  eq('6 every populated quick world gets two tags', none, 0);
+  // 7. WBH pipeline: full system generation, then tags against the WBH society and mainworld
+  let wbad = 0, wn = 0;
+  for (let i = 0; i < 40; i++) {
+    const sys = { rules: { dimStar: true, runaway: true } };
+    W.stepPrimary(sys, {}); W.stepCompanions(sys); W.stepWorldCounts(sys); W.stepOrbits(sys); W.stepSizes(sys); WW.stepDims(sys); WW.stepCandidates(sys); WW.stepPhysical(sys); WS.stepSocial(sys);
+    const f = WT.factsOf(parseUWP(sys.social.uwp), { codes: sys.social.codes, mw: sys.mw });
+    const L = []; const tags = WT.rollTags(f, L); wn += tags.length;
+    if (WT.clashes(tags, f).length) wbad++;
+    if (f.biomass === 0 && tags.some(t => ['B21', 'B24'].includes(t.key))) wbad++;
+    if (L.some(l => /undefined|NaN/.test(l))) wbad++;
+  }
+  eq('7 WBH systems never clash', wbad, 0);
+  ok('7 WBH systems got tags', wn >= 40, wn);
+  // 8. Repair after a UWP edit: a clashing tag is rerolled, a fitting one kept, an empty table stays empty
+  const tags = [{ key: 'A14', roll: 14 }, { key: 'B14', roll: 14 }];
+  let r = WT.repair(tags, F('B766660-9'));
+  eq('8 nothing to repair', r.changed, []);
+  r = WT.repair(tags, F('B766620-9'));
+  ok('8 Captive Government replaced on Gov 2', r.changed.length === 1 && r.changed[0].from === 'A14' && WT.fits(r.tags.find(t => t.key[0] === 'A').key, F('B766620-9')), JSON.stringify(r));
+  ok('8 Table B kept', r.tags.some(t => t.key === 'B14'));
+  r = WT.repair([{ key: 'B14' }], F('B766620-9'));
+  eq('8 removed Table A stays empty', r.tags.map(t => t.key), ['B14']);
+  r = WT.repair([{ key: 'A14' }], F('B760000-0'));
+  eq('8 depopulated world drops the society tag', r.tags, []);
+  // 9. UI actions
+  const s = { id: '0101', name: 'Test', uwp: 'B766660-9', worldTags: [{ key: 'A14', roll: 14 }, { key: 'B66', roll: 66 }] };
+  ok('9 html lists', /Captive Government/.test(WTU.panelHTML(s)) && /Enemies/.test(WTU.panelHTML(s)));
+  ok('9 pick refuses a clash', !WTU.change({ dataset: { wtk: 'pick', tb: 'A' }, value: 'A51' }, s));
+  ok('9 pick a fitting tag', WTU.change({ dataset: { wtk: 'pick', tb: 'A' }, value: 'A43' }, s) && s.worldTags[0].key === 'A43' && s.worldTags[0].chosen);
+  ok('9 reroll gives a different fitting tag', WTU.action({ dataset: { wt: 'reroll', tb: 'B' } }, s) && s.worldTags[1].key !== 'B66' && s.worldTags[1].key[0] === 'B');
+  ok('9 drop', WTU.action({ dataset: { wt: 'drop', tb: 'A' } }, s) && s.worldTags.length === 1);
+  ok('9 roll the missing table', WTU.action({ dataset: { wt: 'roll', tb: 'A' } }, s) && s.worldTags.length === 2 && WT.fits(s.worldTags[0].key, WT.systemFacts(s)));
+  s.uwp = 'B766620-9';
+  ok('9 clash warning after a hand edit', /clashes with the world/.test(WTU.panelHTML(s)) || !WT.clashes(s.worldTags, WT.systemFacts(s)).length);
+  s.worldTags = [{ key: 'A14' }];
+  ok('9 clash warning shown', /clashes with the world/.test(WTU.panelHTML(s)));
+  ok('9 claude context', /World tags/.test(WT.claudeContext(s)));
+  // 10. Choose list only offers fitting tags
+  const html = WTU.tagsHTML([{ key: 'A43' }], F('B766660-9'));
+  ok('10 choose list excludes Religious Authority on Gov 6', !/value="A51"/.test(html) && /value="A14"/.test(html));
+  // 11. The WBH wizard rolls tags at the society step, shows them, and saves them; the map panel shows and rerolls them
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  const root = document.getElementById('ui');
+  let rr = () => wizard.render(root);
+  wizard.bind(root, () => rr(), () => {});
+  store.del('systems', '0202');
+  wizard.openFor('0202'); rr();
+  root.querySelector('[data-act="rollall"]').click(); await tick(); await tick();
+  const dr = store.get('drafts', '0202') || store.all('drafts').find(x => x.hex === '0202');
+  const df = WT.factsOf(parseUWP(dr.sys.social.uwp), { codes: dr.sys.social.codes, mw: dr.sys.mw });
+  ok('11 wizard rolled tags', dr.sys.worldTags.length === (df.pop >= 1 ? 2 : 1), JSON.stringify(dr.sys.worldTags));
+  ok('11 wizard tags fit', !WT.clashes(dr.sys.worldTags, df).length);
+  ok('11 wizard log names the tags', dr.logs.social.some(l => /^Table B/.test(l)));
+  ok('11 review shows the tags', /World tags/.test(root.innerHTML) && root.querySelector('[data-wzt="reroll"]'));
+  const before = dr.sys.worldTags.find(t => t.key[0] === 'B').key;
+  root.querySelector('[data-wzt="reroll"][data-tb="B"]').click(); await tick();
+  const dr2 = store.get('drafts', dr.id);
+  ok('11 wizard reroll', dr2.sys.worldTags.find(t => t.key[0] === 'B').key !== before);
+  root.querySelector('[data-act="save"]').click(); await tick(); await tick();
+  const rec = store.get('systems', '0202');
+  ok('11 saved with tags', rec && rec.worldTags.length === dr2.sys.worldTags.length && !rec.wbh.worldTags, JSON.stringify(rec?.worldTags));
+  // reopening the saved system in the wizard keeps its tags through a save
+  wizard.openFor('0202'); rr();
+  ok('11 reopened draft has the tags', JSON.stringify(store.get('drafts', '0202').sys.worldTags) === JSON.stringify(rec.worldTags));
+  root.querySelector('[data-act="save"]').click(); await tick(); await tick();
+  ok('11 save after reopen keeps the tags', JSON.stringify(store.get('systems', '0202').worldTags) === JSON.stringify(rec.worldTags));
+  // map panel
+  root.innerHTML = ''; const mroot = document.createElement('div'); root.appendChild(mroot);
+  map.selectHex('0202'); rr = () => map.render(mroot); map.bind(mroot, () => rr(), () => {}); rr();
+  ok('11 panel shows tags', /World tags/.test(mroot.innerHTML) && mroot.querySelector('[data-wt="reroll"]'), mroot.innerHTML.length);
+  const b0 = store.get('systems', '0202').worldTags.find(t => t.key[0] === 'B').key;
+  mroot.querySelector('[data-wt="reroll"][data-tb="B"]').click(); await tick();
+  ok('11 panel reroll saved', store.get('systems', '0202').worldTags.find(t => t.key[0] === 'B').key !== b0);
+  // editing the UWP to a Gov that clashes rerolls the society tag
+  const cur = store.get('systems', '0202'); cur.worldTags = [{ key: 'A14' }, cur.worldTags.find(t => t.key[0] === 'B')]; cur.uwp = cur.uwp.slice(0, 4) + '76' + cur.uwp.slice(6); store.put('systems', cur, 0); rr();
+  const inp = mroot.querySelector('#sys-uwp'); inp.value = cur.uwp.slice(0, 5) + '2' + cur.uwp.slice(6); inp.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+  const ed = store.get('systems', '0202');
+  ok('11 UWP edit rerolled the clashing tag', !ed.worldTags.some(t => t.key === 'A14') && !WT.clashes(ed.worldTags, WT.systemFacts(ed)).length, JSON.stringify([ed.uwp, ed.worldTags]));
+  // a quick world from the panel button gets tags
+  store.del('systems', '0303'); map.selectHex('0303'); rr();
+  mroot.querySelector('[data-quick="0303"]').click(); await tick();
+  ok('11 quick roll button gives tags', (store.get('systems', '0303').worldTags || []).length >= 1);
+} catch (e) { fail++; out.push('THROW ' + (e.stack || e)); }
+document.getElementById('o').textContent = `worldtags: ${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

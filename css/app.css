@@ -360,6 +360,9 @@ button.tiny { min-height: 24px; padding: 1px 6px; font-size: .75rem; }
 .econ, .trade-profile { margin-top: .6rem; padding-top: .5rem; border-top: 1px solid var(--line, #3335); }
 .econ table, .trade-profile table { width: 100%; }
 .trade-profile textarea { width: 100%; }
+.wtags { margin-top: .6rem; padding-top: .5rem; border-top: 1px solid var(--line, #3335); }
+.wtag { margin: .4rem 0 .6rem; padding-left: .6rem; border-left: 3px solid var(--line-strong); }
+.wtag p { margin: .2rem 0; } .wtag-lists { margin: .2rem 0; padding-left: 1.1rem; }
 .business .biz-world { border-top: 1px solid var(--line, #3335); padding: .4rem 0; }
 .business h4 { margin: .8rem 0 .3rem; }
 .business h5 { margin: .2rem 0; font-size: 1em; }

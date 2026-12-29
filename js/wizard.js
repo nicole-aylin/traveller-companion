@@ -7,6 +7,8 @@ import { ehex, unhex, parseUWP, makeUWP, tradeCodes } from './rules.js';
 import { $, esc, renderInto, toast, confirmBox, askClaude, claudeHTML, getSample } from './ui.js';
 import { claudeContext } from './mapx.js';
 import { nameBtn } from './names-ui.js';
+import * as WT from './worldtags.js';
+import * as WTU from './worldtags-ui.js';
 import { hexCR, hexId, selectHex } from './map.js';
 
 const fmt = W.fmt;
@@ -50,7 +52,7 @@ export function openFor(hex) {
     const existing = store.get('systems', hex);
     if (existing) {
       d.name = existing.name;
-      if (existing.wbh) { d.sys = JSON.parse(JSON.stringify(existing.wbh)); STEPS.forEach(s => (d.done[s.key] = true)); d.step = STEPS.length - 1; }
+      if (existing.wbh) { d.sys = JSON.parse(JSON.stringify(existing.wbh)); d.sys.worldTags = existing.worldTags ? JSON.parse(JSON.stringify(existing.worldTags)) : []; STEPS.forEach(s => (d.done[s.key] = true)); d.step = STEPS.length - 1; }
     }
     store.put('drafts', d, 0);
   }
@@ -106,6 +108,13 @@ function runStep(d, key) {
           if (ex.pop > 0 && ex.tl < f.floor) log.push(`The published TL${ex.tl} is below the floor TL${f.floor} (First In ${f.fi}, WBH ${f.wbh}); the published digit stands (FI p.94, WBH p.133).`);
         }
       } else log = WS.stepSocial(sys);
+      // world tags (ruling R-10): rolled after the society, so they can be checked against it
+      {
+        const f = draftFacts(sys); const prev = store.get('systems', d.hex)?.worldTags;
+        log.push('World tags (ruling R-10, campaign/WORLD_TAGS.md): d66 on Table A and Table B; a result that clashes with this world is rolled again.');
+        if (prev?.length) { const r = WT.repair(prev, f, log); sys.worldTags = r.tags; if (!r.changed.length) log.push(`Kept the saved tags: ${WT.describe(r.tags).map(x => x.split(' (')[0]).join(', ')}`); }
+        else sys.worldTags = WT.rollTags(f, log);
+      }
       break;
     case 'secondary': log = WS.stepSecondary(sys); break;
     default: log = [];
@@ -126,7 +135,14 @@ function setMainSize(sys, size) {
   if (!mb.m && size === 0 && t.type === 'Terrestrial') t.type = 'Planetoid Belt';
   WW.bodyDims(sys, { w: mb.w, m: mb.m, mi: sys.main.moon, obj: t, isMoon: !!mb.m }, null);
 }
-const recalcSocial = sys => WS.recalcMain(sys);
+const draftFacts = sys => WT.factsOf(parseUWP(sys.social?.uwp), { codes: sys.social?.codes, zone: sys.zone, mw: sys.mw });
+// After an edit to the society or the mainworld, reroll any world tag that now clashes (ruling R-10)
+function fixTags(sys) {
+  if (!sys.worldTags?.length || !sys.social?.uwp) return;
+  const r = WT.repair(sys.worldTags, draftFacts(sys));
+  if (r.changed.length) { sys.worldTags = r.tags; toast(`World tags changed to fit: ${r.changed.map(c => `${WT.TAG[c.from]?.name || 'none'} → ${WT.TAG[c.to]?.name || 'none'}`).join(', ')}`); }
+}
+const recalcSocial = sys => { WS.recalcMain(sys); fixTags(sys); };
 const recalcSlot = (sys, s) => W.recalcSlot(sys, s);
 
 export function render(root) {
@@ -298,7 +314,8 @@ function results(d, key) {
       <label>P value${num('so-p', so.p, 1, '')}</label>
       <label>Bases<input id="so-bases" data-f="so-bases" value="${esc((so.bases || []).join(', '))}"></label>
       <label>Travel zone<select id="sys-zone" data-f="sys-zone"><option value="" ${!sys.zone ? 'selected' : ''}>Green</option><option value="A" ${sys.zone === 'A' ? 'selected' : ''}>Amber</option><option value="R" ${sys.zone === 'R' ? 'selected' : ''}>Red</option></select></label></div>
-    <p>Trade codes: ${(so.codes || []).map(c => `<span class="tag">${esc(c)}</span>`).join(' ') || 'none'}${so.zone ? ' · the rules suggest an Amber zone' : ''}</p>`;
+    <p>Trade codes: ${(so.codes || []).map(c => `<span class="tag">${esc(c)}</span>`).join(' ') || 'none'}${so.zone ? ' · the rules suggest an Amber zone' : ''}</p>
+    ${WTU.tagsHTML(sys.worldTags, draftFacts(sys), 'wzt')}`;
   }
   if (key === 'secondary') {
     const rows = WW.bodies(sys).filter(b => b.obj.social);
@@ -314,6 +331,7 @@ function results(d, key) {
       <ol class="worlds">${(sys.worlds || []).map(w => `<li>${esc(w.name)} <span class="muted">Orbit# ${fmt(w.orbit)} · ${fmt(w.au, 2)} AU · ${esc(w.type === 'Terrestrial' ? 'Size ' + w.code : w.code)}${w.moons.length ? ' · moons ' + w.moons.map(m => esc(m.code)).join(' ') : ''}</span>${sys.main?.world === w.id ? ' <b>mainworld</b>' : ''}</li>`).join('')}</ol>
       ${mw.diameter ? `<p>Mainworld: ${mw.diameter} km, ${mw.gravity} G, ${esc(mw.composition)}, atmosphere ${esc(mw.atmProfile)}, liquid ${esc(mw.hydProfile)}, ${mw.temp} K, day ${mw.solarDay == null ? 'locked' : mw.day + ' h'}, life ${esc(mw.lifeProfile)}, habitability ${mw.habitability}${mw.mspr != null ? `, MSPR ${mw.mspr}` : ''}${mw.fiType ? `, ${esc(mw.fiType)} world` : ''}.</p>` : ''}
       ${bodyTable(sys)}
+      ${sys.social?.uwp ? WTU.tagsHTML(sys.worldTags, draftFacts(sys), 'wzt') : ''}
       <label>Notes<textarea id="wz-notes" data-f="wz-notes" rows="5">${esc(sys.notes)}</textarea></label></div>`;
   }
   return '';
@@ -391,8 +409,9 @@ async function save(d) {
   const sys = d.sys; sys.name = d.name || WS.summarise(sys).name;
   const s = WS.summarise(sys);
   const prev = store.get('systems', d.hex) || {};
-  const rec = { ...prev, id: d.hex, hex: d.hex, name: sys.name, uwp: s.uwp, bases: s.bases, codes: s.codes, remarks: s.codes.join(' '), zone: sys.zone || '', pbg: s.pbg, stars: s.stars, source: 'wbh', wbh: JSON.parse(JSON.stringify(sys)), notes: prev.notes || sys.notes || '' };
-  delete rec.wbh.existing;
+  { const r = WT.repair(sys.worldTags || [], draftFacts(sys)); sys.worldTags = r.tags; }
+  const rec = { ...prev, id: d.hex, hex: d.hex, name: sys.name, uwp: s.uwp, bases: s.bases, codes: s.codes, remarks: s.codes.join(' '), zone: sys.zone || '', pbg: s.pbg, stars: s.stars, worldTags: sys.worldTags, source: 'wbh', wbh: JSON.parse(JSON.stringify(sys)), notes: prev.notes || sys.notes || '' };
+  delete rec.wbh.existing; delete rec.wbh.worldTags;
   store.put('systems', rec, 0);
   store.del('drafts', d.id);
   draftId = null;
@@ -418,6 +437,7 @@ export function bind(root, rerender, go) {
     if (act === 'close') { draftId = null; rerender(); }
     if (act === 'mwname') { const mb = W.mainworldBody(d.sys); const name = (d.name || '').trim(); if (mb && name) { (mb.m || mb.w).name = name; if (d.sys.mw) d.sys.mw.name = name; persist(d, 0); rerender(); toast(`The mainworld is now ${name}`); } }
     if (act === 'discard') { if (await confirmBox('Discard this draft? Any saved version of the system stays on the map.', 'Discard')) { store.del('drafts', d.id); draftId = null; rerender(); } }
+    if (b.dataset.wzt) { const n = WTU.apply(d.sys.worldTags, b.dataset.wzt, b.dataset.tb, draftFacts(d.sys), null, d.name || d.hex); if (n) { d.sys.worldTags = n; persist(d, 0); rerender(); } return; }
     if (act === 'roll') { runStep(d, STEPS[d.step].key); persist(d, 0); rerender(); }
     if (act === 'rollall') {
       for (let i = 0; i < STEPS.length - 1; i++) { const k = STEPS[i].key; if (d.done[k] !== true) runStep(d, k); }
@@ -439,6 +459,7 @@ export function bind(root, rerender, go) {
       const [w, mo] = (e.target.dataset.main || e.target.value).split('|');
       d.sys.main = { world: w, moon: mo === '' ? null : +mo }; d.sys.mw = null; markLater(d); persist(d, 0); rerender(); return;
     }
+    if (e.target.dataset.wztk) { const n = WTU.apply(d.sys.worldTags, 'pick', e.target.dataset.tb, draftFacts(d.sys), e.target.value); if (n) { d.sys.worldTags = n; persist(d, 0); rerender(); } return; }
     const r = applyField(d, id, e.target);
     if (r === 'later') markLater(d);
     if (r) { persist(d, 0); if (r !== 'quiet') rerender(); }

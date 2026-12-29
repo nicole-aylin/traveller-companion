@@ -31,6 +31,7 @@ Selecting a hex opens its panel. The panel shows:
 
 - **Header:** the name (editable), the UWP, the zone, and trade code tags with full names on hover.
 - **UWP table:** each digit with its Core description (Core p.249-261), the atmosphere gear needed, contraband by government, and law restrictions.
+- **World tags:** the mainworld's two tags ([World tags](#world-tags)), with their lists, Fits line and controls.
 - **Summary:** PBG, stars and allegiance, and whether the system is on an Xboat route. Then its route links and the news tool ([Xboat and other routes](#system-panel)). If the system has WBH detail, a list of every world and moon with its key data.
 - **Edit form:** UWP (changing it recomputes the trade codes), bases, zone, PBG, stars, allegiance, remarks. Also a delete button.
 - **Notes.**
@@ -134,6 +135,17 @@ Nothing is rolled: it's a reference figure for the referee.
 - Message costs: Mongoose 2e gives no price for sending an Xboat message.
 - Subsector names in the metadata XML aren't read by the Routes tab (the Systems tab reads them from tab-delimited data).
 
+## World tags
+
+**Status: built 2026-12-29** (ruling R-10 in campaign/HOUSE_RULES.md). Code: `js/worldtags-data.js` (the tag text, generated from [campaign/WORLD_TAGS.md](../../campaign/WORLD_TAGS.md) by `tools/build_worldtags.py`; edit the markdown and rerun it), `js/worldtags.js` (the fit rules, rolling and repair), `js/worldtags-ui.js` (system panel and wizard). Stored on the system record as `worldTags: [{ key, roll, rerolls, chosen? }]`, at most one per table; `key` is `A11`-`A66` or `B11`-`B66`. Tests: `test/worldtags.html` ([08](08-testing.md#test-pages)).
+
+- **When they are rolled:** in the quick Core mainworld and Fill empty hexes (`quickWorld`), and in the WBH wizard at the end of the Mainworld society step, where they are shown and can be changed before saving. Reopening a saved system in the wizard keeps its tags, rerolling only any that the new society contradicts. Imported, hand-added and older systems get tags from the panel's **Roll a Table A/B tag** buttons.
+- **How a tag is rolled:** d66 on the table; a result whose hard rules fail is rolled again (the roll log lists the rerolls and why). After 30 clashes, a random tag from those that fit. A Population 0 world gets no Table A tag, since every Table A tag describes a society.
+- **Hard rules (a contradiction):** the numeric clauses of each Fits line. Government lists are always hard. So are Population, Law, Starport, TL, Atmosphere and Hydrographics ranges. With WBH detail, Hostile Biosphere and Exotic Life need native life (biomass 1+), and Twilight Band needs a lock to the star. Under house rule HR-20, Native Sophonts is a lost human colony from thousands of years ago, so it doesn't need WBH native sophonts; the panel shows that reading (and Psionic Divide's) as "In this campaign" (`WT.NOTES`).
+- **Soft rules (usual fit):** trade codes and "often" or "strongest with" clauses. They show as "outside its usual fit" and never block a tag.
+- **Panel controls:** Reroll (a different fitting tag), Choose another (the list holds only fitting tags), Remove. Editing the UWP rerolls any tag that now clashes and says so in a toast; a tag that clashes for another reason shows a warning.
+- **Ask Claude:** the tags and their descriptions are added to the world context (`mapx.claudeContext`).
+
 ## Quick Core mainworld (Core p.248-261)
 
 ```
@@ -157,6 +169,7 @@ Stars       = one random main-sequence star: type from M M M K K G G F, subtype 
 ```
 
 - **Trade codes** come from the UWP (Core p.260, function `tradeCodes`).
+- **World tags:** two, rolled to fit the UWP ([World tags](#world-tags)).
 - **Fill empty hexes** puts a system in each empty hex of the view on 1D 4+ (Core p.247), each a quick mainworld.
 
 ## Sector import

@@ -19,6 +19,8 @@ import * as TF from './traffic.js';
 import * as XB from './xboat.js';
 import * as XU from './xboat-ui.js';
 import * as F from './food.js';
+import * as WT from './worldtags.js';
+import * as WTU from './worldtags-ui.js';
 
 const COLS = 32, ROWS = 40, SUB = 'ABCDEFGHIJKLMNOP';
 let view = 'A';          // subsector letter or 'all'
@@ -142,7 +144,7 @@ function panel(hex, s) {
       <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr>${foodRow(s)}</tbody></table>` : ''}
     <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}${XU.flagNote(s)}</p>
     ${XU.panelHTML(hex, s, { linking, news, ship })}
-    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${EU.panelHTML(s, u)}
+    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${WTU.panelHTML(s)}${EU.panelHTML(s, u)}
     ${wb ? wbhSummary(wb) : ''}
     ${MX.extraPanelHTML(hex, s, u)}
     <details><summary>Edit system</summary>
@@ -223,7 +225,9 @@ export function quickWorld(hex) {
   for (const [b, t] of Object.entries(BASE_TARGETS[w.port] || {})) { if (b === 'Highport') continue; let dm = 0; if (b === 'Corsair') dm = w.law === 0 ? 2 : w.law >= 2 ? -2 : 0; if (w.pop && r2() + dm >= t) bases.push({ Naval: 'N', Scout: 'S', Military: 'M', Corsair: 'C' }[b]); }
   const gg = r2() <= 9 ? 1 + Math.floor(Math.random() * 3) : 0, belts = r2() >= 8 ? 1 : 0;
   const types = ['M', 'M', 'M', 'K', 'K', 'G', 'G', 'F'];
-  return { id: hex, hex, name: 'World ' + hex, uwp: makeUWP(w), bases: bases.join(''), codes: tradeCodes(w), zone: '', pbg: `${w.pop ? 1 + Math.floor(Math.random() * 9) : 0}${belts}${gg}`, stars: `${types[Math.floor(Math.random() * types.length)]}${Math.floor(Math.random() * 10)} V`, source: 'quick', notes: '' };
+  const rec = { id: hex, hex, name: 'World ' + hex, uwp: makeUWP(w), bases: bases.join(''), codes: tradeCodes(w), zone: '', pbg: `${w.pop ? 1 + Math.floor(Math.random() * 9) : 0}${belts}${gg}`, stars: `${types[Math.floor(Math.random() * types.length)]}${Math.floor(Math.random() * 10)} V`, source: 'quick', notes: '' };
+  rec.worldTags = WT.rollTags(WT.systemFacts(rec)); // ruling R-10: two world tags that fit the UWP
+  return rec;
 }
 
 // ---------- Import (travellermap tab-delimited, T5 column and legacy SEC) ----------
@@ -304,6 +308,7 @@ export function bind(root, rerender, go) {
       const was = sh.location?.hex; sh.location = { hex: to }; const sys = store.get('systems', to); if (sys) SX.arrive(sh, sys); store.put('ships', sh, 0);
       LG.chronicle('move', `${sh.name} placed at ${sys?.name || to} (${to}) by hand${was ? `, from ${store.get('systems', was)?.name || was}` : ''}.`, { shipId: sh.id, hex: to, data: { from: was || null, to } }); rerender(); toast(`${sh.name} is now at ${sys?.name}`); }
     if (b.dataset.mx) { const s = store.get('systems', selected); if (s) MX.action(b, s, rerender); return; }
+    if (b.dataset.wt) { const s = store.get('systems', selected); if (s && WTU.action(b, s)) { sysSave(s, 0); rerender(); } return; }
     if (b.dataset.ea) { const s = store.get('systems', selected); if (s) EU.action(b, s, sysSave, rerender); return; }
     if (b.dataset.sysmap) { openSystem(store.get('systems', b.dataset.sysmap)); return; }
     if (b.dataset.wmap) { const rec = store.get('systems', b.dataset.wmap); const md = systemModel(rec); const mb = md && travelBodies(md.sys).find(x => x.isMain); if (mb && mb.kind !== 'belt') openWorld(rec, md.sys, mb); else toast('The mainworld is a planetoid belt or station: no world map'); return; }
@@ -331,11 +336,12 @@ export function bind(root, rerender, go) {
     const s = selected && store.get('systems', selected); if (!s) return;
     const map = { 'sys-name': 'name', 'sys-uwp': 'uwp', 'sys-bases': 'bases', 'sys-zone': 'zone', 'sys-pbg': 'pbg', 'sys-stars': 'stars', 'sys-alleg': 'allegiance', 'sys-notes': 'notes', 'sys-remarks': 'remarks' };
     if (e.target.dataset.mxk) { if (MX.change(e.target, s)) rerender(); return; }
+    if (e.target.dataset.wtk) { if (WTU.change(e.target, s)) { sysSave(s, 0); rerender(); } return; }
     if (e.target.dataset.ek) { if (EU.change(e.target, s)) { sysSave(s, 0); rerender(); } return; }
     if (e.target.dataset.pt || e.target.dataset.rel || e.target.dataset.xboat) { if (P.change(e.target, s)) { sysSave(s, 0); rerender(); } return; }
     if (!map[id]) return;
     s[map[id]] = e.target.value;
-    if (id === 'sys-uwp') { const u = parseUWP(s.uwp); if (u) s.codes = tradeCodes(u); }
+    if (id === 'sys-uwp') { const u = parseUWP(s.uwp); if (u) s.codes = tradeCodes(u); if (u && s.worldTags?.length) { const r = WT.repair(s.worldTags, WT.systemFacts(s)); if (r.changed.length) { s.worldTags = r.tags; toast(`World tags changed to fit the new UWP: ${r.changed.map(c => `${WT.TAG[c.from]?.name || 'none'} → ${WT.TAG[c.to]?.name || 'none'}`).join(', ')}`); } } }
     if (id === 'sys-remarks') s.codes = s.remarks.split(/\s+/).filter(t => TRADE_CODE_NAMES[t]);
     sysSave(s, 0); rerender();
   });
