@@ -5,6 +5,11 @@ import { rollExpr } from './dice.js';
 import { SKILLS, skillDef, charDM } from './rules.js';
 import * as K from './careers.js';
 import * as S from './spica-tables.js';
+import { CORE_TABLES, CORE_SUB } from './spica-core-tables.js';
+// every SPICA mishap/event table by key: the house careers' and the CB1 career-wide ones
+export const TABLES = { ...S.TABLES, ...CORE_TABLES };
+// CB1 p.4-11 career-wide tables for Core careers (Psion's is not used: psionics are hidden, R-8 Q3)
+export const WIDE = { agent: 'agentX', drifter: 'drifterX', entertainer: 'entertainerX', merchant: 'merchantX', noble: 'nobleX', rogue: 'rogueX', scholar: 'scholarX' };
 
 let rx = expr => rollExpr(expr)?.total ?? 0;
 export const setRoller = f => { rx = f || (expr => rollExpr(expr)?.total ?? 0); };
@@ -21,7 +26,7 @@ export function newDraft(opts = {}) {
     shares: 0, cash: 0, debt: 0, benefitsTaken: [], packageSkills: [], why: '', done: false,
   };
 }
-const say = (g, label, total) => { g.log.push({ label, total, term: g.terms.length }); return total; };
+export const say = (g, label, total) => { g.log.push({ label, total, term: g.terms.length }); return total; };
 
 // ---------- characteristics (Core p.9) ----------
 export const dmOf = (g, k) => charDM(+g.ch.chars[k] || 0);
@@ -227,29 +232,33 @@ export function survival(g) {
   if (!r.ok) { if (career(t.career).prison) t.stay = true; else t.eject = true; }   // prisoners are never ejected (Core p.52)
   return r;
 }
-// Which table a mishap or event comes from (HR-12): a house career always uses its SPICA table; an assignment
-// linked to one rolls 1D, 1-3 the Core table, 4-6 the SPICA table. `from`: 'core', a SPICA key, or unset to choose.
+// Which table a mishap or event comes from (HR-12, docs/21): a house career always uses its SPICA table; a house
+// assignment rolls 1D, 1-3 Core, 4-6 its own; a Core career with a CB1 career-wide table rolls 1-3 Core, 4-6 that
+// table, or 4 that table and 5-6 the assignment's when both exist. `from`: 'core', a SPICA key, or unset to choose.
 const d66 = () => rx('1D') * 10 + rx('1D');
 export function spicaLink(g, cid, aid = g.term?.assign) {
   const c = career(cid); if (c.spica) return { key: c.spica, only: true };
-  const a = c.assign?.[aid]; if (a?.spica && g.opts.spicaEvents !== false) return { key: a.spica, only: false };
-  return null;
+  if (g.opts.spicaEvents === false) return null;
+  const a = c.assign?.[aid]; const w = WIDE[cid];
+  if (a?.spica) return w && !a.house ? { key: a.spica, only: false, wide: w } : { key: a.spica, only: false };
+  return w ? { key: w, only: false } : null;
 }
 function pickTable(g, cid, from, what) {
   if (from) return from === 'core' ? null : from;
   const l = spicaLink(g, cid); if (!l) return null; if (l.only) return l.key;
-  const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4-6 ${S.TABLES[l.key].name})`); return n >= 4 ? l.key : null;
+  if (l.wide) { const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4 ${TABLES[l.wide].name}, 5-6 ${TABLES[l.key].name})`); return n <= 3 ? null : n === 4 ? l.wide : l.key; }
+  const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4-6 ${TABLES[l.key].name})`); return n >= 4 ? l.key : null;
 }
 export function rollMishap(g, cid = g.term.career, from) {
   if (from === 'core' && !career(cid).mishaps) from = undefined;   // a house career has no Core table
   const key = pickTable(g, cid, from, 'Mishap');
-  if (key) { const T = S.TABLES[key]; const n = rollDie(g, '2D', `${T.name} Mishap`); return { n, e: T.mishaps[n], from: key, label: `${T.name} Mishap ${n} (${T.src})` }; }
+  if (key) { const T = TABLES[key]; const n = rollDie(g, '2D', `${T.name} Mishap`); return { n, e: T.mishaps[n], from: key, label: `${T.name} Mishap ${n} (${T.src})` }; }
   const n = rollDie(g, '1D', `${career(cid).name} Mishap`); return { n, e: career(cid).mishaps[n - 1], from: 'core', label: `Mishap ${n}` };
 }
 export function rollEvent(g, cid = g.term.career, from) {
   if (from === 'core' && !career(cid).events) from = undefined;   // a house career has no Core table
   const key = pickTable(g, cid, from, 'Event');
-  if (key) { const T = S.TABLES[key]; const n = d66(); say(g, `${T.name} Event: D66 = ${n}`, n); return { n, e: T.events[n], from: key, label: `${T.name} Event ${n} (${T.src})` }; }
+  if (key) { const T = TABLES[key]; const n = d66(); say(g, `${T.name} Event: D66 = ${n}`, n); return { n, e: T.events[n], from: key, label: `${T.name} Event ${n} (${T.src})` }; }
   const n = rollDie(g, '2D', `${career(cid).name} Event`); return { n, e: career(cid).events[n], from: 'core', label: `Event ${n}` };
 }
 // Life Events: SPICA's two D66 tables (HR-12 point 6), or Core p.46 with the option off
@@ -265,7 +274,7 @@ export function rollUnusual(g, which = null) {
   if (which === 2) { const n = rollDie(g, '1D', 'Unusual Event (table 2)'); return { n, e: S.UNUSUAL2[n], label: `Unusual Event ${n} (SPICA CB1 p.13)` }; }
   const n = rollDie(g, '1D', 'Unusual Event'); return { n, e: K.UNUSUAL[n], label: `Unusual Event ${n}` };
 }
-export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
+export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key] || CORE_SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
 // Radiation (Core p.81): SPICA results in tens of rads; negative for treatment
 export function addRads(g, die, why) { const neg = die.startsWith('-'); const n = rollDie(g, die.replace('-', ''), why) * 10; g.rads = Math.max(0, (g.rads || 0) + (neg ? -n : n)); say(g, `Radiation ${neg ? '−' : '+'}${n} rads: ${g.rads} in all`, g.rads); return n; }
 

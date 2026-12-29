@@ -1,6 +1,6 @@
 # Character creation wizard
 
-**Stages 1, 2 and 3a built 2026-12-29** (the Core rules, SPICA appearance and family, the house careers and SPICA Life Events: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
+**Stages 1, 2, 3a and 3b part 1 built 2026-12-29** (the Core rules, SPICA appearance and family, the house careers, SPICA Life Events and the CB1 career-wide tables: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
 
 **Create with the wizard** on the Crew tab starts a draft character; until it is finished the Crew tab shows the wizard in place of its sheet. The wizard writes the same character record ([01](01-architecture.md#records)), plus the new fields listed under [Record fields](#record-fields).
 
@@ -17,10 +17,11 @@ Book codes in this document: **Core** = Core Rulebook 2022, **Comp** = Traveller
 | 1 | Core rules: identity, characteristics, homeworld and background skills, university and military academy, the 12 Core careers and Prisoner (qualification, the Draft and Drifter, basic training, skill tables, survival, mishaps, events, life and unusual events, commission, advancement, ageing and ageing crises, injuries), mustering out (Cash and Benefits, ship shares, pensions, medical bills), skills packages, people known, Companion characteristics if their options are on, the jump sickness number (HR-1) | **Built 2026-12-29** |
 | 2 | SPICA physical features with ageing looks, and family background (steps 3–4) | **Built 2026-12-29** |
 | 3a | The HR-12 house careers (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion) with their SPICA mishap and event tables, and SPICA Life and Unusual Events (HR-12 point 6) | **Built 2026-12-29** |
-| 3b | The linked SPICA tables for the Core careers' assignments (the CB1 career-wide tables and the assignment tables in [Linked tables](#spica-mishap-and-event-tables-hr-12)) | Not built: Core assignments use Core tables only until then |
+| 3b part 1 | The CB1 career-wide tables for Agent, Drifter, Entertainer, Merchant, Noble, Rogue and Scholar (CB1 p.4–11) | **Built 2026-12-29** |
+| 3b part 2 | The assignment tables in [Linked tables](#spica-mishap-and-event-tables-hr-12) (CB1, CB2, CB3 careers) | Not built: until then the 1D is 1–3 Core, 4–6 career-wide, and careers with no career-wide table (Army, Citizen, Marine, Navy, Scout, Prisoner) use Core tables only |
 | 4 | The Connections rule (step 9), Companion contact ratings, anagathics, Aslan and Vargr, the Enter and Choose roll modes, and the optional SPICA injury and benefit tables | Not built |
 
-Code: `js/careers.js` (the Core tables and the house careers), `js/spica-tables.js` (SPICA Life, Unusual, mishap and event tables), `js/chargen.js` (rules), `js/looks-family.js` (SPICA appearance and family), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
+Code: `js/careers.js` (the Core tables and the house careers), `js/spica-tables.js` (SPICA Life and Unusual Events and the house careers' tables), `js/spica-core-tables.js` (the CB1 career-wide tables), `js/chargen.js` (rules), `js/looks-family.js` (SPICA appearance and family), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
 
 ### How stage 1 works
 
@@ -60,6 +61,20 @@ Code: `js/careers.js` (the Core tables and the house careers), `js/spica-tables.
 - **SP7.** Psionic results do nothing (R-8 Q3). Addictions and amnesia are hooks for the referee.
 - **SP8.** The Wastelander's environment (gas giant, hellworld, radlands) is flavour and not asked for; its radiation results are tracked in rads.
 - **SP9.** With no career yet (a Life Event during university), results that touch this career's Benefit rolls do nothing.
+
+### How stage 3b part 1 works
+
+- Agent, Drifter, Entertainer, Merchant, Noble, Rogue and Scholar roll 1D for each mishap and event: 1–3 the Core table, 4–6 the CB1 career-wide table. When part 2 adds an assignment table, the split becomes 1–3 Core, 4 career-wide, 5–6 assignment. The house assignments (Bounty Hunter, Wastelander) keep their own split.
+- New effects: Ship Shares; a Personal Development roll; one roll on another assignment's table of this career; an Enemy only if you have none; an Ally who turns Enemy, or a new Enemy if you have no Ally.
+
+### Stage 3b interpretations
+
+- **SP10.** Psion's career-wide table (CB1 p.9) is not used: psionics are hidden (R-8 Q3).
+- **SP11.** Specialities in SPICA checks are dropped where the app checks a skill by name (the noble's duel is Melee 8+, not Melee (blade)); the skill gained keeps its speciality.
+- **SP12.** "Lose your benefit throw for this term" is a lost Benefit roll; "lose all benefit throws from this career" removes them all, as Core's.
+- **SP13.** Rogue mishap 12 "Severely injured, as a 2 on the Injury table" uses Core's severe injury. Agent mishap 9 (someone close is hurt) is a note: the wizard does not track family injuries.
+- **SP14.** Rogue and Citizen events (Agent event 41) use those careers' own table choice, so they can come from the Rogue career-wide table too.
+- **SP15.** 1e skills: Remote Operations → Electronics (remote ops); Sensors → Electronics (sensors); Comms → Electronics (comms); Computers → Electronics (computers); Trade → Profession; Social Science → Science (psychology, sophontology or linguistics); Physical Science → Science (physics or chemistry); Life Science → Science (biology); Mechanical → Mechanic; Animals (riding) → Animals (handling).
 
 ### Stage 2 interpretations
 
@@ -436,7 +451,7 @@ Where an assignment lists two SPICA tables, choose the one that fits the Travell
 - "Take the Drifter career next term" → Core Drifter. "Prisoner (Convict)" or "Prisoner" → Core Prisoner (Core p.52, 56). Any other named SPICA career that isn't adopted → the nearest Core career from [the comparison](#spica-careers-compared-with-core), with the same qualification bonus.
 - Rads → Core radiation (p.81). Addiction → a condition on the sheet ([02](02-crew-ship-dice.md#01-shared-character-conditions)). "Lose a rank" → rank −1, keeping skills already gained.
 - "Disaster! Roll on the Mishap table, but you are not ejected" (event 11) works as Core's event 2: roll the mishap on the same table set, chosen as above.
-- Psionic results are re-rolled unless the Traveller has PSI.
+- Psionic results do nothing, since psionics are hidden (R-8 Q3; SP7).
 - A SPICA mishap that says you may stay in the career overrides Core's "a mishap ends the career" for that term.
 - Where a CB1 expanded entry repeats a Core entry, use the Core 2e wording (2e added some results, such as the Prisoner chance on Agent and Drifter mishaps).
 
