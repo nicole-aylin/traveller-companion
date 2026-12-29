@@ -8,14 +8,15 @@ import { $, esc, cr, modal, toast, confirmBox, askClaude, claudeHTML, getSample,
 import { now } from './campaign.js';
 import { currentShipId, cargoUsed } from './ship.js';
 import * as MU from './missions-ui.js';
+import * as CU from './calendar-ui.js';
 
 let page = null;        // day id shown; null = the campaign day
 let filter = 'all';
-let tab = 'log';         // 'log' or 'missions' (25 §3)
+let tab = 'log';         // 'log', 'calendar' or 'missions' (25 §3, 26 §1)
 let canAsk = null;      // Ask Claude available (checked once)
 let busy = false;
 const DRAFT = 'trav-log-draft';
-const ICON = { note: '✎', jump: '⤳', arrive: '⤓', move: '→', damage: '✷', repair: '⚒', maint: '⚙', pax: '☺', freight: '▦', cargo: '▦', money: '¢', fuel: '◍', crew: '☺', condition: '✚', combat: '⚔', encounter: '!', clock: '◷', stores: '▤', mission: '◔' };
+const ICON = { note: '✎', jump: '⤳', arrive: '⤓', move: '→', damage: '✷', repair: '⚒', maint: '⚙', pax: '☺', freight: '▦', cargo: '▦', money: '¢', fuel: '◍', crew: '☺', condition: '✚', combat: '⚔', encounter: '!', clock: '◷', stores: '▤', mission: '◔', oracle: '⁇', calendar: '▦', initiative: '⚔' };
 const FILTERS = [['all', 'All'], ['notes', 'Notes'], ['events', 'Events'], ['claude', 'Claude']];
 const keep = e => filter === 'all' || (filter === 'notes' && e.source === 'user') || (filter === 'events' && e.source === 'app') || (filter === 'claude' && e.source === 'claude');
 
@@ -26,6 +27,7 @@ const setDraft = v => { try { sessionStorage.setItem(DRAFT, v); } catch {} };
 const sysName = hex => store.get('systems', hex)?.name || hex || '';
 const ship = () => store.get('ships', currentShipId()) || null;
 const captainOf = s => { const c = (s?.crew || []).find(x => x.role === 'Captain' && x.charId); return c ? store.get('chars', c.charId)?.name || '' : ''; };
+export const openTab = t => { tab = t; };
 export const todayCount = () => LG.getDay(todayId())?.entries.length || 0;
 
 export function render(root) {
@@ -35,7 +37,10 @@ export function render(root) {
   const prev = LG.prevDay(id), next = LG.nextDay(id);
   const entries = LG.sorted(d).filter(keep);
   const out = d && LG.outOfDate(d);
-  const tabs = MU.enabled() ? `<div class="chips tabs" role="tablist" aria-label="Log view"><button role="tab" class="chip ${tab === 'log' ? 'on' : ''}" data-lgtab="log" aria-selected="${tab === 'log'}">Captain's log</button><button role="tab" class="chip ${tab === 'missions' ? 'on' : ''}" data-lgtab="missions" aria-selected="${tab === 'missions'}">Missions</button></div>` : '';
+  const TABS = [['log', "Captain's log"], ['calendar', 'Calendar'], ...(MU.enabled() ? [['missions', 'Missions']] : [])];
+  const cur = TABS.some(([k]) => k === tab) ? tab : 'log';   // a hidden Missions tab shows the log, and comes back when the option does
+  const tabs = `<div class="chips tabs" role="tablist" aria-label="Log view">${TABS.map(([k, n]) => `<button role="tab" class="chip ${cur === k ? 'on' : ''}" data-lgtab="${k}" aria-selected="${cur === k}">${n}</button>`).join('')}</div>`;
+  if (tab === 'calendar') { renderInto(root, tabs + CU.html()); return; }
   if (tab === 'missions' && MU.enabled()) { renderInto(root, tabs + MU.html()); return; }
   renderInto(root, `${tabs}
   <section class="card log-head">
@@ -99,6 +104,7 @@ export function bind(root, rerender, go) {
   root.addEventListener('lg-redraw', rerender);
   root.addEventListener('input', e => { if (e.target.id === 'lg-text') setDraft(e.target.value); });
   root.addEventListener('change', e => {
+    if (tab === 'calendar') { if (CU.change(e) === 'rerender') rerender(); return; }
     if (MU.change(e)) return;
     const id = shownId();
     if (e.target.id === 'lg-title') { LG.setTitle(id, e.target.value); rerender(); }
@@ -108,6 +114,7 @@ export function bind(root, rerender, go) {
   root.addEventListener('click', async e => {
     const tb = e.target.closest('[data-lgtab]')?.dataset.lgtab; if (tb) { tab = tb; rerender(); return; }
     if (e.target.closest('[data-ms]')) { await MU.click(e, rerender); return; }
+    if (tab === 'calendar') { await CU.click(e, rerender, id => { tab = 'log'; page = id === todayId() ? null : id; rerender(); }); return; }
     const f = e.target.closest('[data-lgf]')?.dataset.lgf; if (f) { filter = f; rerender(); return; }
     const eid = e.target.closest('[data-lge]')?.dataset.lge; if (eid) { editDialog(eid, rerender); return; }
     const a = e.target.closest('[data-lg]')?.dataset.lg; if (!a) return;

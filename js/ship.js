@@ -26,6 +26,7 @@ import * as TF from './traffic.js';
 import { stampStr } from './travel.js';
 import * as KU from './locker-ui.js';
 import * as UK from './upkeep.js';
+import * as CPU from './crewpay-ui.js';
 
 let wind = 'none';
 let view = 'sheet'; // 'sheet', 'combat' (the space combat tracker) or 'vehicles'
@@ -59,8 +60,8 @@ export function render(root) {
       <div class="chips" role="tablist" aria-label="Ships">${ships.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('')}</div>
       <button class="primary" data-act="new">New ship</button>
     </div>
-    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button><button role="tab" class="chip ${view === 'vehicles' ? 'on' : ''}" data-shiptab="vehicles" aria-selected="${view === 'vehicles'}">Vehicles${store.all('vehicles').length ? ` <span class="small">${store.all('vehicles').length}</span>` : ''}</button></div>
-    ${view === 'combat' ? CU.html(s?.id) : view === 'vehicles' ? VU.html() : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
+    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button><button role="tab" class="chip ${view === 'vehicles' ? 'on' : ''}" data-shiptab="vehicles" aria-selected="${view === 'vehicles'}">Vehicles${store.all('vehicles').length ? ` <span class="small">${store.all('vehicles').length}</span>` : ''}</button><button role="tab" class="chip ${view === 'crew' ? 'on' : ''}" data-shiptab="crew" aria-selected="${view === 'crew'}">Crew &amp; morale${s?.morale?.mor != null ? ` <span class="small">MOR ${s.morale.mor}</span>` : ''}</button></div>
+    ${view === 'combat' ? CU.html(s?.id) : view === 'vehicles' ? VU.html() : view === 'crew' ? CPU.html(s) : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
 }
 
 function sheet(s) {
@@ -202,6 +203,7 @@ export function bind(root, rerender) {
   const save = (s, d) => store.put('ships', s, d);
   root.addEventListener('input', e => {
     if (view === 'vehicles') { VU.input(e.target); return; }
+    if (view === 'crew') return;
     const s0 = sh(); if (s0 && SX.inputAction(e.target, s0, save)) return;
     const k = e.target.dataset.k; const s = sh(); if (!k || !s) return;
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? (e.target.value === '' ? '' : +e.target.value) : e.target.value;
@@ -210,6 +212,7 @@ export function bind(root, rerender) {
   root.addEventListener('change', e => {
     if (e.target.dataset.ck) { if (CU.change(e.target)) rerender(); return; }
     if (view === 'vehicles') { if (VU.change(e.target)) rerender(); return; }
+    if (view === 'crew') { const s1 = sh() && store.thaw(sh()); if (!s1) return; const r = CPU.change(e, s1); if (r === 'save') { save(s1, 0); rerender(); } else if (r) rerender(); return; }
     if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
     if (e.target.id === 's-wind') { wind = e.target.value; return; }
     const s = sh();
@@ -235,6 +238,7 @@ export function bind(root, rerender) {
     if (b.dataset.shiptab) { view = b.dataset.shiptab; if (b.dataset.startcombat && !CU.hasActive() && sh()) CU.startWith(sh().id); rerender(); window.scrollTo({ top: 0 }); return; }
     if (b.dataset.cb) { await CU.click(b, { rerender, shipId: () => sh()?.id, addLedger, jump: x => SX.jumpDialog(x) }); return; }
     if (b.dataset.va) { await VU.click(b, { rerender, addLedger }); return; }
+    if (b.dataset.cp) { const s1 = sh() && store.thaw(sh()); if (s1) await CPU.click(b, s1, { rerender, addLedger, root }); return; }
     if (b.dataset.openveh) { VU.select(b.dataset.openveh); view = 'vehicles'; rerender(); window.scrollTo({ top: 0 }); return; }
     const act = b.dataset.act; const s = sh();
     if (act === 'new') { const nb = BLANK(); if (LSU.enabled()) LS.setup(nb, 'full'); const x = save(nb, 0); current = x.id; rerender(); return; }

@@ -484,3 +484,25 @@ button.ghost.on { border-color: var(--ok); color: var(--ok); }
 .lbl-sm { display: none; }
 @media (max-width: 420px) { .lbl-lg { display: none; } .lbl-sm { display: inline; } }
 @media (max-width: 560px) { .item-row.armour { grid-template-columns: 1fr 1fr auto; } .item-row.armour > .gear-pick { grid-column: 1 / -1; } }
+
+/* Calendar, oracle, initiative (app/docs/26-play-aids.md) */
+.cal-grid { display: grid; grid-template-columns: 4.2em repeat(7, minmax(0, 1fr)); gap: 4px; margin: 8px 0; }
+.cal-grid.one { grid-template-columns: minmax(0, 12em); }
+.cal-wk { align-self: center; }
+.cal-day { min-height: 74px; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 4px; gap: 2px; font-weight: 400; text-align: left; position: relative; border-color: var(--line); background: var(--panel-2); overflow: hidden; }
+.cal-day.today { border: 2px solid var(--line-strong); }
+.cal-day.on { outline: 3px solid var(--amber); outline-offset: -3px; }
+.cal-day.holiday { background: var(--panel); }
+.cal-n { font-size: .8rem; font-weight: 700; }
+.cal-marks { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.cal-ev { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-ev.done { text-decoration: line-through; color: var(--muted); }
+.cal-ev.k-deadline, .cal-ev.k-reminder { color: var(--amber); }
+.cal-log { position: absolute; top: 3px; right: 5px; font-size: .7rem; color: var(--muted); }
+.cal-list { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
+.cal-list li { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.cal-list li > span { flex: 1; min-width: 12em; }
+.or-event { border-left: 3px solid var(--amber); padding: 6px 10px; margin: 8px 0; }
+table.ini td { vertical-align: top; }
+tr.ini-cur { background: color-mix(in srgb, var(--amber) 18%, transparent); }
+@media (max-width: 600px) { .cal-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); } .cal-wk { grid-column: 1 / -1; } .cal-day { min-height: 52px; } .cal-ev { display: none; } .cal-marks:not(:empty)::after { content: '•'; } }

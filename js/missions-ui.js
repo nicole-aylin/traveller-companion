@@ -50,7 +50,7 @@ export function html() {
     <div class="row wrap"><input id="ms-adv-name" class="name-input small-title" value="${esc(a.name)}" placeholder="Name of the adventure (optional)" aria-label="Adventure name"></div>
     <div class="row wrap" style="align-items:center"><span>Chaos Factor</span><button class="ghost" data-ms="chaos" data-d="-1" ${a.chaos <= MS.CHAOS_MIN ? 'disabled' : ''} aria-label="Chaos Factor down">−1</button><span class="big-num" id="ms-chaos">${a.chaos}</span><button class="ghost" data-ms="chaos" data-d="1" ${a.chaos >= MS.CHAOS_MAX ? 'disabled' : ''} aria-label="Chaos Factor up">+1</button>
       <button class="ghost" data-ms="newadv">New adventure…</button></div>
-    <p class="small muted">At the end of each scene: +1 if it was out of the Travellers’ control, −1 if they were in control (1-9, start 5).${a.started ? ` Started ${esc(stampStr(a.started))}.` : ''} The referee rolls the Fate Chart, scenes and random events with roll.py; twists stay in the referee’s roll log.</p>
+    <p class="small muted">At the end of each scene: +1 if it was out of the Travellers’ control, −1 if they were in control (1-9, start 5).${a.started ? ` Started ${esc(stampStr(a.started))}.` : ''} Ask the Fate Chart, check scenes and roll random events on the Oracle view; the referee’s hidden rolls and twists stay in the referee’s roll log (roll.py).</p>
   </section>
   <section class="card">
     <h2>Threads <span class="hint">${open.length} open</span></h2>

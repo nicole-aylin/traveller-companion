@@ -51,7 +51,7 @@ The Log view gets two tabs, **Captain's log** and **Missions**. The Missions tab
 2. **Threads:** open threads first, then the closed ones under a fold. Each card shows the title, kind, patron, job size, deadline (marked **overdue** once the campaign clock passes it), pay, and the clock.
 3. **Characters:** NPCs and groups in this adventure, with a name, a note, and an optional link to a contact. Add, edit and remove.
 
-Mythic's Fate Chart, random events and scene rolls are not in the app: the referee rolls them with `campaign/tools/roll.py` (HR-16).
+Mythic's Fate Chart, random events and scene checks are on the **Oracle** view ([26 §3](26-play-aids.md#3-oracle)), which shares this Chaos Factor. The referee's hidden rolls (a twist, a check the player must not see) still go through `campaign/tools/roll.py` (HR-16).
 
 ### 3.1 A new thread
 

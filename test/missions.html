@@ -179,7 +179,7 @@ try {
   click(root.querySelector('[data-ms=chaos][data-d="1"]')); eq('Chaos +1 by button', MS.adventure().chaos, 6);
   click(root.querySelector('[data-ms=addchar]')); { const m = last(); m.querySelector('#mc-name').value = 'Kidnapper'; click(m.querySelector('#mc-ok')); }
   ok('character listed', /Kidnapper/.test(root.textContent));
-  setOpt('missions', false); redraw(); ok('option off: no tab', !root.querySelector('[data-lgtab]') && /Captain's log/.test(root.textContent)); setOpt('missions', true); redraw();
+  setOpt('missions', false); redraw(); ok('option off: no tab', !root.querySelector('[data-lgtab="missions"]') && /Captain's log/.test(root.textContent)); setOpt('missions', true); redraw();
   // 10. the Missions tab with a contact as patron
   store.put('chars', { id: 'Ana', name: 'Ana', chars: { SOC: 7 }, contacts: [{ id: 'k1', name: 'Marquis Sten', kind: 'ally' }] }, 0);
   eq('contacts listed', MS.allContacts().map(c => c.name), ['Marquis Sten']);

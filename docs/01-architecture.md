@@ -2,16 +2,19 @@
 
 ## Screens and routing
 
-The app is a single page with six views. The current view is the URL hash.
+The app is a single page with seven views, six of them in the nav bar. The current view is the URL hash.
 
 | Hash | View | Module | Purpose |
 |---|---|---|---|
 | `#crew` | Crew | `crew.js` | Character sheets and rolls |
 | `#ship` | Ship | `ship.js` | Ship sheets, crew roles, fuel, finances, ship rolls; the space combat tracker on its second tab (`combat-ui.js`, [19](19-space-combat.md)); vehicles on its third (`vehicles-ui.js`, [15](15-vehicles.md)) |
 | `#map` | Map | `map.js` | Sector hex map, system panel, import, system and world maps |
-| `#create` | Create | `wizard.js` | WBH system wizard |
+| `#create` | Create | `wizard.js` | WBH system wizard. Not in the nav bar: it is the **Create system** tab of the Map view (`under: 'map'` in `VIEWS`), and the Map item stays lit while it is shown |
 | `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers (with **Book passengers…** on each destination) |
-| `#log` | Log | `log-ui.js` | The captain's log: one page per campaign day, notes, entries the app records, Claude's summaries, export and import ([20](20-captains-log.md)); the Missions tab (`missions-ui.js`, [25](25-missions.md)) |
+| `#oracle` | Oracle | `oracle-ui.js` | The Mythic Fate Chart, random events, scene check, Solo NPC reactions and colourful locals ([26 §3](26-play-aids.md#3-oracle)) |
+| `#log` | Log | `log-ui.js` | The captain's log: one page per campaign day, notes, entries the app records, Claude's summaries, export and import ([20](20-captains-log.md)); the Calendar tab (`calendar-ui.js`, [26 §1](26-play-aids.md#1-calendar)); the Missions tab (`missions-ui.js`, [25](25-missions.md)) |
+
+**Tabs that are views.** `SUBTABS` in `app.js` lists views shown as tabs of another: the Map view has **Sector map** (`#map`) and **Create system** (`#create`). The tab bar (`#subtabs`, above the view containers) is drawn with the nav and hidden on other views. Each tab is still its own view, so links to `#create` and `go('create', { hex })` work as before.
 
 Each view module exposes two functions:
 
@@ -47,12 +50,13 @@ The main collections each hold one document per item, keyed by `id`:
 | `systems` | One record per occupied hex (the id is the 4-digit hex, e.g. `0304`) |
 | `drafts` | Wizard drafts in progress (one per hex) |
 | `markets` | Rolled market results per world (id = hex) |
-| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`); `log` (the captain's log options: `{ auto, style }`); `adventure` (the current adventure's Chaos Factor and Characters list, see [Thread](#thread-threads)) |
+| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`); `log` (the captain's log options: `{ auto, style }`); `adventure` (the current adventure's Chaos Factor and Characters list, see [Thread](#thread-threads)); `oracle` (the last 40 oracle answers), `oracleTables` (the imported Mythic and Solo tables), `initiative` (the personal combat in progress) and `shop` (equipment search attempts), see [26](26-play-aids.md) |
 | `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
 | `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
 | `combats` | Space combats, one document per combat: its ships, ranges, salvoes, timers and log (see [19 The combat record](19-space-combat.md#1-the-combat-record-combats)) |
 | `log` | The captain's log, one document per campaign day that has anything in it, id `1105-042` (see [20 The log record](20-captains-log.md#1-the-log-record-log)) |
 | `threads` | Mythic threads (missions, personal goals, loose ends), one document per thread, each with its progress clock and pay (see [Thread](#thread-threads)) |
+| `events` | Calendar event notes, one document per event: `{ id, year, day, hour, title, note, kind, done, repeat, created }` (see [26 §1.2](26-play-aids.md#12-the-record-events-one-document-per-event)) |
 | `vehicles` | Vehicles, one document per vehicle (see [15 The vehicle record](15-vehicles.md#1-the-vehicle-record-vehicles)); also `inBay`, `halfShip`, `payer` (`ship:<id>` or `char:<id>`; empty = the carrying ship), `preset`, `used`, `lastWorkshop`, and on critical hits `bands`, `leak`, `lost`, `armourLoss` (by facing), `cargoLost`, `weapons` |
 
 **Back ends** (chosen in this order):
@@ -151,6 +155,13 @@ The id is `rt-<type>-<a>-<b>`, where an end outside the sector is written `<hex>
   opened: stamp, closed: stamp | null, notes, created }
 ```
 With `meta/adventure`: `{ id: 'adventure', name, chaos: 1-9 (default 5), started: stamp, characters: [ { id, name, kind: 'npc' | 'group', note, patron } ] }`. See [25 The records](25-missions.md#2-the-records). The hidden twist of a mission is never stored. The backup includes the collection; `firestore.rules` needs no change.
+
+### Hired crew and morale (`ships[].hired`, `ships[].morale`)
+```
+hired:  [ { id, name, pos, quality, pay, shares, note, joined: stamp, leaving } ]
+morale: { mor: 0-15 | null, startedAt, lastDivision, chargedTo, history: [ { at, from, to, why } ] }
+```
+See [26 §4](26-play-aids.md#4-hired-crew-pay-and-morale-hr-22). The gear catalogue (`meta/gear`) gained `items` (the CSC's other equipment) in catalogue version 3, used by the Shopping tab ([26 §5](26-play-aids.md#5-shopping)).
 
 ### WBH system object (`systems[].wbh`, `drafts[].sys`)
 This is the complete output of the wizard. It is described step by step in [04-system-generator.md](04-system-generator.md). The parts the travel and map features read are:

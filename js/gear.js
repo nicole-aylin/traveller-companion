@@ -1,12 +1,12 @@
 // The personal weapon and armour catalogue. It lives only in the campaign database (meta/gear), never in this code:
-// the referee imports it from a file kept outside the repository (Campaign settings, "Import gear catalogue").
+// the referee imports it from a file kept outside the repository (Campaign settings, "Import data file").
 import * as store from './store.js';
 import { charDM } from './rules.js';
 
-const EMPTY = { weapons: [], armour: [], traits: {}, armourRules: '', groupOrder: [] };
+const EMPTY = { weapons: [], armour: [], items: [], traits: {}, armourRules: '', groupOrder: [] };
 const valid = d => d && Array.isArray(d.weapons) && Array.isArray(d.armour);
 export const catalogue = () => { const d = store.get('meta', 'gear'); return valid(d) ? d : EMPTY; };
-export const hasCatalogue = () => catalogue().weapons.length + catalogue().armour.length > 0;
+export const hasCatalogue = () => catalogue().weapons.length + catalogue().armour.length + (catalogue().items || []).length > 0;
 export const armourRules = () => catalogue().armourRules || '';
 // The groups of a list, in the catalogue's dropdown order
 export function groupsOf(list) {
@@ -31,6 +31,8 @@ export function importCatalogue(file) {
       if (i < 0) { d[kind].push(x); n.added++; } else if (d[kind][i].src === 'Added in play') n.kept++; else { d[kind][i] = x; n.updated++; }
     }
   }
+  // The CSC's other equipment (catalogue v3+, for the Shopping tab): replaced as a whole, keyed by name and TL
+  if (Array.isArray(file.items)) { const before = (d.items || []).length; d.items = file.items.filter(x => x && x.name); n.items = d.items.length; n.added += Math.max(0, n.items - before); }
   for (const k of ['traits', 'armourRules', 'groupOrder']) if (file[k] != null) d[k] = file[k];
   d.v = file.v ?? d.v; d.importedAt = new Date().toISOString();
   store.put('meta', d, 0);

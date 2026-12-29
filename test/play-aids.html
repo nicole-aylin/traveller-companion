@@ -1,0 +1,127 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id="o">running…</pre>
+<div class="chips" id="views"><button class="chip" data-v="log">Log</button><button class="chip" data-v="crew">Crew</button><button class="chip" data-v="ship">Ship</button><button class="chip" data-v="trade">Trade</button></div>
+<div id="v-log" class="view"></div><div id="v-crew" class="view" hidden></div><div id="v-ship" class="view" hidden></div><div id="v-trade" class="view" hidden></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the play aids: calendar, initiative, oracle, crew morale and pay, shopping (app/docs/26-play-aids.md §6)
+import * as store from '../js/store.js';
+import * as OR from '../js/oracle.js';
+import * as CA from '../js/calendar.js';
+import * as IN from '../js/initiative.js';
+import * as CP from '../js/crewpay.js';
+import * as SH from '../js/shop.js';
+import * as GEAR from '../js/gear.js';
+import * as MS from '../js/missions.js';
+import * as logui from '../js/log-ui.js';
+import * as crew from '../js/crew.js';
+import * as ship from '../js/ship.js';
+import * as trade from '../js/trade.js';
+import { setClock, now } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 100, hour: 9 });
+
+  // 1. Fate Chart: spot checks against Mythic p.49 (odds row, Chaos column). The tables are book data, kept out of
+  // the repository: they are loaded from the private campaign/data file when the test is served from the rules folder.
+  ok('no tables: none', !OR.hasTables() && OR.cell(4, 5) === null && OR.fate(4, 5, 10) === null && OR.focusOf(5) == null);
+  ok('no tables: scene check still works', OR.sceneCheck(5, 6).kind === 'expected');
+  ok('a gear catalogue is not an oracle tables file', !OR.isTablesFile({ weapons: [], armour: [] }));
+  let tablesFile = null;
+  try { const r = await fetch('../../campaign/data/oracle-tables.json', { cache: 'no-store' }); if (r.ok) tablesFile = await r.json(); } catch {}
+  if (!tablesFile) out.push('SKIP oracle table checks: campaign/data/oracle-tables.json not served here');
+  else {
+  eq('import counts', OR.importTables(tablesFile), { odds: 11, action: 100, subject: 100, locals: 36 });
+  ok('tables stored', OR.hasTables() && OR.tables().importedAt);
+  eq('50/50 at Chaos 5', OR.cell(4, 5), { chance: 50, exYes: 10, exNo: 91 });
+  eq('Impossible at Chaos 1', OR.cell(0, 1), { chance: -20, exYes: 0, exNo: 77 });
+  eq('Has to be at Chaos 9', OR.cell(10, 9), { chance: 145, exYes: 26, exNo: 0 });
+  eq('Likely at Chaos 3', OR.cell(6, 3), { chance: 50, exYes: 10, exNo: 91 });
+  eq('Very likely across', [1, 2, 3, 4, 5, 6, 7, 8, 9].map(c => OR.cell(7, c).chance), [45, 50, 65, 75, 85, 90, 95, 95, 105]);
+  ok('chart rows rise with the odds', OR.tables().chart.every((r, i) => i === 0 || r.every((v, c) => v >= OR.tables().chart[i - 1][c])));
+  ok('chart columns rise with chaos', OR.tables().chart.every(r => r.every((v, c) => c === 0 || v >= r[c - 1])));
+  const f1 = OR.fate(4, 5, 10), f2 = OR.fate(4, 5, 11), f3 = OR.fate(4, 5, 50), f4 = OR.fate(4, 5, 51), f5 = OR.fate(4, 5, 91), f6 = OR.fate(4, 5, 66);
+  eq('50/50 Chaos 5 answers', [f1.answer, f2.answer, f3.answer, f4.answer, f5.answer], ['Exceptional yes', 'Yes', 'Yes', 'No', 'Exceptional no']);
+  ok('11 at Chaos 5 is a random event, 66 is not', f2.event && !f6.event);
+  ok('100 is never an event', !OR.fate(4, 9, 100).event);
+  eq('Meaning tables have 100 words', [OR.tables().action.length, OR.tables().subject.length], [100, 100]);
+  eq('Focus bands', [1, 7, 8, 28, 29, 35, 36, 55, 56, 100].map(r => OR.focusOf(r)[1]), ['Remote event', 'Remote event', 'NPC action', 'NPC action', 'Introduce a new NPC', 'Introduce a new NPC', 'Move toward a thread', 'Close a thread', 'PC negative', 'NPC positive']);
+  eq('scene check', [OR.sceneCheck(5, 6).kind, OR.sceneCheck(5, 5).kind, OR.sceneCheck(5, 4).kind], ['expected', 'altered', 'interrupt']);
+  eq('NPC reactions', [2, 3, 4, 8, 9, 12].map(t => OR.reactionOf(t)[1]), ['Hostile', 'Hostile', 'Guarded', 'Neutral', 'Friendly', 'Allied']);
+  eq('36 Colourful Locals', Object.keys(OR.tables().locals).length, 36);
+  eq('locals 12 under HR-20 (OR2)', OR.localOf(12), 'Starship crew');
+  }
+
+  // 2. Calendar
+  eq('blocks', [CA.blockOf(1), CA.blockOf(2), CA.blockOf(29), CA.blockOf(30), CA.blockOf(365)], [0, 1, 1, 2, 13]);
+  eq('weeks', [CA.weekOf(2), CA.weekOf(8), CA.weekOf(9), CA.weekOf(365), CA.weekday(2), CA.weekday(8), CA.weekday(9)], [1, 1, 2, 52, 1, 7, 1]);
+  for (const e of store.all('events')) store.del('events', e.id);
+  const e1 = CA.add({ year: 1105, day: 105, title: 'Meet broker', kind: 'appointment', hour: 14 });
+  CA.add({ year: 1104, day: 120, title: 'Birthday', kind: 'holiday', repeat: 'yearly' });
+  CA.add({ year: 1105, day: 90, title: 'Old reminder', kind: 'reminder' });
+  eq('on a day', CA.on(1105, 105).map(e => e.title), ['Meet broker']);
+  eq('yearly shows in later years', CA.on(1106, 120).map(e => e.title), ['Birthday']);
+  eq('upcoming in 28 days', CA.upcoming(28).map(x => [x.e.title, x.inDays]), [['Meet broker', 5], ['Birthday', 20]]);
+  eq('overdue', CA.overdue().map(e => e.title), ['Old reminder']);
+  CA.update(e1.id, { done: true });
+  eq('done drops from upcoming', CA.upcoming(28).map(x => x.e.title), ['Birthday']);
+
+  // 3. Initiative
+  const f = { id: 'initiative', round: 1, list: [], tactics: { pc: null, foe: null }, ambush: '' };
+  const a = IN.addCombatant(f, { name: 'A', side: 'pc', dex: 9, init: 2 }), b = IN.addCombatant(f, { name: 'B', side: 'foe', dex: 7, init: 2 }), c = IN.addCombatant(f, { name: 'C', side: 'pc', dex: 5, init: 4 });
+  eq('order: Effect, ties to DEX', IN.order(f).map(r => r.name), ['C', 'A', 'B']);
+  f.ambush = 'foe';
+  eq('ambush round 1', IN.order(f).map(r => [r.name, IN.total(f, r)]), [['B', 8], ['C', -2], ['A', -4]]);
+  f.tactics = { pc: 3, foe: 1 };
+  ok('surprised side gets no Tactics', IN.tacticsDM(f, 'pc') === 0 && IN.tacticsDM(f, 'foe') === 1);
+  IN.start(f); eq('first up', f.current, b.id);
+  a.reactions = 2; IN.next(f); eq('second', f.current, c.id); IN.next(f); eq('third', f.current, a.id);
+  IN.next(f); eq('round 2 and ambush gone', [f.round, IN.total(f, b), a.reactions], [2, 3, 0]);
+  eq('round 2 order (a surprised side has no Tactics all fight)', IN.order(f).map(r => r.name), ['C', 'B', 'A']);
+  IN.delay(f); eq('delay passes the turn', f.current, b.id); IN.actNow(f, c.id); eq('act now', f.current, c.id);
+
+  // 4. Crew morale, pay and the spoils
+  const s = { id: 'tship', name: 'Test', crew: [], finance: { funds: 0 } };
+  CP.setValue(s, 9); eq('set', CP.morale(s).mor, 9);
+  CP.adjust(s, -10, 'x'); eq('floor 0 and mutiny', [CP.morale(s).mor, CP.state(0), CP.state(3), CP.state(4)], [0, 'mutiny', 'discontent', 'steady']);
+  CP.setValue(s, 20); eq('cap 15', CP.morale(s).mor, 15);
+  s.morale.lastDivision = { year: 1105, day: 30, hour: 0 }; s.morale.chargedTo = null;
+  eq('months due (70 days)', CP.monthsDue(s), 2);
+  CP.chargeMonths(s); eq('charged', [CP.morale(s).mor, CP.monthsDue(s)], [13, 0]);
+  const d = CP.division(100000, { tithe: 10, people: [{ shares: 5 }, { shares: 2 }, { shares: 1 }, { shares: 1 }] });
+  eq('division', [d.tithe, d.rest, d.shares, d.per, d.pay.map(p => p.amount)], [10000, 90000, 9, 10000, [50000, 20000, 10000, 10000]]);
+  eq('Drinax pay', ['Pilot', 'Navigator', 'Engineer', 'Medic', 'Gunner', 'Marine'].map(p => CP.rateOf('drinax', p)[2]), [6000, 5000, 4000, 4000, 2000, 2000]);
+  CP.addHired(s, { name: 'Jo', pos: 'Gunner', quality: 'good', pay: 2000 }); CP.addHired(s, { name: 'Kim', pos: 'Marine', pay: 2000 });
+  eq('payroll', CP.payroll(s), 4000);
+
+  // 5. Shopping DMs
+  const w = { port: 'A', pop: 9, law: 7, tl: 10, codes: ['Hi', 'In', 'Ni'] };
+  const dm = (item, o) => SH.availabilityDMs(item, w, o).reduce((t, [, x]) => t + x, 0);
+  eq('availability, TL10 item', dm({ tl: 10 }), 1 + 2 - 2 + 1);
+  eq('TL bands (cumulative)', [11, 12, 13, 15, 20].map(t => dm({ tl: t }) - 2), [-1, -1, -2, -3, -5]);
+  eq('pay triple, specialised, military', dm({ tl: 10 }, { pay: 3, specialised: true, military: true }) - 2, 2 - 1 - 2);
+  eq('law DMs', [0, 1, 3, 4, 6, 7, 9, 10, 15].map(SH.lawDM), [2, 1, 1, 0, 0, -1, -1, -2, -2]);
+  eq('BM price', [SH.price({ cost: 100 }, { blackMarket: true, cat: 3 }), SH.price({ cost: 100 }, { blackMarket: true, cat: 2, pay: 2 }), SH.price({ cost: 100 }, {})], [500, 600, 100]);
+  eq('law response', [[7, -2, 3], [7, -3, 8], [4, -2, 8], [6, -2, 3]].map(([r, e, l]) => SH.lawResponse(r, e, l).response), ['Check', 'Investigate', 'Apprehend', 'Check']);
+  eq('bans', [SH.bannedAt({ kind: 'weapon', name: 'Laser Pistol' }), SH.bannedAt({ kind: 'weapon', name: 'Shotgun' }), SH.bannedAt({ kind: 'armour', name: 'Combat Armour' }), SH.bannedAt({ kind: 'item', name: 'Medikit' })], [2, 7, 2, null]);
+  GEAR.importCatalogue({ weapons: [{ name: 'Blade', tl: 2, cost: 100, group: 'Melee: blade', skill: 'Melee', src: 'Core p.124' }], armour: [], items: [{ name: 'Medikit', tl: 8, cost: 1000, costText: 'Cr1000', page: 90, group: 'Medikits', chapter: 'Medical And Care Supplies' }] });
+  eq('search', SH.search(SH.all(), 'medi').map(x => x.name), ['Medikit']);
+  eq('search TL filter', SH.search(SH.all(), '', { maxTL: 5 }).map(x => x.name), ['Blade']);
+  SH.recordAttempt('i:Medikit:8', '0101', false);
+  eq('attempts this month', SH.previousThisMonth('i:Medikit:8', '0101'), 1);
+} catch (e) { fail++; out.push('ERROR ' + (e.stack || e)); }
+document.getElementById('o').textContent = `${pass} passed, ${fail} failed\n` + out.join('\n');
+
+// The views, for a look
+const mods = { log: logui, crew, ship, trade }; const roots = {};
+for (const [k, m] of Object.entries(mods)) { roots[k] = document.getElementById('v-' + k); m.bind(roots[k], () => m.render(roots[k]), () => {}); m.render(roots[k]); }
+store.onChange(() => { for (const [k, m] of Object.entries(mods)) if (!roots[k].hidden) m.render(roots[k]); });
+document.getElementById('views').addEventListener('click', e => { const v = e.target.dataset.v; if (!v) return; for (const k in roots) roots[k].hidden = k !== v; mods[v].render(roots[v]); });
+</script></body></html>

@@ -7,6 +7,7 @@ import * as C from './companion.js';
 import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
 import { creaturesTab, bindCreatures } from './creatures.js';
+import * as INU from './initiative-ui.js';
 import * as WZ from './chargen-ui.js';
 import { skillPackageDialog } from './skillpkg.js';
 import * as GEAR from './gear.js';
@@ -29,6 +30,7 @@ export function render(root) {
   const ch = current && store.get('chars', current);
   const o = opts();
   if (o.animals && tab === 'creatures') { renderInto(root, `${tabsHTML(o)}${creaturesTab()}`); return; }
+  if (tab === 'initiative') { renderInto(root, `${tabsHTML(o)}${INU.html()}`); return; }
   renderInto(root, `
     ${tabsHTML(o)}
     <div class="toolbar">
@@ -72,7 +74,8 @@ function armourRef(a, i, ch) {
     ${a.name && !e ? `<button class="ghost tiny" data-asave="${i}">Add this armour to the shared catalogue</button>` : ''}</details>`;
 }
 
-const tabsHTML = o => (o.animals ? `<div class="chips tabs" role="tablist"><button role="tab" class="chip ${tab === 'chars' ? 'on' : ''}" data-tab="chars">Characters</button><button role="tab" class="chip ${tab === 'creatures' ? 'on' : ''}" data-tab="creatures">Creatures</button></div>` : '');
+const tabsHTML = o => { if (tab === 'creatures' && !o.animals) tab = 'chars'; const T = [['chars', 'Characters'], ['initiative', 'Initiative'], ...(o.animals ? [['creatures', 'Creatures']] : [])];
+  return `<div class="chips tabs" role="tablist" aria-label="Crew view">${T.map(([k, n]) => `<button role="tab" class="chip ${tab === k ? 'on' : ''}" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>`; };
 
 function sheet(ch) {
   const o = opts();
@@ -189,7 +192,7 @@ export function bind(root, rerender) {
   };
   bindCreatures(root, rerender);
   root.addEventListener('input', e => {
-    if (tab === 'creatures') return;
+    if (tab === 'creatures' || tab === 'initiative') return;
     const c0 = ch(); if (c0 && WZ.isDraft(c0)) { const r = WZ.input(e.target, c0, save); if (r === 'rerender') rerender(); return; }
     if (c0 && X.input(e.target, c0, save)) return;
     if (e.target.dataset.wmode && c0) { c0.weapons[+e.target.dataset.wmode].mode = e.target.value; save(c0, 0); return; }
@@ -198,6 +201,7 @@ export function bind(root, rerender) {
     setPath(c, k, v); save(c, 700);
   });
   root.addEventListener('change', e => {
+    if (tab === 'initiative') { INU.change(e, rerender); return; }
     if (tab === 'creatures') return;
     const cw = ch(); if (cw && WZ.isDraft(cw)) { if (e.target.dataset.wz === 'pickworld') { const sys = store.get('systems', e.target.value); cw.wiz.ch.homeworld = sys ? { hex: sys.id, name: sys.name || sys.id, uwp: sys.uwp } : { hex: null, name: '', uwp: '' }; save(cw, 0); rerender(); return; } const r = WZ.input(e.target, cw, save); if (r) rerender(); return; }
     if (e.target.id === 'add-skill') return fillSpec();
@@ -212,6 +216,7 @@ export function bind(root, rerender) {
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) { tab = b.dataset.tab; rerender(); return; }
+    if (tab === 'initiative') { await INU.click(e, rerender); return; }
     if (tab === 'creatures') return;
     const c = ch();
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }

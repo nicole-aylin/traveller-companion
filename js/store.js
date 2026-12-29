@@ -3,7 +3,7 @@
 import * as fb from './firebase.js';
 export const account = fb.account;
 
-const COLLS = ['chars', 'ships', 'systems', 'drafts', 'markets', 'meta', 'creatures', 'business', 'names', 'routes', 'combats', 'vehicles', 'log', 'threads'];
+const COLLS = ['chars', 'ships', 'systems', 'drafts', 'markets', 'meta', 'creatures', 'business', 'names', 'routes', 'combats', 'vehicles', 'log', 'threads', 'events'];
 const cache = Object.fromEntries(COLLS.map(c => [c, new Map()]));
 const listeners = new Set();
 const timers = new Map();

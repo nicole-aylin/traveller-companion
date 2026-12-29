@@ -18,6 +18,7 @@ import * as LG from './log.js';
 import * as MU from './manifest-ui.js';
 import * as F from './food.js';
 import * as TF from './traffic.js';
+import * as SU from './shop-ui.js';
 
 // A cargo deal's money is logged once, as a `cargo` entry (L6)
 const ledgerL = (s, d, a) => addLedger(s, d, a, { logged: true });
@@ -36,6 +37,8 @@ const portSaleDM = s => portEff(s)?.saleDM || 0;
 let hereHex = null, range = 2, brokerChar = '', localBroker = false, supplierBroker = 2, showIllegal = false, sortBy = 'profit';
 let showAll = false, special = '', leadWeeks = 0, express = false, forceRoll = false;
 export const setHere = h => { hereHex = h; };
+let tradeTab = 'trade';   // 'trade' or 'shop' (26 §5)
+const tabsHTML = () => `<div class="chips tabs" role="tablist" aria-label="Trade view"><button role="tab" class="chip ${tradeTab === 'trade' ? 'on' : ''}" data-tradetab="trade" aria-selected="${tradeTab === 'trade'}">Trade</button><button role="tab" class="chip ${tradeTab === 'shop' ? 'on' : ''}" data-tradetab="shop" aria-selected="${tradeTab === 'shop'}">Shopping</button></div>`;
 
 const D3 = [...distribution(3)];
 const codesOf = s => { if (!s) return []; const u = parseUWP(s.uwp); const c = [...(s.codes?.length ? s.codes : u ? tradeCodes(u) : [])]; if (s.zone === 'A') c.push('Amber'); if (s.zone === 'R') c.push('Red'); return c; };
@@ -108,6 +111,7 @@ export function render(root) {
   const chars = store.all('chars');
   const o = T();
   if (!brokerChar) { const best = chars.map(c => [c.id, skillLevel(c, 'Broker').level]).sort((a, b) => b[1] - a[1])[0]; brokerChar = best?.[0] || ''; }
+  if (tradeTab === 'shop' && systems.length) { renderInto(root, tabsHTML() + SU.html()); return; }
   if (!systems.length) { renderInto(root, `<div class="empty"><h2>No systems yet</h2><p>Trade needs worlds to trade between. Import sector data or create systems on the map first.</p><a class="btn primary big" href="#map">Open the map</a></div>`); return; }
   const market = here ? store.get('markets', here.id) : null;
   const codes = codesOf(here);
@@ -124,7 +128,7 @@ export function render(root) {
   const held = o.sogMarket && marketMonth(market) && !forceRoll;
   const fr = o.friction && here ? E.friction(here) : null;
 
-  renderInto(root, `
+  renderInto(root, `${tabsHTML()}
   <section class="card trade-head">
     <div class="grid4">
       <label>Ship<select id="t-ship">${ships.length ? ships.map(s => `<option value="${esc(s.id)}" ${s.id === ship?.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '<option value="">No ship (add one in Ship)</option>'}</select></label>
@@ -330,7 +334,9 @@ function rollMarket(sys) {
 const mk = sys => { const m = store.get('markets', sys.id) || { id: sys.id, at: Date.now(), t: now(), extra: [], tons: {}, prices: {} }; if (T().sogMarket && m.month !== month()) { m.month = month(); m.best = null; m.rerollF = 0; m.ftLots = []; m.tons = {}; m.prices = {}; } return m; };
 
 export function bind(root, rerender) {
+  root.addEventListener('input', e => { if (tradeTab === 'shop' && SU.input(e)) rerender(); });
   root.addEventListener('change', e => {
+    if (tradeTab === 'shop') { if (SU.change(e)) rerender(); return; }
     const id = e.target.id;
     if (id === 't-ship') { setCurrentShip(e.target.value); const s = store.get('ships', e.target.value); if (s?.location?.hex) hereHex = s.location.hex; }
     if (id === 't-here') hereHex = e.target.value;
@@ -349,6 +355,8 @@ export function bind(root, rerender) {
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.tradetab) { tradeTab = b.dataset.tradetab; rerender(); return; }
+    if (tradeTab === 'shop') { SU.click(e, rerender); return; }
     const here = store.get('systems', hereHex); const ship = store.get('ships', currentShipId());
     const act = b.dataset.act;
     if (act === 'roll' && here) { rollMarket(here); rerender(); toast('Market rolled: real prices and tonnage for this visit'); }

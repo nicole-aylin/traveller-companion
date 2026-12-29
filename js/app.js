@@ -14,6 +14,8 @@ import * as NU from './names-ui.js';
 import { seedDefaults } from './names.js';
 import * as GEAR from './gear.js';
 import * as logui from './log-ui.js';
+import * as oracle from './oracle-ui.js';
+import * as OR from './oracle.js';
 import { chronicle } from './log.js';
 import { hoursBetween } from './travel.js';
 
@@ -21,17 +23,28 @@ const VIEWS = {
   crew: { label: 'Crew', icon: '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0"/>', mod: crew },
   ship: { label: 'Ship', icon: '<path d="M3 13h18l-3 6H6l-3-6Zm4-1V7l5-3 5 3v5"/>', mod: ship },
   map: { label: 'Map', icon: '<path d="M12 2 20 7v10l-8 5-8-5V7l8-5Z"/>', mod: map },
-  create: { label: 'Create', icon: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 1v3M12 20v3"/>', mod: wizard },
+  create: { label: 'Create', icon: '', mod: wizard, under: 'map' },   // the WBH wizard: a tab of the Map view, not in the nav
   trade: { label: 'Trade', icon: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>', mod: trade },
+  oracle: { label: 'Oracle', icon: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V15M12 18h.01"/>', mod: oracle },
   log: { label: 'Log', icon: '<path d="M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5"/>', mod: logui },
 };
+// Views shown as tabs inside another view: the parent's nav item stays lit, and the tab bar sits above both
+const SUBTABS = { map: [['map', 'Sector map'], ['create', 'Create system']] };
+const parentOf = v => VIEWS[v]?.under || v;
 let current = 'crew';
 const roots = {};
 
 function nav() {
-  return Object.entries(VIEWS).map(([k, v]) => `<a href="#${k}" data-view="${k}" class="${k === current ? 'on' : ''}" ${k === current ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${v.icon}</svg><span>${v.label}</span></a>`).join('');
+  const on = parentOf(current);
+  return Object.entries(VIEWS).filter(([, v]) => !v.under).map(([k, v]) => `<a href="#${k}" data-view="${k}" class="${k === on ? 'on' : ''}" ${k === on ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${v.icon}</svg><span>${v.label}</span></a>`).join('');
 }
-function drawNav() { $$('.nav').forEach(n => (n.innerHTML = nav())); }
+function drawNav() {
+  $$('.nav').forEach(n => (n.innerHTML = nav()));
+  const bar = $('#subtabs'); if (!bar) return;
+  const tabs = SUBTABS[parentOf(current)];
+  bar.hidden = !tabs;
+  bar.innerHTML = tabs ? `<div class="chips tabs" role="tablist" aria-label="${esc(VIEWS[parentOf(current)].label)} view">${tabs.map(([k, n]) => `<button role="tab" class="chip ${k === current ? 'on' : ''}" data-view="${k}" aria-selected="${k === current}">${esc(n)}</button>`).join('')}</div>` : '';
+}
 
 function render(view = current) {
   const root = roots[view]; if (!root) return;
@@ -103,10 +116,11 @@ function settingsDialog() {
         if (x.type === 'number') return `<label class="inline">${esc(x.label)} <input class="short" type="number" min="${x.min}" max="${x.max}" data-topt="${x.key}" value="${esc(v)}"></label>`;
         return `<label class="check"><input type="checkbox" data-topt="${x.key}" ${v ? 'checked' : ''}> ${esc(x.label)}</label>`; }).join('')}</div>
       ${P.tradeOpts().stocks && !P.tradeOpts().finance ? '<p class="small neg">The stock market needs loans and business organisation on.</p>' : ''}
-      <h3>Gear catalogue</h3>
-      <p class="small muted">${(() => { const c = GEAR.catalogue(); return GEAR.hasCatalogue() ? `${c.weapons.length} weapons and ${c.armour.length} armour types in the campaign database${c.importedAt ? `, imported ${esc(c.importedAt.slice(0, 10))}` : ''}.` : 'No catalogue yet: the weapon and armour dropdowns on the Crew page are empty until you import one.'; })()}
-        The catalogue is kept only in the campaign database, not in the app's code. Importing adds new items and updates ones with the same name; items added in play are kept.</p>
-      <div class="row wrap"><button class="ghost" data-gear="import">Import gear catalogue…</button></div>
+      <h3>Book data</h3>
+      <p class="small muted">${(() => { const c = GEAR.catalogue(); return GEAR.hasCatalogue() ? `${c.weapons.length} weapons, ${c.armour.length} armour types and ${(c.items || []).length} other items in the campaign database${c.importedAt ? `, imported ${esc(c.importedAt.slice(0, 10))}` : ''}.` : 'No catalogue yet: the weapon and armour dropdowns on the Crew page are empty until you import one.'; })()}
+        The catalogue is kept only in the campaign database, not in the app's code. The Trade view's Shopping tab searches it. Importing adds new items and updates ones with the same name; items added in play are kept.</p>
+      <p class="small muted">${OR.hasTables() ? `Oracle tables (Mythic Fate Chart, Event Focus and Meaning; Solo NPC Reactions and Colourful Locals) in the campaign database${OR.tables().importedAt ? `, imported ${esc(OR.tables().importedAt.slice(0, 10))}` : ''}.` : 'No oracle tables yet: the Oracle view has only the scene check until you import them.'}</p>
+      <div class="row wrap"><button class="ghost" data-gear="import">Import data file…</button><span class="small muted">From <code>campaign/data</code>: <code>gear-catalogue.json</code> or <code>oracle-tables.json</code></span></div>
       <p class="small" id="st-gear" aria-live="polite"></p>
       <h3>Saved data</h3>
       <p class="small muted">${esc(store.status.mode === 'db' ? (store.status.backend === 'firebase' ? 'Saved to the shared campaign database.' : 'Saved to the Claude artifact database.') : 'Saved in this browser only.')}${store.account.email ? ' Signed in as ' + esc(store.account.email) + '.' : ''}</p>
@@ -120,8 +134,9 @@ function settingsDialog() {
     inp.onchange = async () => {
       const f = inp.files[0]; if (!f) return; const out = $('#st-gear', m.el);
       try {
-        const n = GEAR.importCatalogue(JSON.parse(await f.text()));
-        out.textContent = `Imported: ${n.added} added, ${n.updated} updated${n.kept ? `, ${n.kept} added in play kept as they were` : ''}.`;
+        const data = JSON.parse(await f.text());
+        if (OR.isTablesFile(data)) { const n = OR.importTables(data); out.textContent = `Oracle tables imported: ${n.odds} odds, ${n.action} actions, ${n.subject} subjects, ${n.locals} locals.`; }
+        else { const n = GEAR.importCatalogue(data); out.textContent = `Gear catalogue imported: ${n.added} added, ${n.updated} updated${n.kept ? `, ${n.kept} added in play kept as they were` : ''}.`; }
         setTimeout(() => { const msg = out.textContent; draw(); $('#st-gear', m.el).textContent = msg; }, 300);
       } catch (err) { out.textContent = 'Could not import: ' + (err?.message || err); }
     };
@@ -164,7 +179,7 @@ function rollLogDialog() {
     <div class="row wrap quick">${['1D', '2D', '3D', 'D3', 'D66', '1D+1', '2D+2', '1DD'].map(x => `<button data-q="${x}">${x}</button>`).join('')}</div>
     <form id="q-form" class="row"><input id="q-expr" placeholder="e.g. 4D+2" aria-label="Dice expression"><button class="primary">Roll</button><button type="button" id="q-task" class="ghost">Task check…</button></form>
     <div id="q-out" aria-live="polite"></div>
-    <h3>Names</h3><div class="row wrap"><button class="ghost" data-names="npc">NPC name</button><button class="ghost" data-names="ship">Ship name</button><button class="ghost" data-names="system">System name</button></div>
+    <h3>Oracle and names</h3><div class="row wrap"><button class="ghost" id="q-oracle">Oracle (Fate Chart)…</button><button class="ghost" data-names="npc">NPC name</button><button class="ghost" data-names="ship">Ship name</button><button class="ghost" data-names="system">System name</button></div>
     <div class="row between"><h3>Recent rolls</h3><button class="ghost small danger" id="q-clear">Clear</button></div><ol class="rolllog" id="q-log"></ol>
     <p class="small muted">The last 60 rolls, kept in this browser only.</p>`);
   const draw = () => { $('#q-clear', m.el).disabled = !rolls().length; $('#q-log', m.el).innerHTML = rolls().map(r => `<li><b>${esc(r.total)}</b> ${esc(r.label)}${r.effect != null ? ` <span class="muted">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''} <span class="muted small">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></li>`).join('') || '<li class="muted">No rolls yet.</li>'; };
@@ -175,13 +190,14 @@ function rollLogDialog() {
     $('#q-out', m.el).innerHTML = r ? `<div class="result"><div class="dice">${diceHTML(r.dice)}</div><div><div class="big-num">${r.total}</div><div>${esc(expr.toUpperCase())}</div></div></div>` : `<p>Can't read "${esc(expr)}". Try 2D, 3D+1, D3 or 1DD.</p>`;
     setTimeout(draw, 0);
   };
-  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-clear') { confirmBox(`Clear the ${rolls().length} recent roll${rolls().length === 1 ? '' : 's'} saved in this browser? This cannot be undone.`, 'Clear').then(ok => { if (ok) { clearRolls(); draw(); } }); return; } if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
+  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-clear') { confirmBox(`Clear the ${rolls().length} recent roll${rolls().length === 1 ? '' : 's'} saved in this browser? This cannot be undone.`, 'Clear').then(ok => { if (ok) { clearRolls(); draw(); } }); return; } if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } if (e.target.id === 'q-oracle') { m.close(); go('oracle'); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
   $('#q-form', m.el).addEventListener('submit', e => { e.preventDefault(); const v = $('#q-expr', m.el).value.trim(); if (v) doRoll(v); });
   draw();
 }
 
 async function boot() {
   const main = $('#main');
+  const sub = document.createElement('div'); sub.id = 'subtabs'; sub.hidden = true; main.append(sub);
   for (const k of Object.keys(VIEWS)) {
     const el = document.createElement('div'); el.className = 'view'; el.id = 'view-' + k; el.hidden = true;
     main.append(el); roots[k] = el;
@@ -195,7 +211,7 @@ async function boot() {
   store.onChange(c => { if (c === 'names' || c === '*') seedDefaults(); });
   NU.install();
   window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (v !== current && VIEWS[v]) show(v); });
-  document.addEventListener('click', e => { const a = e.target.closest('a[data-view]'); if (a) { e.preventDefault(); go(a.dataset.view); } });
+  document.addEventListener('click', e => { const a = e.target.closest('a[data-view], #subtabs [data-view]'); if (a) { e.preventDefault(); go(a.dataset.view); } });
   // anchors like href="#map" inside views
   document.addEventListener('click', e => { const a = e.target.closest('a[href^="#"]:not([data-view])'); if (a && !e.defaultPrevented && VIEWS[a.getAttribute('href').slice(1)]) { e.preventDefault(); go(a.getAttribute('href').slice(1)); } });
   const first = location.hash.slice(1);
