@@ -9,6 +9,7 @@
 // Tests for ship damage, repair and maintenance (app/docs/02-crew-ship-dice.md, "Damage, repair and maintenance";
 // the "Tests to add" 1-10 of the former spec 13, plus checks of the effects, ports and inspection wiring)
 import * as store from '../js/store.js';
+import { setOpt } from '../js/campaign.js';
 import * as D from '../js/damage.js';
 import * as P from '../js/ports.js';
 import * as SHIP from '../js/ship.js';
@@ -23,6 +24,7 @@ const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), na
   fuel: { max: 41, cur: 41 }, weapons: [{ mount: 'turret', name: 'Pulse Laser', count: 1 }, { mount: 'turret', name: 'Beam Laser', count: 1 }], crew: [], cargo: { cap: 80, lots: [] }, ledger: [], finance: { funds: 0 }, crits: '', maintMonths: 0, ...x });
 try {
   await store.init({ local: true });
+  setOpt('upkeep', false);   // the money checks here predate HR-13 upkeep (test/missions.html covers it)
   clock(10);
   // 1. Severity
   eq('1 Effect 6 → Severity 1', D.severityFor(6), 1); eq('1 Effect 9 → Severity 4', D.severityFor(9), 4);

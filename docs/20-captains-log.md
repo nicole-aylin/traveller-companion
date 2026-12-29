@@ -29,7 +29,7 @@ One document per campaign day that has anything in it. The id is the day id.
                source: 'user' | 'app' | 'claude',
                kind: 'note' | 'jump' | 'move' | 'arrive' | 'damage' | 'repair' | 'maint'
                    | 'pax' | 'freight' | 'cargo' | 'money' | 'fuel' | 'crew' | 'condition'
-                   | 'combat' | 'encounter' | 'clock',
+                   | 'combat' | 'encounter' | 'clock' | 'stores' | 'mission',
                text,                              // what is shown; always editable
                shipId, hex,                       // where it happened, when known
                ref: { coll, id } | null,          // the record it came from (a ship, a critHit, a lot)
@@ -112,6 +112,7 @@ Each hook is one `chronicle` call added to existing code. The text column shows 
 | `crew` | Ship view crew roles (`ship.js`) | a crew post's character or role is changed | "Mira Tan signed on as Pilot aboard Beowulf." | `{ charId, role }` |
 | `condition` | `addCondition` in `campaign.js` (every caller) | a lasting effect starts on a character | "Jakob: Jump sickness (DM −1), until 1105-045 14:00." | `{ charId, dm, until }` |
 | `combat` | space combat tracker (`combat-ui.js`, [19](19-space-combat.md)) | round 1 starts; the combat ends | "Beowulf engaged Corsair." / "Combat ended after 4 rounds: Beowulf active (hull 70/80), Corsair fled (hull 31/80)." | `{ rounds }` |
+| `mission` | the Missions tab (`missions.js`, [25 §5](25-missions.md#5-the-captains-log)) | a thread is opened, changed or closed; a clock or resize; a finishing roll; pay; the Chaos Factor or Characters list changes | "Rescue the doctor: +1 segment. Clock 5/8." | `{ thread, clock, … }` |
 | `clock` | Campaign settings (`app.js`) | the clock is moved by hand more than a day | "Clock advanced 7.0 days by hand (1105-042 09:00 → 1105-049 09:00)." | `{ from, to }` |
 
 **Not hooked (changed when built):** `encounter` (the encounter rolls have no "accept" step to hang it on: the user notes an encounter by hand), refuelling and skimming in the system travel panel, a condition's end, character wounds, vehicle combat and hits from the space combat tracker (its end entry gives every ship's hull). The kind list keeps `encounter` for notes and imports.

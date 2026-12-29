@@ -1,0 +1,185 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id="o">running…</pre><div id="root"></div><div id="shiproot"></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for missions and threads (HR-17 to HR-19) and upkeep (HR-13): app/docs/25-missions.md §6
+import * as store from '../js/store.js';
+import * as MS from '../js/missions.js';
+import * as UK from '../js/upkeep.js';
+import * as LU from '../js/log-ui.js';
+import * as SHIP from '../js/ship.js';
+import { setClock, setOpt, now } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const last = () => [...document.querySelectorAll('.modal-body')].at(-1);
+const closeAll = () => document.querySelectorAll('.modal-wrap').forEach(w => w.remove());
+const entries = () => store.all('log').flatMap(d => d.entries);
+const missionEntries = () => entries().filter(e => e.kind === 'mission');
+const wipe = () => { for (const c of ['log', 'threads']) for (const d of store.all(c)) store.del(c, d.id); store.del('meta', 'adventure'); };
+// Forced d6 results for the task dialog (dice.js reads Math.random)
+const rnd = Math.random; const forceD6 = vals => { const q = [...vals]; Math.random = () => (q.length ? (q.shift() - 1) / 6 + 0.01 : rnd()); };
+const unforce = () => { Math.random = rnd; };
+const tick = () => new Promise(r => setTimeout(r, 0));
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 100, hour: 9 });
+
+  // 1. finishBand
+  const band = (size, filled) => { const b = MS.finishBand({ size, filled }); return b ? b.bb : null; };
+  eq('size 4', [0, 1, 2, 3, 4].map(f => band(4, f)), [null, null, -1, 0, 1]);
+  eq('size 6', [2, 3, 4, 5, 6].map(f => band(6, f)), [null, -1, -1, 0, 1]);
+  eq('size 10 at 7 and 8', [band(10, 7), band(10, 8)], [-1, 0]);
+  ok('full is due', MS.finishBand({ size: 8, filled: 8 }).due && !MS.finishBand({ size: 8, filled: 7 }).due);
+
+  // 2. finishOutcome on a full and a half-full clock
+  const full = { size: 6, filled: 6 }, half = { size: 6, filled: 3 };
+  const fo = (c, e) => { const o = MS.finishOutcome(c, e); return `${o.result}${o.lose ? o.lose : ''}`; };
+  eq('full clock, Effect −8..+6', [-8, -6, -5, -4, -1, 0, 1, 6].map(e => fo(full, e)), ['setback1', 'setback1', 'setback1', 'setback1', 'setback1', 'cost', 'achieved', 'achieved']);
+  eq('half clock, Effect −8..+6', [-8, -6, -5, -4, -3, -2, -1, 0, 1, 6].map(e => fo(half, e)), ['failed', 'failed', 'setback2', 'setback2', 'setback1', 'setback1', 'setback1', 'cost', 'achieved', 'achieved']);
+
+  // 3. segments and resizing
+  wipe();
+  let t = MS.addThread({ title: 'Courier run', jobSize: 6, pay: { agreed: 3000, paid: 0 } });
+  eq('mission gets a clock at its size', t.clock, { size: 6, filled: 0 });
+  ok('personal thread has no clock', MS.addThread({ title: 'Find my sister', kind: 'personal' }).clock === null);
+  MS.bump(t.id, -1); eq('no negative segments', MS.getThread(t.id).clock.filled, 0);
+  MS.bump(t.id, 2); MS.bump(t.id, 1); eq('+2 +1', MS.getThread(t.id).clock.filled, 3);
+  MS.bump(t.id, 9); eq('capped at size', MS.getThread(t.id).clock.filled, 6);
+  ok('resize needs a reason', !MS.resize(t.id, 1, '  ').ok);
+  let r = MS.resize(t.id, 1, 'The cargo is hot'); ok('resize up', r.ok && r.repay); eq('filled stays', MS.getThread(t.id).clock, { size: 8, filled: 6 });
+  MS.resize(t.id, -1, 'Rival gave up'); MS.resize(t.id, -1, 'Shortcut found'); eq('over-full cut to full', MS.getThread(t.id).clock, { size: 4, filled: 4 });
+  ok('no smaller than 4', !MS.resize(t.id, -1, 'x').ok);
+  for (const why of ['a', 'b', 'c', 'd']) MS.resize(t.id, 1, why);
+  eq('up to 12', MS.getThread(t.id).clock.size, 12); ok('not past 12', !MS.resize(t.id, 1, 'more').ok && !MS.canResize(MS.getThread(t.id).clock, 1));
+  eq('every step recorded', MS.getThread(t.id).resizes.map(x => `${x.from}-${x.to}`), ['6-8', '8-6', '6-4', '4-6', '6-8', '8-10', '10-12']);
+  eq('job size kept', MS.getThread(t.id).jobSize, 6);
+
+  // applyFinish
+  { const a = MS.addThread({ title: 'A' }); MS.bump(a.id, 6); const res = MS.applyFinish(a.id, { total: 9, effect: -2, outcome: 'Failure' }, 'Ana');
+    eq('full-clock failure: −1, still open', [res.thread.clock.filled, res.thread.status], [5, 'open']);
+    const b = MS.addThread({ title: 'B' }); MS.bump(b.id, 3); MS.applyFinish(b.id, { total: 4, effect: -4, outcome: 'Failure' });
+    eq('early Effect −4: −2', MS.getThread(b.id).clock.filled, 1);
+    MS.bump(b.id, 2); MS.applyFinish(b.id, { total: 1, effect: -7, outcome: 'Exceptional failure' }); eq('early Exceptional Failure fails it', MS.getThread(b.id).status, 'failed');
+    const c = MS.addThread({ title: 'C' }); MS.bump(c.id, 5); MS.applyFinish(c.id, { total: 8, effect: 0, outcome: 'Marginal success' }); eq('Marginal success achieves', MS.getThread(c.id).status, 'achieved');
+    ok('closed stamp', !!MS.getThread(c.id).closed); }
+
+  // status and deadline
+  { const d = MS.addThread({ title: 'Late', deadline: { year: 1105, day: 99, hour: 23 } }); ok('overdue', MS.overdue(d));
+    ok('not overdue on the day', !MS.overdue(MS.addThread({ title: 'Today', deadline: { year: 1105, day: 100, hour: 23 } })));
+    MS.setStatus(d.id, 'failed', 'deadline passed'); ok('failed by hand, no longer overdue', MS.getThread(d.id).status === 'failed' && !MS.overdue(MS.getThread(d.id)));
+    MS.setStatus(d.id, 'open'); eq('reopened', [MS.getThread(d.id).status, MS.getThread(d.id).closed], ['open', null]); }
+
+  // 4. the offer
+  eq('offers', [MS.offer(4), MS.offer(6), MS.offer(12), MS.offer(6, { illegal: true }), MS.offer(6, { wealthy: true }), MS.offer(6, { dire: true }), MS.offer(6, { illegal: true, wealthy: true, dire: true })], [2000, 3000, 6000, 6000, 6000, 1500, 6000]);
+
+  // 5. pay received
+  { const s = { id: 'SHP', name: 'Beowulf', finance: { funds: 10000 }, ledger: [], crew: [], location: { hex: '' } };
+    const p = MS.addThread({ title: 'Paid job', pay: { agreed: 3000, paid: 0 } });
+    eq('first payment: half', MS.nextPayment(p), 1500);
+    MS.receivePay(p.id, 1500, { ship: s, addLedger: SHIP.addLedger }); eq('then the rest', MS.nextPayment(MS.getThread(p.id)), 1500);
+    eq('funds', s.finance.funds, 11500); ok('ledger line', /Mission pay: Paid job/.test(s.ledger.at(-1).desc));
+    ok('no separate money entry', !entries().some(e => e.kind === 'money' && /Paid job/.test(e.text))); }
+
+  // 6. Chaos Factor and the Characters list
+  wipe();
+  eq('default 5', MS.adventure().chaos, 5);
+  for (let i = 0; i < 6; i++) MS.bumpChaos(1); eq('clamped at 9', MS.adventure().chaos, 9);
+  for (let i = 0; i < 10; i++) MS.bumpChaos(-1); eq('clamped at 1', MS.adventure().chaos, 1);
+  const x = MS.addCharacter({ name: 'Imperial Navy', kind: 'group' }); MS.addCharacter({ name: 'Doctor Varn' });
+  MS.editCharacter(x.id, { note: 'Patrolling the system' }); eq('characters', MS.adventure().characters.map(c => c.name + (c.note ? ':' + c.note : '')), ['Imperial Navy:Patrolling the system', 'Doctor Varn']);
+  MS.removeCharacter(x.id); eq('removed', MS.adventure().characters.length, 1);
+  MS.newAdventure('The Varn job'); eq('new adventure', [MS.adventure().chaos, MS.adventure().characters.length, MS.adventure().name], [5, 0, 'The Varn job']);
+
+  // 7. each action writes one mission entry
+  wipe();
+  { let n = 0; const step = (name, f) => { f(); n++; eq(`one entry: ${name}`, missionEntries().length, n); };
+    let id; step('add', () => { id = MS.addThread({ title: 'Logged' }).id; });
+    step('bump', () => MS.bump(id, 1)); step('resize', () => MS.resize(id, 1, 'why'));
+    step('pay', () => MS.receivePay(id, 100)); step('status', () => MS.setStatus(id, 'achieved'));
+    step('chaos', () => MS.bumpChaos(1)); step('character', () => MS.addCharacter({ name: 'Z' }));
+    step('finish', () => { MS.setStatus(id, 'open'); n++; MS.bump(id, 9); n++; MS.applyFinish(id, { total: 10, effect: 2, outcome: 'Success' }); });
+    ok('clock text', missionEntries().some(e => /Clock 1\/6/.test(e.text))); ok('resize text', missionEntries().some(e => /resized 6 → 8 \(why\)/.test(e.text))); }
+
+  // 8. upkeep
+  wipe();
+  const mk = (id, soc, extra = {}) => store.put('chars', { id, name: id, chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: soc }, ...extra }, 0);
+  mk('Ana', 7); mk('Bo', 10, { effSoc: 4 }); mk('Cy', 12);
+  eq('Cr10 × SOC²', ['Ana', 'Bo', 'Cy'].map(i => UK.incidental(store.get('chars', i))), [490, 1000, 1440]);
+  const s = { id: 'UPK', name: 'Upkeep', tons: 200, hull: { max: 80, cur: 80 }, fuel: { max: 41, cur: 41 }, weapons: [], cargo: { cap: 50, lots: [] }, ledger: [], location: { hex: '' },
+    crew: [{ role: 'Captain', charId: 'Ana' }, { role: 'Pilot', charId: 'Ana' }, { role: 'Engineer', charId: 'Bo' }, { role: 'Gunner', charId: '' }],
+    finance: { funds: 100000, mortgage: 0, maintenance: 0, crewPay: 0, life: 0, other: 1000 } };
+  eq('two roles count once', UK.travellers(s).map(c => c.id), ['Ana', 'Bo']);
+  eq('monthly (Effective SOC ignored)', UK.monthly(s), 1490);
+  { const n = UK.nightsCost([{ charId: 'Ana', life: 'cheap' }, { charId: 'Bo', life: 'luxury', rate: 800 }], 3);
+    eq('nights ashore', n.total, 25 * 3 + 800 * 3); ok('nights desc', /3 days: Ana Cheap, Bo Luxury \(Cr800\/day\)/.test(n.desc), n.desc);
+    eq('luxury not below Cr500', UK.nightsCost([{ charId: 'Bo', life: 'luxury', rate: 100 }], 1).total, 500);
+    ok('no days, no charge', UK.nightsCost([{ charId: 'Ana', life: 'cheap' }], 0) === null); }
+  // Pay one month on the Ship view
+  store.put('ships', s, 0); SHIP.setCurrentShip('UPK');
+  const sroot = document.getElementById('shiproot'); SHIP.bind(sroot, () => SHIP.render(sroot)); SHIP.render(sroot);
+  ok('button total includes incidentals', /Pay one month \(Cr2,490/.test(sroot.textContent));
+  click(sroot.querySelector('[data-act=paymonth]'));
+  eq('funds after a month', store.get('ships', 'UPK').finance.funds, 100000 - 1000 - 1490);
+  ok('incidentals ledger line', store.get('ships', 'UPK').ledger.some(l => /Personal incidentals \(HR-13\): Ana Cr490, Bo Cr1,000/.test(l.desc) && l.amount === -1490));
+  SHIP.render(sroot); sroot.querySelector('#s-skipupkeep').checked = true; click(sroot.querySelector('[data-act=paymonth]'));
+  eq('skipped', store.get('ships', 'UPK').finance.funds, 100000 - 2000 - 1490); ok('skip logged', entries().some(e => /live below their station/.test(e.text)));
+  SHIP.render(sroot); click(sroot.querySelector('[data-act=nights]')); { const m = last(); const rows = m.querySelectorAll('[data-nc]');
+    rows[0].querySelector('.na-life').value = 'cheap'; rows[0].querySelector('.na-life').dispatchEvent(new Event('change', { bubbles: true }));
+    m.querySelector('#na-days').value = 2; m.querySelector('#na-days').dispatchEvent(new Event('input', { bubbles: true }));
+    ok('dialog total', /Cr250/.test(m.querySelector('#na-total').textContent), m.querySelector('#na-total').textContent);
+    click(m.querySelector('#na-ok')); eq('nights charged', store.get('ships', 'UPK').finance.funds, 100000 - 2000 - 1490 - 250); }
+  setOpt('upkeep', false); eq('option off: nothing', UK.monthly(s), 0); SHIP.render(sroot);
+  ok('option off: old total, no button', /Pay one month \(Cr1,000\)/.test(sroot.textContent) && !sroot.querySelector('[data-act=nights]'));
+  click(sroot.querySelector('[data-act=paymonth]')); eq('option off: only the old costs', store.get('ships', 'UPK').finance.funds, 100000 - 3000 - 1490 - 250);
+  setOpt('upkeep', true); sroot.innerHTML = '';
+
+  // 9. the Missions tab clicked through
+  wipe();
+  const root = document.getElementById('root'); const redraw = () => LU.render(root); LU.bind(root, redraw); redraw();
+  click(root.querySelector('[data-lgtab=missions]')); ok('Missions tab', /Chaos Factor/.test(root.textContent));
+  click(root.querySelector('[data-ms=new]')); { const m = last(); m.querySelector('#th-title').value = 'Rescue the doctor'; m.querySelector('#th-size').value = '8';
+    m.querySelector('#th-wea').checked = true; m.querySelector('#th-wea').dispatchEvent(new Event('change', { bubbles: true })); ok('offer shown', /Cr8,000/.test(m.querySelector('#th-offer').textContent));
+    click(m.querySelector('#th-use')); m.querySelector('#th-dy').value = 1105; m.querySelector('#th-dd').value = 120; click(m.querySelector('#th-ok')); }
+  let th = MS.threads()[0]; eq('thread from the dialog', [th.title, th.clock, th.pay.agreed, th.deadline], ['Rescue the doctor', { size: 8, filled: 0 }, 8000, { year: 1105, day: 120, hour: 23 }]);
+  const card = () => root.querySelector(`[data-thread="${th.id}"]`);
+  ok('finishing roll disabled under half', card().querySelector('[data-ms=finish]').disabled);
+  click(card().querySelector('[data-ms=bump][data-d="2"]')); click(card().querySelector('[data-ms=bump][data-d="1"]')); click(card().querySelector('[data-ms=bump][data-d="1"]'));
+  ok('4/8 on the card', /4 \/ 8/.test(card().textContent) && /with a Bane/.test(card().textContent));
+  click(card().querySelector('[data-ms=resize]')); { const m = last(); click(m.querySelector('#rz-up')); ok('reason required', /reason/.test(m.querySelector('#rz-err').textContent));
+    m.querySelector('#rz-why').value = 'A second kidnapper'; click(m.querySelector('#rz-down')); }
+  ok('resized to 6, 4 filled: no modifier... 4/6 is under ¾', /4 \/ 6/.test(card().textContent) && /with a Bane/.test(card().textContent));
+  // finishing roll with forced dice: Bane, dice 6 2 1 keep 2+1 = 3, DM 0 vs 8: Effect −5, early: −2
+  store.put('chars', { id: 'Dee', name: 'Dee', chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [] }, 0);
+  click(card().querySelector('[data-ms=finish]')); { const m = last(); m.querySelector('#fr-who').value = 'Dee'; click(m.querySelector('#fr-ok')); }
+  { const m = last(); ok('Bane preset', m.querySelector('input[name=bb][value="-1"]').checked); forceD6([6, 2, 1]);
+    m.querySelector('#rf').dispatchEvent(new Event('submit', { cancelable: true })); unforce();
+    eq('Effect −5 early: −2', MS.getThread(th.id).clock.filled, 2); ok('Roll disabled after one', m.querySelector('#rf button[type=submit]').disabled);
+    m.querySelector('#rf').dispatchEvent(new Event('submit', { cancelable: true })); eq('a second roll changes nothing', MS.getThread(th.id).clock.filled, 2); closeAll(); }
+  // fill it and finish with a Boon
+  for (let i = 0; i < 4; i++) click(card().querySelector('[data-ms=bump][data-d="1"]'));
+  ok('full: due', /Due, with a Boon/.test(card().textContent));
+  click(card().querySelector('[data-ms=finish]')); click(last().querySelector('#fr-ok'));
+  { const m = last(); ok('Boon preset', m.querySelector('input[name=bb][value="1"]').checked); forceD6([5, 4, 1]);
+    m.querySelector('#rf').dispatchEvent(new Event('submit', { cancelable: true })); unforce(); eq('9 vs 8: achieved', MS.getThread(th.id).status, 'achieved'); closeAll(); }
+  ok('closed fold', /1 closed thread/.test(root.textContent));
+  click(card().querySelector('[data-ms=pay]')); { const m = last(); eq('pay default half', m.querySelector('#py-amt').value, '4000'); click(m.querySelector('#py-ok')); }
+  eq('pay recorded', MS.getThread(th.id).pay.paid, 4000);
+  click(root.querySelector('[data-ms=chaos][data-d="1"]')); eq('Chaos +1 by button', MS.adventure().chaos, 6);
+  click(root.querySelector('[data-ms=addchar]')); { const m = last(); m.querySelector('#mc-name').value = 'Kidnapper'; click(m.querySelector('#mc-ok')); }
+  ok('character listed', /Kidnapper/.test(root.textContent));
+  setOpt('missions', false); redraw(); ok('option off: no tab', !root.querySelector('[data-lgtab]') && /Captain's log/.test(root.textContent)); setOpt('missions', true); redraw();
+  // 10. the Missions tab with a contact as patron
+  store.put('chars', { id: 'Ana', name: 'Ana', chars: { SOC: 7 }, contacts: [{ id: 'k1', name: 'Marquis Sten', kind: 'ally' }] }, 0);
+  eq('contacts listed', MS.allContacts().map(c => c.name), ['Marquis Sten']);
+  const pt = MS.addThread({ title: 'For the Marquis', patron: { charId: 'Ana', contactId: 'k1' } }); redraw();
+  ok('patron shown from contact', /Marquis Sten \(Ana’s ally\)/.test(root.querySelector(`[data-thread="${pt.id}"]`).textContent));
+} catch (e) { fail++; out.push('CRASH ' + (e.stack || e)); }
+unforce();
+document.getElementById('o').textContent = `${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

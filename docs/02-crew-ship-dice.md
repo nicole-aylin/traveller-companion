@@ -300,7 +300,7 @@ Records have `source: 'maintenance'` and stack like any hit, so §2-§4 repair t
 ### Effects on other features
 
 - **Ship rolls:** see the table above. The Companion jump sequence ([05 §1.1](05-travel.md)) takes the same J-Drive DM and refusal.
-- **Finances:** Buy spares, Replace, the port bill and Pay one month write ledger entries.
+- **Finances:** Buy spares, Replace, the port bill and Pay one month write ledger entries. With the `upkeep` option (HR-13), Pay one month also charges personal incidentals and the card has **Nights ashore…** ([25 §4](25-missions.md#4-upkeep-hr-13)).
 - **Cargo:** used tonnage includes `spares`; Cargo hits remove tonnage from lots.
 - **Spot inspection** ([Starports, 3](#3-ship-certification)): any critical hit record counts as unrepaired, jury-rigged or not (D19). The Damage notes text no longer counts.
 

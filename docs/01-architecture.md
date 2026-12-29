@@ -11,7 +11,7 @@ The app is a single page with six views. The current view is the URL hash.
 | `#map` | Map | `map.js` | Sector hex map, system panel, import, system and world maps |
 | `#create` | Create | `wizard.js` | WBH system wizard |
 | `#trade` | Trade | `trade.js` | Speculative trade, freight and passengers (with **Book passengers…** on each destination) |
-| `#log` | Log | `log-ui.js` | The captain's log: one page per campaign day, notes, entries the app records, Claude's summaries, export and import ([20](20-captains-log.md)) |
+| `#log` | Log | `log-ui.js` | The captain's log: one page per campaign day, notes, entries the app records, Claude's summaries, export and import ([20](20-captains-log.md)); the Missions tab (`missions-ui.js`, [25](25-missions.md)) |
 
 Each view module exposes two functions:
 
@@ -47,11 +47,12 @@ The main collections each hold one document per item, keyed by `id`:
 | `systems` | One record per occupied hex (the id is the 4-digit hex, e.g. `0304`) |
 | `drafts` | Wizard drafts in progress (one per hex) |
 | `markets` | Rolled market results per world (id = hex) |
-| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`); `log` (the captain's log options: `{ auto, style }`) |
+| `meta` | Singletons: `sector` (sector and subsector names), `travel` (campaign date and jump-shadow method); `names` (name-generator options and retired names, see [Name records](#name-records)); `routesView` (which route types the map shows: `{ xboat, trade, other }`, all `true` by default); `xboatGen` (the Xboat generator's options: `{ wBases, capitals, shortcuts }`); `log` (the captain's log options: `{ auto, style }`); `adventure` (the current adventure's Chaos Factor and Characters list, see [Thread](#thread-threads)) |
 | `names` | The name lists, one document per kind: `system`, `npc`, `ship` (see [Where the lists live](#where-the-lists-live)) |
 | `routes` | Xboat, trade and other route links, one document per link (see [Route](#route-routes)) |
 | `combats` | Space combats, one document per combat: its ships, ranges, salvoes, timers and log (see [19 The combat record](19-space-combat.md#1-the-combat-record-combats)) |
 | `log` | The captain's log, one document per campaign day that has anything in it, id `1105-042` (see [20 The log record](20-captains-log.md#1-the-log-record-log)) |
+| `threads` | Mythic threads (missions, personal goals, loose ends), one document per thread, each with its progress clock and pay (see [Thread](#thread-threads)) |
 | `vehicles` | Vehicles, one document per vehicle (see [15 The vehicle record](15-vehicles.md#1-the-vehicle-record-vehicles)); also `inBay`, `halfShip`, `payer` (`ship:<id>` or `char:<id>`; empty = the carrying ship), `preset`, `used`, `lastWorkshop`, and on critical hits `bands`, `leak`, `lost`, `armourLoss` (by facing), `cargoLost`, `weapons` |
 
 **Back ends** (chosen in this order):
@@ -141,6 +142,15 @@ Characters made with the wizard ([21](21-character-creation.md)) also carry `gen
   source: 'import' | 'manual' | 'generated', note }
 ```
 The id is `rt-<type>-<a>-<b>`, where an end outside the sector is written `<hex>_<x>.<y>`. See [03 Xboat and other routes](03-sector-map-trade.md#xboat-and-other-routes). The backup includes the collection; `firestore.rules` needs no change.
+
+### Thread (`threads`)
+```
+{ id, title, kind: 'mission' | 'personal' | 'loose', patronName, patron: { charId, contactId } | null,
+  jobSize: 4 | 6 | 8 | 10 | 12, clock: { size, filled } | null, resizes: [ { at, from, to, why } ],
+  status: 'open' | 'achieved' | 'failed', deadline: stamp | null, pay: { agreed, paid },
+  opened: stamp, closed: stamp | null, notes, created }
+```
+With `meta/adventure`: `{ id: 'adventure', name, chaos: 1-9 (default 5), started: stamp, characters: [ { id, name, kind: 'npc' | 'group', note, patron } ] }`. See [25 The records](25-missions.md#2-the-records). The hidden twist of a mission is never stored. The backup includes the collection; `firestore.rules` needs no change.
 
 ### WBH system object (`systems[].wbh`, `drafts[].sys`)
 This is the complete output of the wizard. It is described step by step in [04-system-generator.md](04-system-generator.md). The parts the travel and map features read are:
@@ -611,6 +621,8 @@ The meta singleton `meta/companion` holds the switches (`js/companion.js` `OPTIO
 | `hazards` | on | Hazard card on world panels and hazard tools (§10). Display only, no stored rolls |
 | `uwpFlavour` | on | UWP interpretation lines (§11). Display only |
 | `animals` | off | Creature records, the bestiary presets and the encounter tool (§12) |
+| `missions` | on | **House rules HR-17 to HR-19.** The Missions tab on the Log view ([25](25-missions.md)) |
+| `upkeep` | on | **House rule HR-13.** Personal incidentals with Pay one month, and Nights ashore ([25 §4](25-missions.md#4-upkeep-hr-13)) |
 
 Options marked "display only" are on by default, because they change no stored data and no roll.
 
