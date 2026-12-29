@@ -315,8 +315,13 @@ export const LICENSED = { table: ['Admin', 'Advocate', 'Science', 'Leadership', 
   ranks: ['Intern', '', 'Resident', '', 'Attending', '', 'Chief'], bonus: ['', 'Admin 1', '', 'Diplomat 1', '', 'Leadership 1', ''] };
 export const isPhysician = g => g.term?.career === 'scholar' && g.term?.assign === 'physician';
 export const canLicense = g => g.opts.spicaEvents !== false && isPhysician(g) && !g.licensed && !g.term.licTried;
+// The exam takes the place of the term's advancement roll, as a commission does (Core p.19): advancement DMs apply,
+// a pass ends the term's advancement, a fail still allows the advancement roll
 export function licenseExam(g) {
-  g.term.licTried = true; const res = check(g, 'Medic', 10, dmOf(g, 'EDU'), 'Medical licence exam (Medic, EDU, Difficult)');
+  g.term.licTried = true; let res;
+  if (g.dm.autoAdv) { g.dm.autoAdv = false; res = { ok: true, auto: true }; say(g, 'Medical licence: automatic', 0); }
+  else res = check(g, 'Medic', 10, dmOf(g, 'EDU') + g.dm.adv, 'Medical licence exam (Medic, EDU, Difficult)');
+  g.dm.adv = 0;
   if (res.ok) license(g); return res;
 }
 export function license(g) {

@@ -292,7 +292,8 @@ try {
   { const g = draft(); G.beginTerm(g, 'scholar', 'scientist'); eq('no exam outside Physician', G.canLicense(g), false);
     G.beginTerm(g, 'scholar', 'physician'); eq('exam open to a Physician', G.canLicense(g), true);
     const soc = +g.ch.chars.SOC; dice({ '2D': 5 }); eq('failed exam', G.licenseExam(g).ok, false); eq('once a term', G.canLicense(g), false);
-    G.beginTerm(g, 'scholar', 'physician'); G.gainSkill(g, 'Medic', '', 3); g.ch.chars.EDU = 9; dice({ '2D': 8 }); eq('passed exam', G.licenseExam(g).ok, true);
+    G.beginTerm(g, 'scholar', 'physician'); G.gainSkill(g, 'Medic', '', 3); g.ch.chars.EDU = 9; g.dm.adv = -2; dice({ '2D': 7 }); eq('advancement DMs apply to the exam', [G.licenseExam(g).ok, g.dm.adv], [false, 0]);
+    G.beginTerm(g, 'scholar', 'physician'); dice({ '2D': 8 }); eq('passed exam', G.licenseExam(g).ok, true);
     eq('licensed: SOC +1, Intern, Licensed table', [+g.ch.chars.SOC - soc, G.licTitle(g), G.tables(g).some(x => x.key === 'lic')], [1, 'Intern', true]);
     G.rec(g, 'scholar').assign = 'physician'; const r = G.rec(g, 'scholar'); r.rank = 0; eq('Benefit DM+1 while licensed', G.benefitDM(g, 'scholar', 'cash') - (G.levelOf(g.ch, 'Gambler') >= 1 ? 1 : 0), 1);
     const adv = G.advance(g, { auto: true }); eq('advancement raises the licensed rank too', [g.licensed.lrank, adv.lic], [1, 'Admin 1']);
@@ -302,7 +303,10 @@ try {
     const h = draft(); h.opts.spicaEvents = false; G.beginTerm(h, 'scholar', 'physician'); eq('no licensing with the SPICA option off', G.canLicense(h), false); }
   { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'scholar', 'physician'); const root = document.createElement('div');
     const b = WZ.pushBlock(g, 't', { fx: [{ license: true }, { license: true }] }); WZ.applyFx(g, b, 0, { dataset: {} }, root); WZ.applyFx(g, b, 1, { dataset: {} }, root);
-    eq('event 66: licensed, then automatic promotion', [!!g.licensed, g.dm.autoAdv], [true, true]); }
+    eq('event 66: licensed, then automatic promotion', [!!g.licensed, g.dm.autoAdv], [true, true]);
+    const h = draft(); G.beginTerm(h, 'scholar', 'physician'); G.gainSkill(h, 'Medic', '', 3); h.ch.chars.EDU = 9; h.step = 'terms'; const rec = { wiz: h }; const opts = { save: () => {}, rerender: () => {}, root: document.createElement('div') };
+    h.term.phase = 'licence'; dice({ '2D': 9 }); await WZ.click({ dataset: { wz: 'licence' } }, rec, opts); eq('a pass skips advancement', [!!h.licensed, h.term.phase === 'advance'], [true, false]);
+    const k = draft(); G.beginTerm(k, 'scholar', 'physician'); k.step = 'terms'; k.term.phase = 'licence'; dice({ '2D': 3 }); await WZ.click({ dataset: { wz: 'licence' } }, { wiz: k }, opts); eq('a fail goes on to advancement', [!!k.licensed, k.term.phase], [false, 'advance']); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);

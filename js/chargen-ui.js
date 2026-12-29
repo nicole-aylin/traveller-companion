@@ -247,7 +247,7 @@ function termScreen(g) {
       ${step('mishap', 'Mishap', ph === 'mishap' && !t.rolledEM ? btn('data-wz="mishap"', 'Roll on the Mishap table', 'primary') : '')}
       ${step('event', 'Event', ph === 'event' && !t.rolledEM ? btn('data-wz="event"', 'Roll on the Events table', 'primary') : '')}
       ${(ph === 'mishap' || ph === 'event') && t.rolledEM ? `<li>${btn('data-wz="afterem"', 'Next', 'primary')}</li>` : ''}
-      ${G.isPhysician(g) && g.opts.spicaEvents !== false ? step('licence', 'Medical licence (SPICA CB3 p.18)', ph === 'licence' ? btn('data-wz="licence"', `Roll Medic 10+ DM ${sgn((G.levelOf(g.ch, 'Medic') < 0 ? -3 : G.levelOf(g.ch, 'Medic')) + G.dmOf(g, 'EDU'))}`, 'primary') + btn('data-wz="nolic"', 'Skip', 'ghost') : g.licensed ? `Licensed: ${G.licTitle(g)}.` : t.licTried ? 'Exam failed this term.' : '') : ''}
+      ${G.isPhysician(g) && g.opts.spicaEvents !== false ? step('licence', 'Medical licence, in place of advancement if passed (SPICA CB3 p.18)', ph === 'licence' ? btn('data-wz="licence"', g.dm.autoAdv ? 'Licence (automatic)' : `Roll Medic 10+ DM ${sgn((G.levelOf(g.ch, 'Medic') < 0 ? -3 : G.levelOf(g.ch, 'Medic')) + G.dmOf(g, 'EDU') + g.dm.adv)}`, 'primary') + btn('data-wz="nolic"', 'Skip', 'ghost') : g.licensed ? `Licensed: ${G.licTitle(g)}.` : t.licTried ? 'Exam failed this term.' : '') : ''}
       ${c.commission ? step('commission', 'Commission', ph === 'commission' ? btn('data-wz="commission"', `Roll ${c.commission[0]} ${c.commission[1]}+ DM ${sgn(-r.terms + g.dm.adv)}`, 'primary') + btn('data-wz="nocomm"', 'Skip', 'ghost') : t.commissioned ? 'Commissioned.' : '') : ''}
       ${step('advance', c.prison ? 'Advancement and parole' : 'Advancement', ph === 'advance' ? btn('data-wz="advance"', `Roll ${a.adv[0]} ${a.adv[1]}+${g.dm.autoAdv ? ' (automatic)' : ''}`, 'primary') : t.advanced ? `Promoted to rank ${r.rank}.` : '')}
       ${ageDue ? step('ageing', 'Ageing (Core p.49)', ph === 'ageing' && !t.aged ? btn('data-wz="ageing"', `Roll 2D − ${G.totalTerms(g) + 1}`, 'primary') : ph === 'ageing' ? btn('data-wz="toend"', 'Next', 'primary') : '') : ''}
@@ -598,7 +598,7 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
     done(); return true;
   }
   if (a === 'licence' || a === 'nolic') {
-    if (a === 'licence') { G.licenseExam(g); report(g); }
+    if (a === 'licence') { const r = G.licenseExam(g); report(g); if (r.ok) { t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
     t.phase = 'advance'; done(); return true;
   }
   if (a === 'commission' || a === 'nocomm') {
