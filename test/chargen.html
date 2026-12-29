@@ -168,13 +168,14 @@ try {
 
   // ---------- stage 3a: SPICA tables (HR-12) ----------
   { const D66 = []; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) D66.push(a * 10 + b);
-    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any']);
+    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM']);
     const bad = []; const names = new Set(SKILLS.map(x => x.name));
     const cell = (c, where) => { if (/^contact/.test(c)) return; const o = G.options(c); if (!o.length || o.some(x => x.kind === 'skill' && !names.has(x.name))) bad.push(`${where}: ${c}`); };
     const walk = (fx, where) => { for (const f of fx || []) { for (const k of Object.keys(f)) if (!KNOWN.has(k)) bad.push(`${where}: unknown effect ${k}`);
       if (f.skill) cell(f.skill, where); if (f.one) f.one.forEach(c => cell(c, where)); if (f.pass) walk(f.pass, where); if (f.fail) walk(f.fail, where); if (f.opts) f.opts.forEach(([, x]) => walk(x, where));
       if (f.check) f.check.forEach(w => { if (!['STR', 'DEX', 'END', 'INT', 'EDU', 'SOC', '1D', '2D'].includes(w) && !names.has(w)) bad.push(`${where}: check ${w}`); });
       if (f.mishap && f.from && !G.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.bonusTable && !K.CAREERS.agent[f.bonusTable]) bad.push(`${where}: bonusTable`); if ((f.otherEvent || f.otherMishap || []).some(c => !K.CAREERS[c])) bad.push(`${where}: other career`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table] && !CT.CORE_SUB[f.table]) bad.push(`${where}: table`); } };
+    for (const [cid, as] of Object.entries(G.ALINKS)) for (const [aid, ls] of Object.entries(as)) { ok(`${cid}:${aid} exists`, !!K.CAREERS[cid]?.assign[aid]); ls.forEach(([k]) => ok(`${cid}:${aid} → ${k} built`, !!G.TABLES[k])); }
     eq('seven career-wide tables', Object.keys(CT.CORE_TABLES).length, 7); for (const [cid, k] of Object.entries(G.WIDE)) ok(`${cid} links ${k}`, !!K.CAREERS[cid] && !!CT.CORE_TABLES[k]);
     for (const [k, T] of Object.entries(G.TABLES)) {
       eq(`${k}: 11 mishaps`, Object.keys(T.mishaps).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); eq(`${k}: 36 events`, Object.keys(T.events).map(Number).sort((a, b) => a - b), D66);
@@ -234,6 +235,26 @@ try {
     const b2 = WZ.pushBlock(g, 't2', { fx: [{ bonusTable: 'pd' }, { otherAssign: true }] }); root.innerHTML = `<select id="fx-${b2.id}-1"><option value="field">x</option></select>`;
     dice({ '1D': 2 }); WZ.applyFx(g, b2, 0, el(), root); dice({ '1D': 1 }); WZ.applyFx(g, b2, 1, el(), root);
     eq('PD roll and another assignment\'s table', g.term.blocks.slice(-2).map(x => x.title), [`Personal Development 2: ${K.CAREERS.scholar.pd[1]}`, `${K.CAREERS.scholar.assign.field.name} 1: ${K.CAREERS.scholar.assign.field.skills[0]}`]); }
+
+  // ---------- stage 3b part 2: assignment tables ----------
+  { const g = draft(); G.beginTerm(g, 'citizen', 'worker');
+    eq('Worker: always linked, no career-wide table', G.spicaLink(g, 'citizen', 'worker'), { key: ['worker'], only: false });
+    dice({ '1D': [4, 2, 1] }); let x = G.rollEvent(g); eq('no career-wide: 4-6 the Worker table', [x.from, x.n], ['worker', 21]);
+    dice({ '1D': [5, 4, 3] }); x = G.rollEvent(g); eq('Worker 41-46: nothing happens', [x.n, x.e.fx.length], [43, 0]);
+    G.beginTerm(g, 'navy', 'line'); eq('Space Patrol only when ticked', G.spicaLink(g, 'navy', 'line'), null);
+    g.linkOn = { [G.linkId('navy', 'line', 'spacePatrol')]: true }; dice({ '1D': 6, '2D': 5 }); x = G.rollMishap(g); eq('ticked: 4-6 Space Patrol', [x.from, x.e.fx[0].drifter], ['spacePatrol', true]);
+    G.beginTerm(g, 'navy', 'eng'); eq('the tick is per assignment', G.spicaLink(g, 'navy', 'eng'), null);
+    G.beginTerm(g, 'scout', 'explorer'); dice({ '1D': [4, 6, 6] }); eq('Explorer: Adventurer', G.rollEvent(g).label, 'Adventurer Event 66 (SPICA CB1 p.17)'); }
+  { // a career with both: 1-3 Core, 4 career-wide, 5-6 assignment; two assignment tables: 1D odd/even
+    const saved = G.ALINKS.agent; G.ALINKS.agent = { law: [['worker', ''], ['colonist', '']] };
+    const g = draft(); G.beginTerm(g, 'agent', 'law');
+    dice({ '1D': 4, '2D': 3 }); eq('4: career-wide', G.rollMishap(g).from, 'agentX');
+    dice({ '1D': [5, 1], '2D': 3 }); eq('5, odd: first assignment table', G.rollMishap(g).from, 'worker');
+    dice({ '1D': [6, 2], '2D': 3 }); eq('6, even: second', G.rollMishap(g).from, 'colonist');
+    dice({ '1D': 3, '2D': 3 }); eq('3: Core', G.rollMishap(g).from, 'core');
+    if (saved) G.ALINKS.agent = saved; else delete G.ALINKS.agent; }
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'scholar', 'scientist'); g.careers.scholar.benefit = 0; const root = document.createElement('div');
+    const b = WZ.pushBlock(g, 't', { fx: [{ benefit: 'D3' }] }); dice({ D3: 2 }); WZ.applyFx(g, b, 0, { dataset: {} }, root); eq('D3 extra Benefit rolls', g.careers.scholar.benefit, 2); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);

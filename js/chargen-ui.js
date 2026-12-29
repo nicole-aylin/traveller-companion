@@ -232,8 +232,13 @@ function termScreen(g) {
   const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-tab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
   const after = t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
   const ageDue = G.totalTerms(g) + 1 >= 4;
+  const links = g.opts.spicaEvents === false ? [] : G.assignLinks(t.career, t.assign);
+  const linkHTML = links.length ? `<div class="small">${links.map(([k, cond]) => { const T = G.TABLES[k]; return cond
+    ? `<label class="inline"><input type="checkbox" data-wz-link="${G.linkId(t.career, t.assign, k)}"${g.linkOn?.[G.linkId(t.career, t.assign, k)] ? ' checked' : ''}> Also use the SPICA ${esc(T.name)} mishaps and events (${esc(T.src)}): only if ${esc(cond)}</label>`
+    : `<span class="muted">Mishaps and events can also come from the SPICA ${esc(T.name)} tables (${esc(T.src)}).</span>`; }).join('<br>')}</div>` : '';
   return `<h4>Term ${t.n}: ${esc(c.name)}, ${esc(a.name)} <span class="hint">${esc(a.src || c.src || `Core p.${c.page}`)}</span></h4>
     <p class="small muted">Survival ${a.surv[0]} ${a.surv[1]}+ · Advancement ${a.adv[0]} ${a.adv[1]}+${c.commission ? ` · Commission ${c.commission[0]} ${c.commission[1]}+` : ''} · rank ${r.rank}${r.officer ? ' (officer)' : ''}${r.parole ? ` · Parole Threshold ${r.parole}` : ''}${g.dm.adv ? ` · next advancement DM ${sgn(g.dm.adv)}` : ''}${g.dm.surv ? ` · next survival DM ${sgn(g.dm.surv)}` : ''}</p>
+    ${linkHTML}
     <ol class="wz-check">
       ${t.firstInCareer ? step('basic', 'Basic training', basic) : ''}
       ${t.preComm && !t.preCommDone ? step('basic', 'Commission before the first term', btn('data-wz="precomm"', 'Roll for a commission', 'primary') + btn('data-wz="noprecomm"', 'Skip', 'ghost')) : ''}
@@ -304,7 +309,7 @@ function fxControl(g, b, f, i) {
   if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
   if (f.soc10) return go('SOC 10 or +1');
   if (f.famSoc) return go(+g.ch.chars.SOC >= 11 ? 'SOC +1' : +g.ch.chars.SOC <= 9 ? 'SOC becomes 10' : 'SOC 10: no change');
-  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
+  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : typeof f.benefit === 'string' ? `${f.benefit} extra Benefit rolls` : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
   if (f.rank) return go(`Lose ${-f.rank} rank`);
   if (f.convert) return used ? go('') : f.convert.map(([a, b], j) => go(`A${a === 'ally' ? 'n' : ''} ${a[0].toUpperCase() + a.slice(1)} becomes a${b === 'ally' || b === 'enemy' ? 'n' : ''} ${b[0].toUpperCase() + b.slice(1)}`, `data-v="${j}"`)).join(' ');
   if (f.loseConn) return go('Lose a Contact or Ally');
@@ -380,7 +385,7 @@ function applyFx(g, b, i, el, root) {
   else if (f.qualDM) g.dm.qual += f.qualDM;
   else if (f.survDM) { if (f.career && r) r.survDM = (r.survDM || 0) + f.survDM; else g.dm.surv += f.survDM; }
   else if (f.char) { const k = Array.isArray(f.char) ? f.char[pick()] : f.char === 'phys' ? K.PHYS[pick()] : f.char; G.addChar(g, k, f.d, why); done = `${k} ${sgn(f.d)}`; }
-  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else r.benefit += f.benefit; }
+  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else { const n = typeof f.benefit === 'string' ? G.roll(f.benefit) : f.benefit; r.benefit += n; done = `${n > 0 ? '+' : ''}${n} Benefit rolls`; } }
   else if (f.gamble) {
     const n = Math.max(1, +root.querySelector(`#fx-${id}-n`).value || 1); const sk = f.gamble[pick()];
     const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; G.gainSkill(g, sk, '', null, why);
@@ -480,6 +485,7 @@ export function input(el, rec, save) {
   const g = rec.wiz; if (!g) return false;
   if (el.dataset.wzK) { let v = el.value; if (el.dataset.wzK === 'ch.npc') v = v === 'true'; setPath(g, el.dataset.wzK, v); if (el.dataset.wzK === 'ch.name') rec.name = (v || 'New Traveller') + ' (wizard)'; save(rec, 600); return el.tagName === 'SELECT' ? 'rerender' : true; }
   if (el.dataset.wzOpt) { g.opts[el.dataset.wzOpt] = el.checked; save(rec, 0); return 'rerender'; }
+  if (el.dataset.wzLink) { (g.linkOn = g.linkOn || {})[el.dataset.wzLink] = el.checked; save(rec, 0); return true; }
   if (el.dataset.wzPh) { const k = el.dataset.wzPh; const p = g.phys = g.phys || {};
     if (k === 'genderOffset') LF.setGenderOffset(g, el.checked); else if (k === 'albinism') p.albinism = el.checked;
     else if (k === 'height' || k === 'mass') p[k] = +el.value || 0; else if (k === 'eyeL' || k === 'eyeR') { p.eyes = p.eyes || ['', '']; p.eyes[k === 'eyeL' ? 0 : 1] = el.value; } else p[k] = el.value;

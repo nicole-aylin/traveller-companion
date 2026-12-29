@@ -6,8 +6,22 @@ import { SKILLS, skillDef, charDM } from './rules.js';
 import * as K from './careers.js';
 import * as S from './spica-tables.js';
 import { CORE_TABLES, CORE_SUB } from './spica-core-tables.js';
+import { ASSIGN_TABLES, ASSIGN_SUB } from './spica-assign-tables.js';
 // every SPICA mishap/event table by key: the house careers' and the CB1 career-wide ones
-export const TABLES = { ...S.TABLES, ...CORE_TABLES };
+export const TABLES = { ...S.TABLES, ...CORE_TABLES, ...ASSIGN_TABLES };
+// SPICA tables linked to Core assignments (docs/21 "Linked tables"): [table key, condition ('' = always)].
+// A condition is the player's call, ticked on the term screen (g.linkOn). Only tables built so far are listed.
+const PATROL = [['spacePatrol', 'serving in a patrol squadron']];
+export const ALINKS = {
+  army: { infantry: [['militant', 'serving in a faith\u2019s army']] },
+  citizen: { corp: [['corpCitizen', '']], worker: [['worker', '']], colonist: [['colonist', '']] },
+  marine: { star: [['spacePatrol', 'serving in a patrol force']] },
+  navy: { line: PATROL, eng: PATROL, flight: PATROL },
+  scout: { explorer: [['adventurer', '']] },
+};
+export const linkId = (cid, aid, key) => `${cid}:${aid}:${key}`;
+export const assignLinks = (cid, aid) => (ALINKS[cid]?.[aid] || []).filter(([k]) => TABLES[k]);
+export const activeLinks = (g, cid, aid) => assignLinks(cid, aid).filter(([k, c]) => !c || g.linkOn?.[linkId(cid, aid, k)]).map(([k]) => k);
 // CB1 p.4-11 career-wide tables for Core careers (Psion's is not used: psionics are hidden, R-8 Q3)
 export const WIDE = { agent: 'agentX', drifter: 'drifterX', entertainer: 'entertainerX', merchant: 'merchantX', noble: 'nobleX', rogue: 'rogueX', scholar: 'scholarX' };
 
@@ -240,14 +254,18 @@ export function spicaLink(g, cid, aid = g.term?.assign) {
   const c = career(cid); if (c.spica) return { key: c.spica, only: true };
   if (g.opts.spicaEvents === false) return null;
   const a = c.assign?.[aid]; const w = WIDE[cid];
-  if (a?.spica) return w && !a.house ? { key: a.spica, only: false, wide: w } : { key: a.spica, only: false };
+  if (a?.spica) return { key: a.spica, only: false };   // a house assignment: its own table
+  const al = activeLinks(g, cid, aid);
+  if (al.length) return w ? { key: al, only: false, wide: w } : { key: al, only: false };
   return w ? { key: w, only: false } : null;
 }
 function pickTable(g, cid, from, what) {
   if (from) return from === 'core' ? null : from;
   const l = spicaLink(g, cid); if (!l) return null; if (l.only) return l.key;
-  if (l.wide) { const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4 ${TABLES[l.wide].name}, 5-6 ${TABLES[l.key].name})`); return n <= 3 ? null : n === 4 ? l.wide : l.key; }
-  const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4-6 ${TABLES[l.key].name})`); return n >= 4 ? l.key : null;
+  const name = k => [].concat(k).map(x => TABLES[x].name).join(' or ');
+  const one = k => !Array.isArray(k) ? k : k.length === 1 ? k[0] : k[(rollDie(g, '1D', `${name(k)} (odd: ${TABLES[k[0]].name}, even: ${TABLES[k[1]].name})`) + 1) % 2];
+  if (l.wide) { const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4 ${TABLES[l.wide].name}, 5-6 ${name(l.key)})`); return n <= 3 ? null : n === 4 ? l.wide : one(l.key); }
+  const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4-6 ${name(l.key)})`); return n >= 4 ? one(l.key) : null;
 }
 export function rollMishap(g, cid = g.term.career, from) {
   if (from === 'core' && !career(cid).mishaps) from = undefined;   // a house career has no Core table
@@ -274,7 +292,7 @@ export function rollUnusual(g, which = null) {
   if (which === 2) { const n = rollDie(g, '1D', 'Unusual Event (table 2)'); return { n, e: S.UNUSUAL2[n], label: `Unusual Event ${n} (SPICA CB1 p.13)` }; }
   const n = rollDie(g, '1D', 'Unusual Event'); return { n, e: K.UNUSUAL[n], label: `Unusual Event ${n}` };
 }
-export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key] || CORE_SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
+export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key] || CORE_SUB[key] || ASSIGN_SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
 // Radiation (Core p.81): SPICA results in tens of rads; negative for treatment
 export function addRads(g, die, why) { const neg = die.startsWith('-'); const n = rollDie(g, die.replace('-', ''), why) * 10; g.rads = Math.max(0, (g.rads || 0) + (neg ? -n : n)); say(g, `Radiation ${neg ? '−' : '+'}${n} rads: ${g.rads} in all`, g.rads); return n; }
 
