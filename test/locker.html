@@ -1,0 +1,107 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id="o">running…</pre><div id="root"></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the ship's locker (house rule HR-11, General and Utility; app/docs/24-ships-locker.md)
+import * as store from '../js/store.js';
+import * as K from '../js/locker.js';
+import * as KU from '../js/locker-ui.js';
+import * as SD from '../js/shipdesign.js';
+import * as SHIP from '../js/ship.js';
+import { setClock, setOpt } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const last = () => [...document.querySelectorAll('.modal')].at(-1);
+const ship = (x = {}) => ({ id: 'S' + Math.random().toString(36).slice(2, 7), name: 'Test', tons: 200, tl: 12, cost: 37, hull: { max: 80, cur: 80 }, fuel: { max: 41, cur: 41 }, weapons: [], crew: [],
+  cargo: { cap: 81, lots: [] }, ledger: [], finance: { funds: 100000 }, staterooms: 10, lowBerths: 0, location: { hex: '0101' }, ...x });
+const entries = () => store.all('log').flatMap(d => d.entries);
+// Dice by expression, from a queue for each
+let q = {}; const dice = o => { q = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [].concat(v)])); K.setRoller(e => (q[e]?.length > 1 ? q[e].shift() : q[e]?.[0] ?? 0)); };
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 1, hour: 0 });
+  const sysA = { id: '0101', hex: '0101', name: 'Regina', uwp: 'A788899-C' }, sysD = { id: '0102', hex: '0102', name: 'Dee', uwp: 'D544754-7' },
+    sysE = { id: '0103', hex: '0103', name: 'Eon', uwp: 'E544454-5' }, sysX = { id: '0104', hex: '0104', name: 'Nil', uwp: 'X000000-0' };
+  for (const x of [sysA, sysD, sysE, sysX]) store.put('systems', x, 0);
+  store.put('chars', { id: 'C1', name: 'Bo', chars: { INT: 7, EDU: 7, SOC: 7 }, skills: [{ name: 'Medic', level: 1 }, { name: 'Broker', level: 2 }] }, 0);
+  store.put('chars', { id: 'C2', name: 'Jo', chars: { INT: 7, EDU: 7 }, skills: [{ name: 'Jack-of-All-Trades', level: 1 }] }, 0);
+  const crew = [{ role: 'Captain', charId: 'C1' }, { role: 'Engineer', charId: 'C2' }];
+
+  // starting points and caps (points 2, 8)
+  { const s = ship(); eq('new MCr37: General 12, Utility 37', K.newPoints(s), { general: 12, utility: 37 });
+    eq('General at least 10', K.newPoints(ship({ cost: 9 })).general, 10);
+    eq('caps 125%', [K.cap(s).general, K.cap(s).utility], [15, 46]);
+    eq('setup new', [K.setup(s).general, s.locker.utility], [12, 37]);
+    dice({ '1D': 5 }); const o = ship(); K.setup(o, 'old'); eq('older ship: 3 blocks of MCr10, 1D−3 and 1D', [o.locker.general, o.locker.utility], [6, 15]);
+    dice({ '1D': 2 }); const p = ship(); K.setup(p, 'old'); eq('1D−3 not below 0', p.locker.general, 0);
+    eq('space: 1 t from cargo', K.space(s).cargo, 1); eq('in the common area: none from cargo', K.space(s, { commonArea: true }).cargo, 0);
+    s.locker.general = 15; s.locker.utility = 90; eq('space rounds up a ton a 100', K.space(s).base, 2); }
+  // tasks (point 4)
+  { eq('Average costs 1D', K.task('average').cost, '1D'); eq('one step harder', K.harder('routine'), 'average'); eq('Formidable cap', K.harder('formidable'), 'formidable');
+    dice({ '1D-3': -2 }); eq('cost below 0 is 0', K.rollCost('simple'), 0); dice({ '3D': 11 }); eq('Very Difficult 3D', K.rollCost('vdifficult'), 11); }
+  // paying (point 5)
+  { const s = ship(); K.setup(s);
+    eq('spent on failure too', K.pay(s, 4, -2), { spent: 4, fromGeneral: 4, fromUtility: 0, fromChest: 0, short: 0, doubled: false });
+    eq('Effect −4 doubles', K.pay(s, 4, -4).spent, 8); eq('General now 0', s.locker.general, 0);
+    const p = K.pay(s, 3, 1); eq('then from Utility', [p.fromUtility, s.locker.utility], [3, 34]);
+    ok('canPay', K.canPay(s, 34) && !K.canPay(s, 35)); const sh = K.pay(s, 40, 0); eq('short', [sh.spent, sh.short, s.locker.utility], [34, 6, 0]); }
+  // restocking (point 6)
+  { eq('A: no roll', K.restockAt(sysA).check, null); eq('D: 10+', K.restockAt(sysD).check, 10); eq('E and X: 14+', [K.restockAt(sysE).check, K.restockAt(sysX).check], [14, 14]);
+    eq('Cr400 a point + Cr100 a stateroom', K.restockCost(10, 10), 5000); eq('nothing bought, nothing paid', K.restockCost(0, 10), 0);
+    const s = ship(); K.setup(s); s.locker.general = 2; eq('restock to the cap', K.restock(s, { general: 99, utility: 99 }), { general: 13, utility: 9, chest: 0, total: 22 }); }
+  // extra lockers (point 9)
+  { const s = ship(); K.setup(s); s.locker.extra = [{ kind: 'standard', section: 'utility' }, { kind: 'compact', section: 'general' }, { kind: 'chest' }];
+    eq('caps raised', K.cap(s), { general: 65, utility: 146, chest: 50 }); eq('their space from cargo', K.space(s, { commonArea: true }).cargo, 1.6);
+    s.locker.chest = 10; ok('hope chest pays on its own', K.canPay(s, 10, { chest: true }) && !K.canPay(s, 11, { chest: true }));
+    eq('from the chest', [K.pay(s, 6, 0, { chest: true }).fromChest, s.locker.chest, s.locker.general], [6, 4, 12]); }
+
+  // UI: card, setup, use, restock, extras
+  { for (const x of store.all('ships')) store.del('ships', x.id);
+    const s = ship({ id: 'UI1', name: 'Beowulf', crew }); store.put('ships', s, 0); SHIP.setCurrentShip('UI1');
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    const card = () => root.querySelector('#lk-card'); const S = () => store.get('ships', 'UI1');
+    ok('card shows', !!card()); click(card().querySelector('[data-lk=new]')); eq('UI set up', [S().locker.general, S().locker.utility], [12, 37]);
+    ok('card bars', /General 12 \/ 15/.test(card().textContent) && /Utility 37 \/ 46/.test(card().textContent));
+    eq('cargo counts the locker', SHIP.cargoUsed(S()), SD.fitCount(S(), 'commonArea') ? 0 : 1);
+    // issue stores without a check
+    click(card().querySelector('[data-lk=use]')); let m = last(); dice({ '1D': 4 });
+    m.querySelector('#lu-what').value = 'bandages'; click(m.querySelector('#lu-cost')); ok('cost shown', /costs 4 points/.test(m.textContent));
+    click(m.querySelector('#lu-ok')); eq('issued: 4 from General', S().locker.general, 8);
+    ok('logged', entries().some(e => /bandages \(Average\): 4 locker points/.test(e.text))); m.parentElement.remove();
+    // a check that fails badly: doubled
+    click(card().querySelector('[data-lk=use]')); m = last(); dice({ '1D': 4, '2D': 3 });
+    m.querySelector('#lu-who').value = 'C1'; m.querySelector('#lu-who').dispatchEvent(new Event('change')); m.querySelector('#lu-skill').value = 'Medic'; m.querySelector('#lu-stat').value = 'EDU';
+    click(m.querySelector('#lu-cost')); click(m.querySelector('#lu-roll')); ok('Effect −4', /Effect −4|Effect -4/.test(m.textContent)); eq('doubled: 8 from General', S().locker.general, 0); m.parentElement.remove();
+    // improvised: no points
+    click(card().querySelector('[data-lk=use]')); m = last(); m.querySelector('#lu-impro').checked = true; click(m.querySelector('#lu-cost')); ok('improvised one step harder', /Difficult \(10\+\)/.test(m.textContent));
+    click(m.querySelector('#lu-ok')); eq('improvised costs nothing', S().locker.utility, 37); m.parentElement.remove();
+    // restock at A
+    click(card().querySelector('[data-lk=restock]')); m = last(); ok('A: no roll', /without a roll/.test(m.textContent) && !m.querySelector('#lr-find'));
+    ok('cost shown', /24 points: Cr10,600/.test(m.textContent)); click(m.querySelector('#lr-go'));
+    eq('restocked to caps', [S().locker.general, S().locker.utility], [15, 46]); eq('paid', S().finance.funds, 100000 - 10600);
+    // restock at D: Broker check
+    S().locker.general = 10; S().location = { hex: '0102' }; store.put('ships', S(), 0); rr();
+    click(card().querySelector('[data-lk=restock]')); m = last(); ok('D needs a check', !!m.querySelector('#lr-find') && m.querySelector('#lr-buy').hidden);
+    m.querySelector('#lr-clock').checked = false; dice({ '2D': 7, '1D': 3 }); click(m.querySelector('#lr-find')); ok('found: 7 + 2 Broker + 0 INT = 9 < 10? no', /Nothing found/.test(m.textContent));
+    m.parentElement.remove(); click(card().querySelector('[data-lk=restock]')); m = last(); m.querySelector('#lr-clock').checked = false; dice({ '2D': 8, '1D': 3 }); click(m.querySelector('#lr-find'));
+    ok('found on 10', !m.querySelector('#lr-buy').hidden); click(m.querySelector('#lr-go')); eq('D restock', S().locker.general, 15); m.parentElement?.remove();
+    // extra lockers and the hope chest
+    click(card().querySelector('[data-lk=extras]')); m = last(); m.querySelector('#lx-kind').value = 'chest'; click(m.querySelector('#lx-add'));
+    eq('chest fitted and paid', [S().locker.extra.length, S().finance.funds], [1, 100000 - 10600 - 3000 - 100000]); m.parentElement.querySelector('.close').click();
+    ok('chest bar', /Hope chest 0 \/ 50/.test(card().textContent));
+    S().locker.chest = 20; store.put('ships', S(), 0); rr();
+    click(card().querySelector('[data-lk=use]')); m = last(); m.querySelector('#lu-who').value = 'C1'; m.querySelector('#lu-chest').checked = true; dice({ '1D+0': 0, '2D': 5 });
+    click(m.querySelector('#lu-cost')); ok('chest refused without Jack-of-All-Trades', !/costs/.test(m.querySelector('#lu-out').textContent));
+    m.querySelector('#lu-who').value = 'C2'; dice({ '2D': 5 }); click(m.querySelector('#lu-cost')); ok('chest: Average → Difficult', /Difficult \(10\+\) from the hope chest: costs 5/.test(m.textContent));
+    click(m.querySelector('#lu-ok')); eq('chest paid', [S().locker.chest, S().locker.general], [15, 15]); m.parentElement.remove();
+    setOpt('locker', false); rr(); ok('option off: no card', !card()); eq('option off: no cargo', SHIP.cargoUsed(S()), 0); setOpt('locker', true); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `locker: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

@@ -31,6 +31,7 @@ The app supports a Mongoose Traveller 2nd edition campaign. It runs in a browser
 | [21-character-creation.md](21-character-creation.md) | **Specification, not yet built:** a character creation wizard: Core 2e careers and terms, the Companion characteristics and contact ratings (HR-6), and optional SPICA Career Book steps (physical features, family background and events, alternative life events, injuries and benefits), with a 1e-to-2e conversion table and a comparison of SPICA careers with Core |
 | [22-life-support.md](22-life-support.md) | **Built 2026-12-29.** Life support stores (house rule HR-8): LSU on the Ship sheet, used by the week on the campaign clock, bought at starports by class, crowding, half rations, running out and the air plant, stores in the hold and Cargo hits; interpretations LS1-LS11 |
 | [23-food-and-foraging.md](23-food-and-foraging.md) | **Built 2026-12-29.** The food availability score (HR-10: food band on the system panel, food prices, supply and variety when buying stores, plant stores alone, the Common Consumables DM) and foraging (HR-9: the Forage dialog, kinds of food and testing, water, open air); interpretations FS1-FS2, F1-F6 |
+| [24-ships-locker.md](24-ships-locker.md) | **Built 2026-12-29.** The ship's locker (HR-11, General and Utility only): points set from the ship's price, used on tasks by difficulty, restocked at ports, extra lockers and the hope chest; interpretations LK1-LK6 |
 | [../DECISIONS.md](../DECISIONS.md) | Every place where the WBH rules were interpreted, and why |
 
 ## Conventions
