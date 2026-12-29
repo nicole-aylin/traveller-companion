@@ -342,7 +342,12 @@ details.hazards, details.uwpnotes, details.port { border: 1px solid var(--line);
 details.hazards ul, details.uwpnotes ul, details.port ul { padding-left: 18px; margin: 4px 0; }
 .contact { border: 1px solid var(--line); border-radius: var(--r); padding: 8px; margin-bottom: 8px; display: grid; gap: 6px; }
 .ammo { display: flex; flex-wrap: wrap; gap: 6px; align-items: end; }
-.jumptn { display: inline-block; font: 600 .82rem var(--body); padding: 2px 8px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--amber); }
+.jumptn { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.jumptn input.short { width: 56px; }
+.jumptn button.tiny { min-height: 32px; padding: 0 10px; font-size: .85rem; }
+.hero-extra { gap: 8px 10px; }
+.hero-extra label.inline, .hero-extra .jumptn { gap: 5px; }
+.hero-extra input.short { width: 56px; padding: 8px 6px; }
 .xp-list { padding-left: 18px; }
 .port-effects { border-left: 4px solid var(--ok); padding: 6px 10px; background: var(--panel-2); margin: 6px 0; }
 .hexmap .wanted circle { fill: var(--bad); stroke: #fff; stroke-width: 1; }
@@ -469,3 +474,13 @@ button.ghost.on { border-color: var(--ok); color: var(--ok); }
   .dice-btn { padding: 0 10px; }
 }
 @media (max-width: 360px) { .dice-btn span { display: none; } }
+
+/* Weapon and armour catalogue pickers (gear.js) */
+.gear-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gear-ref { grid-column: 1 / -1; }
+.gear-ref summary { min-height: 32px; font-weight: 600; color: var(--muted); }
+.gear-ref ul { margin: 4px 0; padding-left: 18px; }
+.gear-ref p { margin: 4px 0; }
+.lbl-sm { display: none; }
+@media (max-width: 420px) { .lbl-lg { display: none; } .lbl-sm { display: inline; } }
+@media (max-width: 560px) { .item-row.armour { grid-template-columns: 1fr 1fr auto; } .item-row.armour > .gear-pick { grid-column: 1 / -1; } }

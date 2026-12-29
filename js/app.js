@@ -12,6 +12,7 @@ import * as TO from './tradeopts.js';
 import { stampStr } from './travel.js';
 import * as NU from './names-ui.js';
 import { seedDefaults } from './names.js';
+import * as GEAR from './gear.js';
 import * as logui from './log-ui.js';
 import { chronicle } from './log.js';
 import { hoursBetween } from './travel.js';
@@ -102,12 +103,30 @@ function settingsDialog() {
         if (x.type === 'number') return `<label class="inline">${esc(x.label)} <input class="short" type="number" min="${x.min}" max="${x.max}" data-topt="${x.key}" value="${esc(v)}"></label>`;
         return `<label class="check"><input type="checkbox" data-topt="${x.key}" ${v ? 'checked' : ''}> ${esc(x.label)}</label>`; }).join('')}</div>
       ${P.tradeOpts().stocks && !P.tradeOpts().finance ? '<p class="small neg">The stock market needs loans and business organisation on.</p>' : ''}
+      <h3>Gear catalogue</h3>
+      <p class="small muted">${(() => { const c = GEAR.catalogue(); return GEAR.hasCatalogue() ? `${c.weapons.length} weapons and ${c.armour.length} armour types in the campaign database${c.importedAt ? `, imported ${esc(c.importedAt.slice(0, 10))}` : ''}.` : 'No catalogue yet: the weapon and armour dropdowns on the Crew page are empty until you import one.'; })()}
+        The catalogue is kept only in the campaign database, not in the app's code. Importing adds new items and updates ones with the same name; items added in play are kept.</p>
+      <div class="row wrap"><button class="ghost" data-gear="import">Import gear catalogue…</button></div>
+      <p class="small" id="st-gear" aria-live="polite"></p>
       <h3>Saved data</h3>
       <p class="small muted">${esc(store.status.mode === 'db' ? (store.status.backend === 'firebase' ? 'Saved to the shared campaign database.' : 'Saved to the Claude artifact database.') : 'Saved in this browser only.')}${store.account.email ? ' Signed in as ' + esc(store.account.email) + '.' : ''}</p>
       <div class="row wrap"><button class="ghost" data-backup="save">Download backup</button><button class="ghost" data-backup="load">Restore from backup…</button>${store.account.signOut ? '<button class="ghost" data-backup="signout">Sign out</button>' : ''}</div>
       <p class="small muted">A backup holds every character, ship, system, market and setting. Restoring adds its records and overwrites ones with the same ID; it deletes nothing.</p>
       <p class="small" id="st-bk" aria-live="polite"></p>`;
   };
+  m.el.addEventListener('click', e => {
+    if (!e.target.closest('[data-gear="import"]')) return;
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return; const out = $('#st-gear', m.el);
+      try {
+        const n = GEAR.importCatalogue(JSON.parse(await f.text()));
+        out.textContent = `Imported: ${n.added} added, ${n.updated} updated${n.kept ? `, ${n.kept} added in play kept as they were` : ''}.`;
+        setTimeout(() => { const msg = out.textContent; draw(); $('#st-gear', m.el).textContent = msg; }, 300);
+      } catch (err) { out.textContent = 'Could not import: ' + (err?.message || err); }
+    };
+    inp.click();
+  });
   m.el.addEventListener('click', async e => {
     const b = e.target.closest('[data-backup]')?.dataset.backup; if (!b) return;
     const out = $('#st-bk', m.el);

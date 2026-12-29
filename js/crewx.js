@@ -46,8 +46,7 @@ export function jumpTNHTML(ch) {
   const o = opts(); if (!o.jumpSickness) return '';
   const inJump = store.all('ships').some(s => s.inJump && (s.crew || []).some(c => c.charId === ch.id));
   const t = ch.jumpTN;
-  return `<div class="jumptn row wrap"><b>Jump sickness</b> ${t ? `<span class="tag">TN ${t.tn}+</span> <span class="small muted">2D ${t.roll} − END DM ${sgn(t.endDM)} + PSI DM ${sgn(t.psiDM)}${t.at ? ', rolled ' + stampStr(t.at) : ''}</span>
-    <label class="inline">Set <input id="c-jtn" class="short" type="number" value="${esc(t.tn)}" data-cx-in="jtn"></label><button class="ghost" data-cx="rolltn">Reroll</button>` : '<span class="muted small">No number yet (house rule HR-1)</span><button data-cx="rolltn">Roll</button>'}
+  return `<div class="jumptn"><span class="small" title="Jump sickness target number (house rule HR-1)"><span class="lbl-lg">Jump sickness</span><span class="lbl-sm">Jump TN</span></span> ${t ? `<input id="c-jtn" class="short" type="number" value="${esc(t.tn)}" data-cx-in="jtn" aria-label="Jump sickness target number" title="2D ${t.roll} − END DM ${sgn(t.endDM)} + PSI DM ${sgn(t.psiDM)}${t.at ? ', rolled ' + stampStr(t.at) : ''}"><span class="small">+</span><button class="ghost tiny" data-cx="rolltn" aria-label="Reroll jump sickness target number" title="Reroll">↻</button>` : '<button class="tiny" data-cx="rolltn" aria-label="Roll jump sickness target number">Roll</button>'}
     ${inJump ? '<span class="tag warn">in jump</span>' : ''}</div>`;
 }
 
