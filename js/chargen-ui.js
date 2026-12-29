@@ -232,7 +232,7 @@ function termScreen(g) {
     else basic = `<p class="small">A later career: one ${c.basicFromAssign ? 'assignment' : 'Service'} skill at 0.</p><select id="wz-basic-one">${rows.flatMap(cell => G.options(cell, { level0: true })).map((x, j) => opt(j, 0, x.label)).join('')}</select>`;
     basic += `<div>${btn('data-wz="basic"', 'Apply basic training', 'primary')}</div>`;
   }
-  const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-tab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
+  const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-skilltab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
   const after = t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
   const ageDue = G.totalTerms(g) + 1 >= 4;
   const links = g.opts.spicaEvents === false ? [] : G.assignLinks(t.career, t.assign);
@@ -633,7 +633,7 @@ async function clickInner(b, rec, { save, rerender, root, onDone }) {
     G.basicTraining(g, picks); if (!t.skillRolls) t.phase = 'skills'; done(); return true;
   }
   if (a === 'precomm' || a === 'noprecomm') { t.preCommDone = true; if (a === 'precomm') { const r = G.commission(g, { pre: true }); report(g); if (r.ok && r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); } done(); return true; }
-  if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.tab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.tab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }); done(); return true; }
+  if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.skilltab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.skilltab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }); done(); return true; }
   if (a === 'tosurv') { t.phase = 'survival'; done(); return true; }
   if (a === 'survival') { G.survival(g); report(g); done(); return true; }
   if (a === 'mishap') { const x = G.rollMishap(g); t.rolledEM = true; t.mishapN = x.n; t.mishapFrom = x.from; pushBlock(g, x.label, x.e); report(g); done(); return true; }

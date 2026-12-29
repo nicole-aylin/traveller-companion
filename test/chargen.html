@@ -230,6 +230,11 @@ try {
     dice({ '2D': 2 }); eq('Disaster from the expanded table stays there', G.rollMishap(g, 'rogue', 'rogueX').from, 'rogueX');
     G.beginTerm(g, 'scholar', 'scientist'); dice({ '2D': 6 }); eq('Scholar mishap 6 keeps you in the career', G.rollMishap(g, 'scholar', 'scholarX').e.fx[0].stay, true);
     G.beginTerm(g, 'army', 'infantry'); dice({ '2D': 7 }); eq('Army: Core only, no 1D', G.rollEvent(g).from, 'core'); }
+  // Skill table buttons must not use data-tab: the Crew page reads data-tab as a page-tab switch and swallowed the click
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); g.step = 'terms'; G.beginTerm(g, 'scholar', 'scientist'); g.term.phase = 'end'; g.term.skillRolls = 1;
+    const box = document.createElement('div'); box.innerHTML = WZ.html({ wiz: g }); const bs = [...box.querySelectorAll('[data-wz="skillroll"]')];
+    ok('skill table buttons shown', bs.length >= 2); ok('skill table buttons carry no data-tab', bs.every(b => !b.dataset.tab && b.dataset.skilltab));
+    dice({ '1D': 3 }); await WZ.click(bs[0], { wiz: g }, { save: () => {}, rerender: () => {}, root: box }); eq('skill table click rolls', [g.term.skillRolls, g.term.rolled.length], [0, 1]); }
   { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'scholar', 'scientist'); const root = document.createElement('div'); const el = v => ({ dataset: { v } });
     G.addConn(g, 'enemy', { note: 'old' }); const b = WZ.pushBlock(g, 't', { fx: [{ shares: 1 }, { conn: 'enemy', ifNone: true }, { convert: [['ally', 'enemy']], orGain: 'enemy' }] });
     WZ.applyFx(g, b, 0, el(), root); WZ.applyFx(g, b, 1, el(), root); WZ.applyFx(g, b, 2, el(), root);
