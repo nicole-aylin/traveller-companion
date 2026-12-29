@@ -1,0 +1,159 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id="o">running…</pre><div id="root"></div></main>
+<script>
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); }; })();
+</script>
+<script type=module>
+// Tests for the character creation wizard, stage 1: Core rules (app/docs/21-character-creation.md)
+import * as store from '../js/store.js';
+import * as G from '../js/chargen.js';
+import * as K from '../js/careers.js';
+import * as CREW from '../js/crew.js';
+import { setOpt } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+const click = el => { if (!el) throw new Error('no element to click'); el.dispatchEvent(new MouseEvent('click', { bubbles: true })); };
+const tick = () => new Promise(r => setTimeout(r, 0));
+let q = {}; const dice = o => { q = Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [].concat(v)])); G.setRoller(e => (q[e]?.length > 1 ? q[e].shift() : q[e]?.[0] ?? 7)); };
+const draft = (c = {}) => { const g = G.newDraft(); Object.assign(g.ch.chars, c); return g; };
+try {
+  await store.init({ local: true });
+  setOpt('contacts', false); setOpt('jumpSickness', false);
+
+  // ---------- parsing table cells ----------
+  eq('X or Y', [...new Set(G.options('Drive or Vacc Suit').map(o => o.name))], ['Drive', 'Vacc Suit']);
+  ok('Drive needs a speciality', G.options('Drive').length === 5);
+  eq('fixed speciality', G.options('Electronics (comms)').map(o => [o.name, o.spec, o.level]), [['Electronics', 'Comms', null]]);
+  eq('speciality list', G.options('Pilot (small craft or spacecraft)').map(o => o.spec), ['Small Craft', 'Spacecraft']);
+  eq('any 1 or blade 1', G.options('Gun Combat (any) 1 or Melee (blade) 1').map(o => o.label), ['Gun Combat (Archaic) 1', 'Gun Combat (Energy) 1', 'Gun Combat (Slug) 1', 'Melee (Blade) 1']);
+  eq('characteristic', G.options('STR +1'), [{ kind: 'char', k: 'STR', d: 1, label: 'STR +1' }]);
+  eq('level 0 needs no speciality', G.options('Melee (unarmed)', { level0: true }).map(o => [o.name, o.spec, o.level]), [['Melee', '', 0]]);
+  eq('Jack-of-All-Trades', G.options('Jack-of-all-Trades')[0].name, 'Jack-of-All-Trades');
+
+  // ---------- gaining skills (Core p.18) ----------
+  { const g = draft();
+    eq('untrained → 1', G.gainSkill(g, 'Admin'), 1); eq('+1', G.gainSkill(g, 'Admin'), 2); eq('"Admin 1" no help at 2', G.gainSkill(g, 'Admin', '', 1), 2);
+    G.gainSkill(g, 'Carouse', '', 0); eq('0 → 1', G.gainSkill(g, 'Carouse'), 1);
+    for (let i = 0; i < 6; i++) G.gainSkill(g, 'Admin'); eq('cap 4', G.levelOf(g.ch, 'Admin'), 4);
+    G.gainSkill(g, 'Electronics', 'Comms', 1); eq('speciality and its base at 0', g.ch.skills.filter(s => s.name === 'Electronics').map(s => [s.spec, s.level]), [['', 0], ['Comms', 1]]);
+    eq('level of another speciality is 0', G.levelOf(g.ch, 'Electronics', 'Sensors'), 0);
+    let threw = false; try { G.gainSkill(g, 'Gun Combat', '', 1); } catch { threw = true; } ok('a speciality is required above 0', threw);
+    eq('levels and cap', [G.totalLevels(g.ch), G.levelCap(g.ch)], [6, 42]); }
+  // ---------- background skills ----------
+  { eq('EDU 9: 4', G.bgCount(draft({ EDU: 9 })), 4); eq('EDU 4: 2', G.bgCount(draft({ EDU: 4 })), 2);
+    const g = draft({ EDU: 7 }); G.setBackground(g, ['Admin', 'Drive', 'Medic', 'Survival']); eq('three at 0', g.ch.skills.map(s => s.name + s.level), ['Admin0', 'Drive0', 'Medic0']); }
+  // ---------- characteristics ----------
+  { const g = draft(); dice({ '2D': [8, 9, 10, 11, 12, 5] }); G.rollChars(g); eq('in order', K.CHAR_KEYS.map(k => g.ch.chars[k]), [8, 9, 10, 11, 12, 5]);
+    g.ch.chars.SOC = 14; G.addChar(g, 'SOC', 3, 'test'); eq('SOC above 15 becomes Ship Shares', [g.ch.chars.SOC, g.shares], [15, 2]); }
+  // ---------- qualification ----------
+  { const g = draft({ END: 8, SOC: 7 }); let q = G.qualInfo(g, 'army', 'infantry'); eq('Army END 5+ DM 0', [q.stat, q.target, q.dm], ['END', 5, 0]);
+    eq('chance 5+ DM 0', G.chance(5, 0), 83); g.age = 30; eq('aged 30: DM−2', G.qualInfo(g, 'army', 'infantry').dm, -2);
+    g.careers.scout = { entered: true }; eq('a previous career DM−1', G.qualInfo(g, 'army', 'infantry').dm, -3);
+    ok('Drifter automatic', G.qualInfo(g, 'drifter', 'wanderer').auto); ok('Noble automatic at SOC 10', G.qualInfo(draft({ SOC: 10 }), 'noble', 'admin').auto);
+    eq('Entertainer takes the better of DEX and INT', G.qualInfo(draft({ DEX: 5, INT: 10 }), 'entertainer', 'artist').stat, 'INT');
+    dice({ '2D': 4 }); ok('fails 4 + 0 vs 5', !G.qualify(draft({ END: 7 }), 'army', 'infantry').ok);
+    dice({ '1D': 3 }); eq('draft 3: Marine', G.draft(draft()).cid, 'marine'); }
+  // ---------- a full term ----------
+  { const g = draft({ STR: 7, DEX: 7, END: 8, INT: 7, EDU: 8, SOC: 8 });
+    G.beginTerm(g, 'army', 'infantry'); eq('first term: basic training, no roll (Core p.18)', [g.term.phase, g.term.skillRolls], ['basic', 0]);
+    const rows = G.basicList(g); eq('six Service skills', rows.length, 6);
+    G.basicTraining(g, rows.map(c => G.options(c, { level0: true })[0])); eq('all at 0', g.ch.skills.map(s => s.name + s.level).join(), 'Athletics0,Drive0,Gun Combat0,Heavy Weapons0,Melee0,Recon0');
+    ok('tables: no officer table', !G.tables(g).some(t => t.key === 'officer') && G.tables(g).some(t => t.key === 'adv'));
+    dice({ '2D': 8 }); ok('survival STR 6+', G.survival(g).ok); eq('to events', g.term.phase, 'event');
+    ok('can commission in the first term', G.canCommission(g));
+    dice({ '2D': 7 }); const cm = G.commission(g); ok('commission SOC 8+: 7 fails', !cm.ok);
+    dice({ '2D': 12 }); const ad = G.advance(g); eq('advanced to 1 with Recon 1, an extra roll', [ad.rank, ad.bonus, g.term.skillRolls], [1, 'Recon 1', 1]); ok('natural 12: must stay', g.term.mustStay);
+    dice({ '1D': 3 }); const sr = G.skillRoll(g, 'service'); eq('Service 3', sr.cell, 'Gun Combat'); G.applyOption(g, sr.opts[2], 'test'); eq('Gun Combat (Slug) 1', G.levelOf(g.ch, 'Gun Combat', 'Slug'), 1);
+    G.closeTerm(g); eq('term closed', [g.age, g.careers.army.terms, g.careers.army.benefit, g.careers.army.left], [22, 1, 1, false]);
+    // term 2: no basic training, a mishap
+    G.beginTerm(g, 'army', 'infantry'); eq('later term: one skill roll', [g.term.phase, g.term.skillRolls], ['skills', 1]); ok('no commission now (SOC 8)', !G.canCommission(g));
+    dice({ '2D': 2 }); ok('natural 2 fails survival', !G.survival(g).ok); ok('ejected', g.term.eject);
+    G.closeTerm(g); eq('mishap: no Benefit roll, career left', [g.careers.army.benefit, g.careers.army.left], [1, true]);
+    eq('rank bonus rolls', G.benefitRolls(g, 'army'), 2); }
+  // ---------- advancement too low forces leaving ----------
+  { const g = draft({ EDU: 7 }); G.beginTerm(g, 'scholar', 'field'); g.careers.scholar.terms = 3; dice({ '2D': 3 });
+    G.advance(g); ok('3 ≤ 4 terms: must leave', g.term.eject && g.term.outgrown); }
+  // ---------- ageing and crisis ----------
+  { const g = draft(); g.terms = [{}, {}, {}, {}]; dice({ '2D': 3 }); const a = G.ageing(g); eq('2D 3 − 4 = −1: two physical −1', [a.total, a.row.loss], [-1, [[1, 2, 'phys']]]);
+    g.ch.chars.STR = 1; dice({ '1D': 4 }); const r = G.applyLosses(g, [{ k: 'STR', d: -1 }], 'ageing'); eq('crisis', [r.crisis, r.cost, g.ch.chars.STR, g.crisis, g.debt], [true, 40000, 1, true, 40000]);
+    ok('every qualification fails now', G.qualInfo(g, 'army', 'support').impossible); }
+  // ---------- injuries and medical bills ----------
+  { const g = draft(); dice({ '1D': [5, 2] }); eq('twice, lower', G.rollInjury(g, 'twiceLow').n, 2);
+    G.beginTerm(g, 'drifter', 'wanderer'); G.injure(g, [{ k: 'STR', d: -2 }]); eq('injury recorded', [g.ch.chars.STR, g.injuries[0].points], [5, 2]);
+    dice({ '2D': 5 }); eq('Drifter: 5 → 0% paid', G.medicalBill(g, g.injuries[0]), { share: 0, cost: 10000 });
+    dice({ '2D': 6 }); eq('Army rank 2: 8 → 100%', G.medicalBill(g, { career: 'army', rank: 2, points: 3 }).cost, 0); }
+  // ---------- benefits (Core p.46-48) ----------
+  { const g = draft(); g.careers.merchant = { terms: 3, rank: 5, benefit: 3, benDMs: [], taken: 0 }; G.gainSkill(g, 'Gambler', '', 1);
+    eq('rolls: 3 terms + 3 for rank 5', G.benefitRolls(g, 'merchant'), 6);
+    dice({ '1D': 4 }); eq('Cash: 4 + 1 rank + 1 Gambler = 6', G.rollBenefit(g, 'merchant', 'cash').cash, 40000);
+    G.rollBenefit(g, 'merchant', 'cash'); G.rollBenefit(g, 'merchant', 'cash'); ok('three Cash rolls only', !!G.rollBenefit(g, 'merchant', 'cash').refused);
+    dice({ '1D': 1 }); eq('Benefits 1 + 1 = 2: INT +1', G.rollBenefit(g, 'merchant', 'benefit').cell, 'INT +1');
+    eq('or', G.benefitOptions(g, 'SOC +1 or Cybernetic Implant').map(o => o.map(x => x.kind)), [['char'], ['gear']]);
+    eq('two shares', G.benefitOptions(g, 'Two Ship Shares'), [[{ kind: 'shares', n: 2, label: 'Two Ship Shares' }]]);
+    eq('and', G.benefitOptions(g, 'SOC +1 and EDU +1')[0].map(x => x.k), ['SOC', 'EDU']);
+    eq('skill choice', G.benefitOptions(g, 'Deception, Persuade or Stealth').length, 3);
+    g.gear.push('TAS Membership'); eq('TAS again: two shares', G.benefitOptions(g, 'TAS Membership')[0][0].n, 2); }
+  // ---------- pensions ----------
+  { const g = draft(); g.terms = Array.from({ length: 5 }, (_, i) => ({ kind: 'career', career: 'army', n: i + 1 })); eq('5 Army terms: Cr10,000', G.pension(g), 10000);
+    g.terms.at(-1).career = 'scout'; eq('ends as a Scout: none', G.pension(g), 0); g.terms.at(-1).career = 'army'; g.terms.push({ kind: 'career', career: 'army' }, { kind: 'career', career: 'army' }, { kind: 'career', career: 'army' }, { kind: 'career', career: 'army' }); eq('9 terms: Cr18,000', G.pension(g), 18000); }
+  // ---------- university ----------
+  { const g = draft({ EDU: 7, INT: 8, SOC: 9 }); dice({ '2D': 5 }); ok('EDU 6+ with SOC 9 DM+1: 5 + 0 + 1', G.eduEntry(g, 'uni').ok);
+    G.eduBegin(g, 'uni'); eq('EDU +1', g.ch.chars.EDU, 8); g.edu.uniSkills = [{ name: 'Admin', spec: '' }, { name: 'Science', spec: 'Physics' }]; G.gainSkill(g, 'Admin', '', 0); G.gainSkill(g, 'Science', 'Physics', 1);
+    dice({ '2D': 10 }); G.eduGraduate(g); ok('honours on 10+', g.edu.graduated && g.edu.honours);
+    G.eduFinish(g); eq('graduation: EDU +1, both skills +1', [g.ch.chars.EDU, G.levelOf(g.ch, 'Admin'), G.levelOf(g.ch, 'Science', 'Physics'), g.age], [9, 1, 2, 22]);
+    eq('Navy qualification +2 for honours', G.qualInfo(g, 'navy', 'line').dm, 0 + 2);
+    G.beginTerm(g, 'navy', 'line'); ok('a commission roll before the first term', g.term.preComm);
+    dice({ '2D': 6 }); const c = G.commission(g, { pre: true }); ok('6 + 2 honours ≥ 8', c.ok); eq('Ensign bonus', c.bonus, 'Melee (blade) 1'); }
+  // ---------- academy ----------
+  { const g = draft({ END: 9, SOC: 8, INT: 7 }); dice({ '2D': 7 }); ok('Army academy END 7+', G.eduEntry(g, 'academy', 'army').ok); G.eduBegin(g, 'academy', 'army');
+    dice({ '2D': 6 }); G.eduGraduate(g); ok('INT 7+ with DM+2: 6 + 2', g.edu.graduated); G.eduFinish(g); ok('automatic Army entry', G.qualInfo(g, 'army', 'support').auto); }
+  // ---------- prisoner ----------
+  { const g = draft(); dice({ '1D': 3 }); G.beginTerm(g, 'prisoner', 'inmate'); eq('Parole Threshold 1D+2', g.careers.prisoner.parole, 5);
+    dice({ '2D': 4 }); G.survival(g); ok('a prisoner is never ejected', !g.term.eject && g.term.stay);
+    dice({ '2D': 6 }); G.advance(g); ok('6 > 5: released', g.term.released); }
+  // ---------- the record ----------
+  { const g = draft({ SOC: 8 }); g.ch.name = 'Ana'; G.beginTerm(g, 'navy', 'line'); g.careers.navy.rank = 2; g.term.survived = true; G.closeTerm(g); g.cash = 5000;
+    const r = G.toRecord(g); eq('record', [r.name, r.careers, r.rank, r.age, r.credits], ['Ana', 'Navy (Line/Crew) 1 term', 'Petty Officer, 3rd class (rank 2)', 22, 5000]);
+    ok('history in the notes', /Term 1 \(to 22\): Navy, Line\/Crew/.test(r.notes)); eq('done', r.creation.status, 'done'); }
+
+  // ---------- UI: a whole Traveller through the wizard ----------
+  { for (const x of store.all('chars')) store.del('chars', x.id);
+    const root = document.getElementById('root'); const rr = () => CREW.render(root); CREW.bind(root, rr); rr();
+    const $ = s => root.querySelector(s); const wz = a => root.querySelector(`[data-wz="${a}"]`);
+    click($('[data-act=wizard]')); await tick(); ok('wizard shows', /Character creation wizard/.test(root.textContent));
+    const n = $('#wz-name'); n.value = 'Kira Vance'; n.dispatchEvent(new Event('input', { bubbles: true }));
+    click(wz('next')); await tick(); ok('characteristics', /Characteristics \(Core p.9\)/.test(root.textContent));
+    dice({ '2D': [8, 7, 9, 8, 9, 7] }); click(wz('rollchars')); await tick(); ok('rolled', /Rolled: 8, 7, 9, 8, 9, 7/.test(root.textContent));
+    click(wz('next')); await tick(); ok('homeworld', /Background skills at level 0: 4/.test(root.textContent));
+    for (const s of ['Admin', 'Drive', 'Medic', 'Vacc Suit']) { const cb = $(`[data-wz-bg="${s}"]`); cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); await tick(); }
+    const rec = () => store.all('chars')[0];
+    eq('background in the draft', rec().wiz.bg, ['Admin', 'Drive', 'Medic', 'Vacc Suit']);
+    click(wz('next')); await tick(); ok('careers', /Try to qualify/.test(root.textContent));
+    $('#wz-career').value = 'navy:line'; dice({ '2D': 8 }); click(wz('qualify')); await tick(); ok('qualified for the Navy', /Term 1: Navy, Line\/Crew/.test(root.textContent));
+    click(wz('basic')); await tick(); eq('basic training', rec().wiz.ch.skills.filter(s => s.level === 0).length, 4 + 6 - 1);   // Vacc Suit was already 0
+    click(wz('tosurv')); await tick(); dice({ '2D': 9 }); click(wz('survival')); await tick(); ok('survived', /Survived/.test(root.textContent));
+    dice({ '2D': 6 }); click(wz('event')); await tick(); ok('event 6 shown', /notable military engagement/.test(root.textContent));
+    click(root.querySelector('[data-wz="fx"]')); await tick(); eq('Electronics 1 taken (first of the choices)', G.levelOf(rec().wiz.ch, 'Electronics', 'Comms'), 1);
+    click(wz('afterem')); await tick(); ok('commission offered', !!wz('commission'));
+    dice({ '2D': 9 }); click(wz('commission')); await tick(); ok('commissioned', rec().wiz.careers.navy.officer);
+    click(root.querySelector('[data-wz="fx"]:not([disabled])')); await tick(); eq('Ensign: Melee (Blade) 1', G.levelOf(rec().wiz.ch, 'Melee', 'Blade'), 1);
+    click(root.querySelector('[data-wz="endterm"][data-how="leave"]')); await tick();
+    ok('term 1 in the history', /Term 1 \(age 18–22\): Navy/.test(root.textContent));
+    click(wz('tomuster')); await tick(); ok('muster', /Mustering out/.test(root.textContent));
+    dice({ '1D': 4 }); click(root.querySelector('[data-wz="ben"][data-k="cash"]')); await tick(); eq('cash 4: Cr10,000', rec().wiz.cash, 10000);
+    dice({ '1D': 2 }); click(root.querySelector('[data-wz="ben"][data-k="benefit"]')); await tick(); eq('INT +1', rec().wiz.ch.chars.INT, 9);
+    ok('no rolls left', !root.querySelector('[data-wz="ben"]'));
+    click(wz('next')); await tick(); ok('finish', /Why are you travelling/.test(root.textContent));
+    const pk = $('[data-wz-k="pkg"]'); pk.value = 'starship'; pk.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+    const t0 = $('[data-wz-pk="0"]'); t0.checked = true; t0.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+    click(wz('create')); await tick();
+    const done = rec(); ok('created: no longer a draft', done.creation.status === 'done' && !done.wiz);
+    eq('the record', [done.name, done.age, done.credits, done.chars.INT, done.careers], ['Kira Vance', 22, 10000, 9, 'Navy (Line/Crew) 1 term']);
+    ok('package Astrogation 1', done.skills.some(s => s.name === 'Astrogation' && s.level === 1));
+    ok('rank title', /Ensign/.test(done.rank)); ok('the sheet shows', !!root.querySelector('#c-name')); }
+} catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
+document.getElementById('o').textContent = `chargen: ${pass} passed, ${fail} failed\n` + out.join('\n');
+window.__done = true;
+</script></body></html>

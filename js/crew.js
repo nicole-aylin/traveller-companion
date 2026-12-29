@@ -7,6 +7,7 @@ import * as C from './companion.js';
 import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
 import { creaturesTab, bindCreatures } from './creatures.js';
+import * as WZ from './chargen-ui.js';
 
 let tab = 'chars';
 
@@ -31,9 +32,10 @@ export function render(root) {
     <div class="toolbar">
       <div class="chips" role="tablist" aria-label="Characters">${chars.map(c => `<button role="tab" class="chip ${c.id === current ? 'on' : ''}" data-pick="${esc(c.id)}" aria-selected="${c.id === current}">${esc(c.name || 'Unnamed')}</button>`).join('')}</div>
       <button class="primary" data-act="new">New character</button>
+      <button data-act="wizard">Create with the wizard</button>
       ${o.lck ? '<button class="ghost" data-act="victim">Random victim</button>' : ''}${o.hazards ? '<button class="ghost" data-act="hazards">Hazard tools</button>' : ''}
     </div>
-    ${ch ? sheet(ch) : `<div class="empty"><h2>No characters yet</h2><p>Create a Traveller to track characteristics, skills and gear, and roll checks straight from the sheet.</p><button class="primary big" data-act="new">Create a character</button></div>`}
+    ${ch ? (WZ.isDraft(ch) ? WZ.html(ch) : sheet(ch)) : `<div class="empty"><h2>No characters yet</h2><p>Create a Traveller to track characteristics, skills and gear, and roll checks straight from the sheet.</p><div class="row"><button class="primary big" data-act="wizard">Create with the wizard</button><button class="big" data-act="new">Blank sheet</button></div></div>`}
   `);
 }
 
@@ -154,7 +156,8 @@ export function bind(root, rerender) {
   bindCreatures(root, rerender);
   root.addEventListener('input', e => {
     if (tab === 'creatures') return;
-    const c0 = ch(); if (c0 && X.input(e.target, c0, save)) return;
+    const c0 = ch(); if (c0 && WZ.isDraft(c0)) { const r = WZ.input(e.target, c0, save); if (r === 'rerender') rerender(); return; }
+    if (c0 && X.input(e.target, c0, save)) return;
     if (e.target.dataset.wmode && c0) { c0.weapons[+e.target.dataset.wmode].mode = e.target.value; save(c0, 0); return; }
     const k = e.target.dataset.k; const c = ch(); if (!k || !c) return;
     const v = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? (e.target.value === '' ? '' : +e.target.value) : e.target.value;
@@ -162,6 +165,7 @@ export function bind(root, rerender) {
   });
   root.addEventListener('change', e => {
     if (tab === 'creatures') return;
+    const cw = ch(); if (cw && WZ.isDraft(cw)) { if (e.target.dataset.wz === 'pickworld') { const sys = store.get('systems', e.target.value); cw.wiz.ch.homeworld = sys ? { hex: sys.id, name: sys.name || sys.id, uwp: sys.uwp } : { hex: null, name: '', uwp: '' }; save(cw, 0); rerender(); return; } const r = WZ.input(e.target, cw, save); if (r) rerender(); return; }
     if (e.target.id === 'add-skill') return fillSpec();
     if (e.target.dataset.cxChk || e.target.dataset.cxSel || e.target.dataset.wmode) { rerender(); return; }
     if (e.target.dataset.k) { const c = ch(); if (c && /^weapons\.\d+\.skill$/.test(e.target.dataset.k)) setPath(c, e.target.dataset.k.replace('skill', 'spec'), ''); rerender(); }
@@ -176,7 +180,9 @@ export function bind(root, rerender) {
     if (b.dataset.act === 'hazards') { hazardToolsDialog(c); return; }
     if (b.dataset.cx && c) { await X.action(b, c, save, rerender); return; }
     if (b.dataset.reload && c) { const w = c.weapons[+b.dataset.reload]; if (w.spare != null && w.spare !== '' && +w.spare <= 0) { toast('No spare magazines'); return; } if (w.spare != null && w.spare !== '') w.spare = +w.spare - 1; w.empty = false; logRoll({ label: `${c.name}: reloads ${w.name || 'weapon'}`, total: +w.spare || 0 }); save(c, 0); rerender(); return; }
+    if (c && WZ.isDraft(c) && b.dataset.wz) { await WZ.click(b, c, { save, rerender, root, onDone: id => { current = id; } }); return; }
     const act = b.dataset.act;
+    if (act === 'wizard') { const n = save(WZ.newDraftRecord(), 0); current = n.id; rerender(); return; }
     if (act === 'new') { const n = save(BLANK(), 0); current = n.id; rerender(); setTimeout(() => $('#c-name', root)?.select(), 50); return; }
     if (!c) return;
     if (act === 'delete') { if (await confirmBox(`Delete ${c.name}? This cannot be undone.`)) { store.del('chars', c.id); current = null; rerender(); } return; }

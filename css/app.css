@@ -432,3 +432,17 @@ button.ghost.on { border-color: var(--ok); color: var(--ok); }
 .tag.claude { border-color: #8a5a2b; color: #8a5a2b; }
 .log-write textarea, .modal textarea#ql-text { width: 100%; }
 .card-inset { border: 1px solid var(--line-strong); padding: 6px 10px; margin: 6px 0; }
+/* character creation wizard (docs/21) */
+.wz-steps { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; margin: 4px 0 10px; font-size: .85em; }
+.wz-steps li { opacity: .55; } .wz-steps li.done { opacity: .8; } .wz-steps li.on { opacity: 1; font-weight: 700; text-decoration: underline; }
+.wz-grid { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 16px; }
+@media (max-width: 800px) { .wz-grid { grid-template-columns: 1fr; } }
+.wz-side { border-left: 1px solid var(--line-strong); padding-left: 12px; }
+@media (max-width: 800px) { .wz-side { border-left: 0; border-top: 1px solid var(--line-strong); padding: 8px 0 0; } }
+.wz-check { padding-left: 20px; } .wz-check li { margin: 6px 0; } .wz-check li.on > b { text-decoration: underline; }
+.wz-blocks { display: grid; gap: 6px; margin-top: 8px; }
+.wz-block { border: 1px solid var(--line-strong); padding: 6px 10px; }
+.wz-block .row { margin-top: 4px; gap: 6px; }
+.wz-log { max-height: 240px; overflow: auto; padding-left: 18px; }
+.wz table input.short { width: 4em; }
+.wz select { width: auto; max-width: 100%; }

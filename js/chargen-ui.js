@@ -1,0 +1,516 @@
+// The character creation wizard's screens (app/docs/21-character-creation.md), shown on the Crew tab in
+// place of the sheet while a character is a draft (`creation.status === 'draft'`, state in `wiz`).
+// Rules are chargen.js; tables careers.js.
+import * as store from './store.js';
+import * as G from './chargen.js';
+import * as K from './careers.js';
+import { SKILLS, parseUWP, tradeCodes } from './rules.js';
+import { esc, sgn, cr, logRoll, toast, confirmBox } from './ui.js';
+import { nameBtn } from './names-ui.js';
+import { opts as campOpts } from './campaign.js';
+import * as C from './companion.js';
+import { charDM } from './rules.js';
+
+export const isDraft = ch => ch?.creation?.status === 'draft';
+export function newDraftRecord() {
+  const g = G.newDraft();
+  return { name: 'New Traveller (wizard)', species: 'Human', ancestry: '', age: 18, chars: { ...g.ch.chars }, skills: [], creation: { status: 'draft', startedAt: Date.now() }, wiz: g };
+}
+const STEPS = [['identity', 'Identity'], ['chars', 'Characteristics'], ['home', 'Homeworld'], ['terms', 'Careers'], ['muster', 'Mustering out'], ['finish', 'Finish']];
+const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
+const btn = (attrs, label, cls = '') => `<button class="${cls}" ${attrs}>${label}</button>`;
+const lastLog = (g, n = 1) => g.log.slice(-n).map(l => esc(l.label)).join('<br>');
+
+// ---------- the page ----------
+export function html(rec) {
+  const g = rec.wiz; const i = STEPS.findIndex(s => s[0] === g.step);
+  return `<section class="card wz">
+    <div class="row wrap between"><h2>Character creation wizard</h2><span class="small muted">Core Rulebook p.8–57 · draft saved as you go</span></div>
+    <ol class="wz-steps">${STEPS.map(([k, n], j) => `<li class="${j === i ? 'on' : j < i ? 'done' : ''}">${n}</li>`).join('')}</ol>
+    <div class="wz-grid"><div class="wz-main">${screen(g)}</div><aside class="wz-side">${side(g)}</aside></div>
+    <div class="row end"><button class="danger ghost" data-wz="discard">Discard draft</button></div>
+  </section>`;
+}
+function side(g) {
+  const ch = g.ch; const upp = K.CHAR_KEYS.map(k => `<span title="${k} DM ${sgn(charDM(ch.chars[k]))}">${k} <b>${ch.chars[k]}</b></span>`).join(' ');
+  const sk = ch.skills.filter(s => !(s.level === 0 && ch.skills.some(x => x.name === s.name && x.spec && x.level > 0)));
+  return `<h3>${esc(ch.name || 'Unnamed')}</h3><p class="small">${upp}</p>
+    <p class="small">Age ${g.age} · terms ${G.totalTerms(g)}${g.cur ? ` · ${esc(G.career(g.cur).name)} rank ${G.rec(g, g.cur).rank}${G.rec(g, g.cur).officer ? ' (officer)' : ''}` : ''}</p>
+    <p class="small"><b>Skills</b> (${G.totalLevels(ch)} levels of ${G.levelCap(ch)}): ${sk.map(s => esc(G.label(s.name, s.spec)) + ' ' + s.level).join(', ') || '–'}</p>
+    <p class="small"><b>Connections:</b> ${['ally', 'contact', 'rival', 'enemy', 'rivalOrEnemy'].map(k => [k, g.conns.filter(c => c.kind === k).length]).filter(x => x[1]).map(([k, n]) => `${n} ${k === 'rivalOrEnemy' ? 'rival or enemy' : k}`).join(', ') || '–'}</p>
+    ${g.cash || g.shares || g.gear.length ? `<p class="small"><b>Benefits:</b> ${[g.cash ? cr(g.cash) : '', g.shares ? `${g.shares} Ship Shares` : '', ...g.gear].filter(Boolean).map(esc).join(', ')}</p>` : ''}
+    ${g.debt ? `<p class="small neg">Debt ${cr(g.debt)}</p>` : ''}
+    <details class="small"><summary>Roll log (${g.log.length})</summary><ol class="wz-log">${g.log.slice(-40).reverse().map(l => `<li>${esc(l.label)}</li>`).join('')}</ol></details>`;
+}
+function screen(g) {
+  switch (g.step) {
+    case 'identity': return identity(g);
+    case 'chars': return charsScreen(g);
+    case 'home': return home(g);
+    case 'terms': return terms(g);
+    case 'muster': return muster(g);
+    case 'finish': return finish(g);
+  }
+  return '';
+}
+
+// ---------- step 1 ----------
+function identity(g) {
+  const ch = g.ch;
+  return `<h3>1. Who is this Traveller?</h3>
+    <div class="grid2">
+      <label>Name<div class="name-row"><input id="wz-name" data-wz-k="ch.name" value="${esc(ch.name)}">${nameBtn('npc', 'wz-name')}</div></label>
+      <label>Species<select data-wz-k="ch.species">${opt('Human', ch.species, 'Human')}</select></label>
+      <label>Ancestry<input data-wz-k="ch.ancestry" value="${esc(ch.ancestry)}" placeholder="e.g. Solomani, Vilani, mixed"></label>
+      <label>Gender<input data-wz-k="ch.gender" value="${esc(ch.gender)}"></label>
+      <label class="span2">Concept<input data-wz-k="ch.concept" value="${esc(ch.concept)}" placeholder="One line: what you want this Traveller to be"></label>
+      <label>Player or NPC<select data-wz-k="ch.npc">${opt('false', String(!!ch.npc), 'Player character')}${opt('true', String(!!ch.npc), 'NPC')}</select></label>
+    </div>
+    <p class="small muted">Aliens (Core p.52–54) come in a later stage of the wizard.</p>
+    <div class="row end">${btn('data-wz="next"', 'Next: characteristics', 'primary')}</div>`;
+}
+// ---------- step 2 ----------
+function charsScreen(g) {
+  const ch = g.ch; const assign = g.opts.order === 'assign';
+  const pool = g.rolled ? [...g.rolled] : null;
+  return `<h3>2. Characteristics (Core p.9)</h3>
+    <div class="row wrap"><label class="inline">Order <select data-wz-k="opts.order">${opt('inOrder', g.opts.order, 'Roll in order, STR first')}${opt('assign', g.opts.order, 'Roll six, then assign')}</select></label>
+      ${btn('data-wz="rollchars"', g.rolled ? 'Roll again' : 'Roll 2D six times', 'primary')}</div>
+    ${g.rolled ? `<p class="small">Rolled: <b>${g.rolled.join(', ')}</b>${assign ? ' — assign each to a characteristic below.' : ''}</p>` : ''}
+    <table class="small"><tr>${K.CHAR_KEYS.map(k => `<th>${k}</th>`).join('')}</tr><tr>${K.CHAR_KEYS.map(k => `<td><input class="short" type="number" min="1" max="15" data-wz-char="${k}" value="${esc(ch.chars[k])}"></td>`).join('')}</tr>
+      <tr>${K.CHAR_KEYS.map(k => `<td class="muted">DM ${sgn(charDM(ch.chars[k]))}</td>`).join('')}</tr></table>
+    ${assign && pool ? `<p class="small muted">Assign by typing the rolled numbers into the boxes; the wizard checks they match the rolls.</p>` : ''}
+    <p class="small muted">${G.socTitle(+ch.chars.SOC) ? `SOC ${ch.chars.SOC}: a possible title is ${G.socTitle(+ch.chars.SOC)} (Core p.11).` : ''} You can type scores by hand if you rolled real dice.</p>
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', 'Next: homeworld', 'primary')}</div>`;
+}
+// ---------- step 5 (homeworld and background skills) ----------
+function home(g) {
+  const ch = g.ch; const systems = store.all('systems').filter(s => s.uwp).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const hw = ch.homeworld || {}; const u = parseUWP(hw.uwp); const codes = u ? tradeCodes(u) : [];
+  const n = G.bgCount(g);
+  return `<h3>3. Homeworld and background skills (Core p.9–10)</h3>
+    <div class="grid2">
+      <label>From the map<select data-wz="pickworld">${opt('', hw.hex || '', '(type one below)')}${systems.map(s => opt(s.id, hw.hex || '', `${s.name || s.id} ${s.uwp}`)).join('')}</select></label>
+      <label>Name<input data-wz-k="ch.homeworld.name" value="${esc(hw.name || '')}"></label>
+      <label>UWP<input data-wz-k="ch.homeworld.uwp" value="${esc(hw.uwp || '')}" placeholder="e.g. C544754-8"></label>
+      <div class="small muted">${codes.length ? 'Trade codes: ' + codes.join(' ') + '. Pick skills that fit the world (Core p.10).' : ''}</div>
+    </div>
+    <p>Background skills at level 0: <b>${n}</b> (3 + EDU DM ${sgn(G.dmOf(g, 'EDU'))}).</p>
+    <div class="chips wrap">${K.BACKGROUND.map(s => `<label class="check"><input type="checkbox" data-wz-bg="${esc(s)}" ${g.bg.includes(s) ? 'checked' : ''}> ${esc(s)}</label>`).join('')}</div>
+    <p class="small ${g.bg.length > n ? 'neg' : 'muted'}">${g.bg.length} of ${n} chosen.</p>
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', 'Next: careers', 'primary')}</div>`;
+}
+
+// ---------- step 7-8: terms ----------
+function terms(g) {
+  const past = g.terms.map(t => `<li>Term ${t.n} (age ${t.ageAtEnd - 4}–${t.ageAtEnd}): ${t.kind === 'career' ? `${esc(G.career(t.career).name)}, ${esc(G.career(t.career).assign[t.assign]?.name || '')}${t.survived === false ? ' · mishap' : ''}${t.advanced ? ' · promoted' : ''}${t.commissioned ? ' · commissioned' : ''}` : (t.kind === 'uni' ? 'University' : 'Military academy') + (t.graduated ? (t.honours ? ' · graduated with honours' : ' · graduated') : ' · did not graduate')}</li>`).join('');
+  return `<h3>4. Careers (Core p.16–20)</h3>
+    ${past ? `<ol class="small">${past}</ol>` : ''}
+    ${g.term ? termScreen(g) : startScreen(g)}`;
+}
+function startScreen(g) {
+  const n = G.totalTerms(g) + 1; const cur = g.cur ? G.rec(g, g.cur) : null; const out = [];
+  if (g.forced?.career) {
+    const c = G.career(g.forced.career);
+    out.push(`<p class="warn-box small">This term you must enter the <b>${esc(c.name)}</b> career${g.forced.auto ? ' (no qualification roll)' : ''}.</p>
+      <div class="row wrap"><label class="inline">Assignment <select id="wz-fa">${Object.entries(c.assign).map(([id, a]) => opt(id, g.forced.aid || '', a.name)).join('')}</select></label>${btn('data-wz="forced"', `Begin term ${n}`, 'primary')}</div>`);
+    return out.join('');
+  }
+  if (g.forced?.draft) return `<p class="warn-box small">You are drafted this term (Core p.19).</p>${btn('data-wz="draft"', 'Roll the Draft', 'primary')}`;
+  if (g.pendingFail) {
+    return `<p class="warn-box small">You failed to qualify. Submit to the Draft${g.drafted ? ' (you have already been drafted once, Core p.19)' : ''} or spend the term as a Drifter.</p>
+      <div class="row wrap">${g.drafted ? '' : btn('data-wz="draft"', 'The Draft', 'primary')}${btn('data-wz="todrifter"', 'Drifter')}</div>`;
+  }
+  if (cur && !cur.left) {
+    const c = G.career(g.cur);
+    const canChange = !c.newCareerPerAssign && Object.keys(c.assign).length > 1 && !c.prison;
+    out.push(`<p>Continuing as <b>${esc(c.name)}</b>, ${esc(c.assign[cur.assign].name)}, rank ${cur.rank}${cur.parole ? ` · Parole Threshold ${cur.parole}` : ''}.</p>
+      <div class="row wrap">${btn('data-wz="continue"', `Begin term ${n}`, 'primary')}
+      ${canChange ? `<select id="wz-chg">${Object.entries(c.assign).filter(([id]) => id !== cur.assign).map(([id, a]) => opt(id, '', a.name)).join('')}</select>${btn('data-wz="chgassign"', 'Change assignment (qualification roll; Core p.20)')}` : ''}
+      ${c.prison ? '' : btn('data-wz="quit"', 'Leave the career', 'ghost')}</div>`);
+    return out.join('');
+  }
+  // a new career, or education
+  const left = cur?.left; const lastCid = g.cur;
+  const list = K.careerList().filter(c => !(left && c.id === lastCid && !c.qual.auto)).map(c => {
+    const opts = Object.entries(c.assign).map(([id, a]) => {
+      const q = G.qualInfo(g, c.id, id);
+      const p = q.auto ? 100 : q.impossible ? 0 : G.chance(q.target, q.dm);
+      return `<option value="${c.id}:${id}">${esc(c.name)}: ${esc(a.name)} — ${q.auto ? 'automatic' : q.impossible ? 'cannot qualify' : `${q.stat} ${q.target}+ DM ${sgn(q.dm)}, ${p}%`}</option>`;
+    }).join('');
+    return opts;
+  }).join('');
+  const eduOK = n <= 3 && !g.edu && !G.careerTerms(g);
+  return `${left || G.totalTerms(g) ? '' : '<p class="small">Choose a career, or pre-career education first.</p>'}
+    <div class="row wrap"><select id="wz-career">${list}</select>${btn('data-wz="qualify"', `Try to qualify (term ${n})`, 'primary')}</div>
+    ${eduOK ? `<details class="small"><summary>Pre-career education instead (Core p.16–17)</summary>
+      <div class="row wrap">${btn('data-wz="uni"', 'University: EDU 6+' + (n === 2 ? ' DM−1' : n === 3 ? ' DM−2' : '') + (+g.ch.chars.SOC >= 9 ? ', DM+1 for SOC 9+' : ''))}
+      ${Object.entries(K.ACADEMY).map(([b, a]) => btn(`data-wz="academy" data-b="${b}"`, `${G.career(b).name} academy: ${a.c} ${a.t}+`)).join('')}</div></details>` : ''}
+    ${G.totalTerms(g) ? `<hr><div class="row end">${btn('data-wz="tomuster"', 'Stop here: muster out', 'primary')}</div>` : ''}`;
+}
+function termScreen(g) {
+  const t = g.term;
+  if (t.kind !== 'career') return eduScreen(g);
+  const c = G.career(t.career), a = c.assign[t.assign], r = G.rec(g, t.career);
+  const step = (k, name, body) => `<li class="${t.phase === k ? 'on' : ''}"><b>${name}</b>${body ? `<div>${body}</div>` : ''}</li>`;
+  const ph = t.phase;
+  let basic = '';
+  if (ph === 'basic') {
+    const rows = G.basicList(g);
+    if (t.firstCareer) basic = `<p class="small">First career: every ${c.basicFromAssign ? 'assignment' : 'Service'} skill at 0.</p>${rows.map((cell, i) => { const o = G.options(cell, { level0: true }); return o.length > 1 ? `<label class="inline">${esc(cell)} <select id="wz-basic-${i}">${o.map((x, j) => opt(j, 0, x.label)).join('')}</select></label>` : `<span class="tag">${esc(o[0].label)}</span>`; }).join(' ')}`;
+    else basic = `<p class="small">A later career: one ${c.basicFromAssign ? 'assignment' : 'Service'} skill at 0.</p><select id="wz-basic-one">${rows.flatMap(cell => G.options(cell, { level0: true })).map((x, j) => opt(j, 0, x.label)).join('')}</select>`;
+    basic += `<div>${btn('data-wz="basic"', 'Apply basic training', 'primary')}</div>`;
+  }
+  const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-tab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
+  const after = t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
+  const ageDue = G.totalTerms(g) + 1 >= 4;
+  return `<h4>Term ${t.n}: ${esc(c.name)}, ${esc(a.name)} <span class="hint">Core p.${c.page}</span></h4>
+    <p class="small muted">Survival ${a.surv[0]} ${a.surv[1]}+ · Advancement ${a.adv[0]} ${a.adv[1]}+${c.commission ? ` · Commission ${c.commission[0]} ${c.commission[1]}+` : ''} · rank ${r.rank}${r.officer ? ' (officer)' : ''}${r.parole ? ` · Parole Threshold ${r.parole}` : ''}${g.dm.adv ? ` · next advancement DM ${sgn(g.dm.adv)}` : ''}${g.dm.surv ? ` · next survival DM ${sgn(g.dm.surv)}` : ''}</p>
+    <ol class="wz-check">
+      ${t.firstInCareer ? step('basic', 'Basic training', basic) : ''}
+      ${t.preComm && !t.preCommDone ? step('basic', 'Commission before the first term', btn('data-wz="precomm"', 'Roll for a commission', 'primary') + btn('data-wz="noprecomm"', 'Skip', 'ghost')) : ''}
+      ${step('skills', 'Skills and training', skills || (ph === 'skills' ? btn('data-wz="tosurv"', 'Next: survival', 'primary') : ''))}
+      ${step('survival', 'Survival', ph === 'survival' ? btn('data-wz="survival"', `Roll ${a.surv[0]} ${a.surv[1]}+`, 'primary') : t.survived != null ? (t.survived ? 'Survived.' : '<span class="neg">Failed: a mishap.</span>') : '')}
+      ${step('mishap', 'Mishap', ph === 'mishap' && !t.rolledEM ? btn('data-wz="mishap"', 'Roll on the Mishap table', 'primary') : '')}
+      ${step('event', 'Event', ph === 'event' && !t.rolledEM ? btn('data-wz="event"', 'Roll on the Events table', 'primary') : '')}
+      ${(ph === 'mishap' || ph === 'event') && t.rolledEM ? `<li>${btn('data-wz="afterem"', 'Next', 'primary')}</li>` : ''}
+      ${c.commission ? step('commission', 'Commission', ph === 'commission' ? btn('data-wz="commission"', `Roll ${c.commission[0]} ${c.commission[1]}+ DM ${sgn(-r.terms + g.dm.adv)}`, 'primary') + btn('data-wz="nocomm"', 'Skip', 'ghost') : t.commissioned ? 'Commissioned.' : '') : ''}
+      ${step('advance', c.prison ? 'Advancement and parole' : 'Advancement', ph === 'advance' ? btn('data-wz="advance"', `Roll ${a.adv[0]} ${a.adv[1]}+${g.dm.autoAdv ? ' (automatic)' : ''}`, 'primary') : t.advanced ? `Promoted to rank ${r.rank}.` : '')}
+      ${ageDue ? step('ageing', 'Ageing (Core p.49)', ph === 'ageing' && !t.aged ? btn('data-wz="ageing"', `Roll 2D − ${G.totalTerms(g) + 1}`, 'primary') : ph === 'ageing' ? btn('data-wz="toend"', 'Next', 'primary') : '') : ''}
+      ${step('end', 'End of term', ph === 'end' ? endChoices(g) : '')}
+    </ol>
+    ${after}`;
+}
+function endChoices(g) {
+  const t = g.term; const c = G.career(t.career);
+  const mustLeave = t.eject && !t.stay && !t.mustStay;
+  const why = t.released ? 'Released on parole.' : t.outgrown ? 'Your advancement roll was no higher than your terms in this career: you must leave (Core p.18).' : mustLeave ? 'This term ends your career.' : t.mustStay ? 'A natural 12: you must stay (Core p.18).' : '';
+  return `${why ? `<p class="small">${why}</p>` : ''}
+    <div class="row wrap">${mustLeave ? '' : btn('data-wz="endterm" data-how="stay"', 'Stay in the career', 'primary')}
+    ${t.mustStay || c.prison && !t.released ? '' : btn('data-wz="endterm" data-how="leave"', 'Leave the career', mustLeave ? 'primary' : '')}</div>`;
+}
+function eduScreen(g) {
+  const t = g.term, e = g.edu;
+  let body = '';
+  if (t.phase === 'eduSkills') {
+    if (e.kind === 'uni') {
+      const all = K.UNI_SKILLS.flatMap(s => G.options(s.replace(/ \(training or veterinary\)/, ''))).filter((x, i, a) => a.findIndex(y => y.label === x.label) === i);
+      const zero = K.UNI_SKILLS.map(s => s.split(' (')[0]);
+      body = `<p class="small">Choose a skill at level 0 and another at level 1 (Core p.16). EDU +1 already added.</p>
+        <label class="inline">Level 0 <select id="wz-u0">${zero.map(s => opt(s, '', s)).join('')}</select></label>
+        <label class="inline">Level 1 <select id="wz-u1">${all.map((x, j) => opt(j, '', x.label)).join('')}</select></label>${btn('data-wz="uniskills"', 'Apply', 'primary')}`;
+    } else body = `<p class="small">Every ${esc(G.career(e.branch).name)} Service skill at 0, as basic training.</p>${btn('data-wz="acadskills"', 'Apply', 'primary')}`;
+  } else if (t.phase === 'eduEvent') body = t.rolledEM ? btn('data-wz="edugrad"', 'Next: graduation', 'primary') : btn('data-wz="eduevent"', 'Roll on the Pre-career Events table', 'primary');
+  else if (t.phase === 'eduGrad') body = btn('data-wz="graduate"', e.kind === 'uni' ? 'Graduation: INT 6+ (honours 10+)' : `Graduation: INT 7+ (honours 11+)${(+g.ch.chars.END >= 8 ? 1 : 0) + (+g.ch.chars.SOC >= 8 ? 1 : 0) ? ` DM+${(+g.ch.chars.END >= 8 ? 1 : 0) + (+g.ch.chars.SOC >= 8 ? 1 : 0)}` : ''}`, 'primary');
+  else if (t.phase === 'eduDone') body = `<p>${e.graduated ? (e.honours ? 'Graduated with honours.' : 'Graduated.') : 'Did not graduate.'}</p>${btn('data-wz="edufinish"', 'Finish the term', 'primary')}`;
+  return `<h4>Term ${t.n}: ${e.kind === 'uni' ? 'University' : esc(G.career(e.branch).name) + ' academy'} <span class="hint">Core p.16–17</span></h4>${body}
+    ${t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : ''}`;
+}
+
+// ---------- effect blocks ----------
+let bid = 0;
+export function pushBlock(g, title, entry, extra = {}) {
+  const host = g.term || g; host.blocks = host.blocks || [];
+  const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...extra };
+  host.blocks.push(b); return b;
+}
+const allSkillOpts = (noJack = false) => SKILLS.filter(s => !(noJack && s.name === 'Jack-of-All-Trades')).flatMap(s => (s.specs ? s.specs.map(sp => ({ name: s.name, spec: sp })) : [{ name: s.name, spec: '' }]));
+const haveOpts = ch => ch.skills.filter(s => s.level >= 0).flatMap(s => { const sp = SKILLS.find(x => x.name === s.name)?.specs; return sp && !s.spec ? sp.filter(x => !ch.skills.some(y => y.name === s.name && y.spec === x)).map(x => ({ name: s.name, spec: x })).concat([]) : [{ name: s.name, spec: s.spec || '' }]; });
+function fxControl(g, b, f, i) {
+  const used = b.used[i]; const id = `${b.id}-${i}`; const go = (label, extra = '') => used ? `<span class="tag ok">✓ ${esc(used === true ? label : used)}</span>` : btn(`data-wz="fx" data-b="${b.id}" data-i="${i}" ${extra}`, label);
+  const sel = list => `<select id="fx-${id}">${list.map((o, j) => opt(j, 0, o.label || G.label(o.name, o.spec))).join('')}</select>`;
+  if (f.note) return `<span class="small">${esc(f.note)}</span>`;
+  if (f.skill) { const o = G.options(f.skill); return o.length > 1 && !used ? sel(o) + go('Gain') : go(`Gain ${o[0]?.label || f.skill}`); }
+  if (f.one) { const o = f.one.flatMap(x => G.options(x)); return used ? go('') : sel(o) + go('Gain'); }
+  if (f.anyInc) { const o = f.any ? allSkillOpts() : haveOpts(g.ch); return used ? go('') : sel(o) + go(f.any ? 'Raise any skill +1' : 'Raise a skill you have +1'); }
+  if (f.anySkill != null) { const o = allSkillOpts(f.noJack); return used ? go('') : sel(o) + go(f.anySkill === 'inc' ? 'Raise +1' : `Gain at level ${f.anySkill}`); }
+  if (f.conn) {
+    if (f.conn === 'rivalOrEnemy') return used ? go('') : go('A Rival', 'data-v="rival"') + go('An Enemy', 'data-v="enemy"');
+    return go(`${f.n ? f.n + ' ' : 'A '}${f.conn === 'ally' ? 'Ally' : f.conn[0].toUpperCase() + f.conn.slice(1)}${f.n ? '(s)' : ''}${f.note ? ` (${f.note})` : ''}`);
+  }
+  if (f.betray) return used ? go('') : go('They become a Rival', 'data-v="rival"') + go('They become an Enemy', 'data-v="enemy"');
+  if (f.advDM) return go(`DM${sgn(f.advDM)} to the next advancement roll`);
+  if (f.benDM) return go(`DM${sgn(f.benDM)} to one Benefit roll`);
+  if (f.qualDM) return go(`DM${sgn(f.qualDM)} to the next qualification roll`);
+  if (f.survDM) return go(`DM${sgn(f.survDM)} to ${f.career ? 'survival rolls in this career' : 'the next survival roll'}`);
+  if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
+  if (f.soc10) return go('SOC 10 or +1');
+  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : 'Lose one Benefit roll');
+  if (f.gamble) return used ? go('') : `<label class="inline">Wager <input id="fx-${id}-n" type="number" min="1" class="short" value="1"> Benefit rolls on</label> <select id="fx-${id}">${f.gamble.map((s, j) => opt(j, 0, s + ' 8+')).join('')}</select>` + go('Gamble');
+  if (f.check) {
+    let what = f.check; if (what[0] === 'term' || what[0] === 'chosen' || what[0] === 'branch') what = [...new Set(g.ch.skills.map(s => G.label(s.name, s.spec)))];
+    const name = f.label || `${what.length > 3 ? 'a skill' : what.join(' or ')} ${f.t}+`;
+    return used ? go('') : (what.length > 1 ? `<select id="fx-${id}">${what.map((s, j) => opt(j, 0, s)).join('')}</select>` : '') + go(`Roll ${name}`) + (f.optional ? go('Do not', 'data-v="skip"') : '');
+  }
+  if (f.opts) return used ? go('') : f.opts.map(([l], j) => go(l, `data-v="${j}"`)).join(' ');
+  if (f.injury) return go(f.injury === 'severe' ? 'Severely injured' : f.injury === 'roll' ? 'Roll on the Injury table' : `Roll twice on the Injury table, take the ${f.injury === 'twiceLow' ? 'lower' : 'higher'}`);
+  if (f.mishap) return go('Roll on the Mishap table' + (f.eject ? '' : ' (not ejected)'));
+  if (f.life) return go('Roll on the Life Events table');
+  if (f.unusual) return go('Roll an Unusual Event');
+  if (f.table) return go('Roll 1D');
+  if (f.promote || f.autoAdv) return go('Automatic promotion (or commission) this term');
+  if (f.prisoner) return go('Prisoner career next term');
+  if (f.draft) return go('The Draft next term');
+  if (f.drifter) return go('Drifter career next term');
+  if (f.preDraft) return go('Roll the draft: 1D');
+  if (f.failGrad) return go('You do not graduate');
+  if (f.stay) return go('You stay in the career');
+  if (f.keepBenefit) return go('Keep this term\u2019s Benefit roll');
+  if (f.skillRoll) return go('A free skill roll');
+  if (f.parole != null) return go(`Parole Threshold ${f.parole === 'reroll' ? 'rerolled' : sgn(f.parole)}`);
+  if (f.leave) return go('You leave this career');
+  if (f.noReenlist) return go('You may not re-enlist');
+  if (f.nextCareer) return go(`${G.career(f.nextCareer).name} next term, no qualification roll`);
+  if (f.hook) return go('Note it as a hook for the referee');
+  if (f.gear) return go(`Gain: ${f.gear}`);
+  if (f.otherEvent) return used ? go('') : f.otherEvent.map(cid => go(`${G.career(cid).name} event`, `data-v="${cid}"`)).join(' ');
+  if (f.otherMishap) return used ? go('') : f.otherMishap.map(cid => go(`${G.career(cid).name} mishap`, `data-v="${cid}"`)).join(' ');
+  if (f.incTerm) { const o = haveOpts(g.ch); return used ? go('') : sel(o) + go('Raise +1'); }
+  if (f.loss) return lossControl(g, b, f, i);
+  if (f.benefitApply) return go('Take it');
+  if (f.bonusRoll) return used ? go('') : `<select id="fx-${id}">${Object.entries(G.career(f.bonusRoll).assign).map(([aid, a], j) => opt(aid, '', a.name)).join('')}</select>` + go('Roll on that assignment table');
+  return '';
+}
+function lossControl(g, b, f, i) {
+  if (b.used[i]) return `<span class="tag ok">✓ ${esc(b.used[i])}</span>`;
+  let j = 0;
+  const rows = f.loss.flatMap(([amt, count, set]) => Array.from({ length: count }, () => {
+    const ks = Array.isArray(set) ? set : set === 'mental' ? ['INT', 'EDU', 'SOC'] : K.PHYS;
+    const k = j++; return `<label class="inline">−<input id="fx-${b.id}-${i}-a${k}" class="short" type="number" min="0" value="${typeof amt === 'number' ? amt : f.rolled?.[k] ?? ''}"> <select id="fx-${b.id}-${i}-k${k}">${ks.map(x => opt(x, ks[k % ks.length], x)).join('')}</select></label>`;
+  })).join(' ');
+  return rows ? `${rows} ${btn(`data-wz="fx" data-b="${b.id}" data-i="${i}"`, 'Apply')}` : '<span class="small">No effect.</span>';
+}
+function blockHTML(g, b) {
+  return `<div class="wz-block"><b>${esc(b.title)}</b>${b.t ? ` <span>${esc(b.t)}</span>` : ''}${b.fx.length ? `<div class="row wrap">${b.fx.map((f, i) => fxControl(g, b, f, i)).join(' ')}</div>` : ''}</div>`;
+}
+function findBlock(g, id) { return (g.term?.blocks || []).find(b => b.id === id) || (g.blocks || []).find(b => b.id === id); }
+// Apply effect i of block b. el: the clicked button; root: the page
+function applyFx(g, b, i, el, root) {
+  const f = b.fx[i]; const id = `${b.id}-${i}`; const val = el.dataset.v; const pick = () => +(root.querySelector(`#fx-${id}`)?.value || 0);
+  const cid = g.term?.career && g.term.kind === 'career' ? g.term.career : g.cur; const r = cid && G.career(cid) ? G.rec(g, cid) : null; const why = b.title;
+  let done = true;
+  if (f.skill) { const o = G.options(f.skill); const x = o[o.length > 1 ? pick() : 0]; G.applyOption(g, x, why); done = x.label; }
+  else if (f.one) { const o = f.one.flatMap(x => G.options(x)); const x = o[pick()]; G.applyOption(g, x, why); done = x.label; if (f.one.some(s => /\d$/.test(s))) b.chosen = x; else b.chosen = x; }
+  else if (f.anyInc || f.incTerm) { const o = f.any ? allSkillOpts() : haveOpts(g.ch); const x = o[pick()]; if (!x) { toast('No skill to raise'); return; } G.gainSkill(g, x.name, x.spec, null, why); done = `${G.label(x.name, x.spec)} +1`; }
+  else if (f.anySkill != null) { const x = allSkillOpts(f.noJack)[pick()]; G.gainSkill(g, x.name, x.spec, f.anySkill === 'inc' ? null : f.anySkill, why); done = G.label(x.name, x.spec); }
+  else if (f.conn) { const kind = f.conn === 'rivalOrEnemy' ? val : f.conn; G.addConn(g, kind, { n: f.n || 1, note: f.note || '', source: why }); done = kind; }
+  else if (f.betray) { G.betray(g, val); done = val; }
+  else if (f.advDM) g.dm.adv += f.advDM;
+  else if (f.benDM) r && r.benDMs.push(f.benDM);
+  else if (f.qualDM) g.dm.qual += f.qualDM;
+  else if (f.survDM) { if (f.career && r) r.survDM = (r.survDM || 0) + f.survDM; else g.dm.surv += f.survDM; }
+  else if (f.char) { const k = Array.isArray(f.char) ? f.char[pick()] : f.char === 'phys' ? K.PHYS[pick()] : f.char; G.addChar(g, k, f.d, why); done = `${k} ${sgn(f.d)}`; }
+  else if (f.benefit) { if (f.benefit === 'all') r.lostAll = true; else r.benefit += f.benefit; }
+  else if (f.gamble) {
+    const n = Math.max(1, +root.querySelector(`#fx-${id}-n`).value || 1); const sk = f.gamble[pick()];
+    const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; G.gainSkill(g, sk, '', null, why);
+    done = res.ok ? `won: +${Math.ceil(n / 2)} Benefit rolls` : `lost ${n} Benefit rolls`;
+  }
+  else if (f.check) {
+    if (val === 'skip') { done = 'not taken'; }
+    else {
+      let what = f.check; if (['term', 'chosen', 'branch'].includes(what[0])) what = [...new Set(g.ch.skills.map(s => G.label(s.name, s.spec)))];
+      const w = what.length > 1 ? what[pick()] : what[0];
+      let res;
+      if (w === '1D') { const n = G.rollDie(g, '1D', why); res = { ok: n >= f.t, total: n, low: f.low && n <= f.low }; }
+      else res = G.check(g, w, f.t, 0, why);
+      const fx = res.two && f.two ? f.two : res.low ? f.lowFx : res.ok ? f.pass : f.fail;
+      if (fx?.length) pushBlock(g, `${w} ${f.t}+: ${res.ok ? 'success' : 'failure'}${res.two ? ' (natural 2)' : ''}`, { t: '', fx });
+      done = `${res.total}: ${res.ok ? 'success' : 'failure'}`;
+    }
+  }
+  else if (f.opts) { const [l, fx] = f.opts[+val]; if (fx.length === 1 && fx[0].benefitApply) G.applyBenefit(g, fx[0].benefitApply, why); else if (fx.length) pushBlock(g, l, { fx }); done = l; }
+  else if (f.injury) { const x = G.rollInjury(g, f.injury); const loss = x.row.loss; const rolled = loss.map(([a]) => (a === '1D' ? G.roll('1D') : a)); pushBlock(g, `Injury ${x.n}`, { t: x.row.t, fx: loss.length ? [{ loss, rolled, injury_: true }] : [] }); done = `Injury ${x.n}`; }
+  else if (f.mishap) { const x = G.rollMishap(g, cid); if (f.eject) g.term.eject = true; pushBlock(g, `Mishap ${x.n}${f.eject ? '' : ' (not ejected)'}`, { t: x.e.t, fx: x.e.fx.filter(z => !z.stay) }); done = `Mishap ${x.n}`; }
+  else if (f.life) { const x = G.rollLife(g); pushBlock(g, `Life Event ${x.n}`, x.e); done = `Life Event ${x.n}`; }
+  else if (f.unusual) { const x = G.rollUnusual(g); pushBlock(g, `Unusual Event ${x.n}`, x.e); done = `Unusual ${x.n}`; }
+  else if (f.table) { const x = G.rollSub(g, f.table); pushBlock(g, `${x.n}`, x.e); done = `rolled ${x.n}`; }
+  else if (f.promote || f.autoAdv) g.dm.autoAdv = true;
+  else if (f.prisoner) { g.forced = { career: 'prisoner', auto: true }; if (g.term?.kind === 'career') g.term.eject = true; }
+  else if (f.draft) { g.forced = { draft: true }; if (g.term) g.term.eject = true; }
+  else if (f.drifter) { g.forced = { career: 'drifter', auto: true }; }
+  else if (f.preDraft) { const n = G.rollDie(g, '1D', 'Draft (1-3 Army, 4-5 Marine, 6 Navy)'); const c = n <= 3 ? 'army' : n <= 5 ? 'marine' : 'navy'; g.forced = { career: c, auto: true }; g.drafted = true; done = G.career(c).name; }
+  else if (f.failGrad) g.edu.failed = true;
+  else if (f.stay) g.term.stay = true;
+  else if (f.keepBenefit) g.term.keepBenefit = true;
+  else if (f.skillRoll) g.term.skillRolls += f.skillRoll;
+  else if (f.parole != null) { if (f.parole === 'reroll') r.parole = Math.min(12, G.rollDie(g, '1D', 'Parole Threshold') + 2); else r.parole = Math.max(0, Math.min(12, r.parole + f.parole)); done = `Parole Threshold ${r.parole}`; }
+  else if (f.leave) { g.term.released = true; g.term.eject = true; }
+  else if (f.noReenlist) g.term.eject = true;
+  else if (f.nextCareer) g.forced = { career: f.nextCareer, auto: !!f.auto };
+  else if (f.hook) g.hooks.push({ text: f.hook, source: why });
+  else if (f.gear) g.gear.push(f.gear);
+  else if (f.otherEvent) { const x = G.rollEvent(g, val); pushBlock(g, `${G.career(val).name} Event ${x.n}`, x.e); pushBlock(g, `One roll on a ${G.career(val).name} assignment table`, { fx: [{ bonusRoll: val }] }); done = G.career(val).name; }
+  else if (f.otherMishap) { const x = G.rollMishap(g, val); pushBlock(g, `${G.career(val).name} Mishap ${x.n}`, { t: x.e.t, fx: x.e.fx.filter(z => !z.stay) }); done = G.career(val).name; }
+  else if (f.bonusRoll) { const aid = root.querySelector(`#fx-${id}`).value; const n = G.rollDie(g, '1D', `${G.career(f.bonusRoll).assign[aid].name} table`); const cell = G.career(f.bonusRoll).assign[aid].skills[n - 1]; pushBlock(g, `${G.career(f.bonusRoll).assign[aid].name} ${n}: ${cell}`, { fx: [{ skill: cell }] }); done = cell; }
+  else if (f.benefitApply) G.applyBenefit(g, f.benefitApply, why);
+  else if (f.loss) {
+    let j = 0; const picks = [];
+    for (const [, count] of f.loss) for (let c2 = 0; c2 < count; c2++) { const k = root.querySelector(`#fx-${b.id}-${i}-k${j}`).value; const a = +root.querySelector(`#fx-${b.id}-${i}-a${j}`).value || 0; j++; if (a) picks.push({ k, d: -a }); }
+    if (new Set(picks.map(p => p.k)).size < picks.length && f.loss.reduce((t, x) => t + x[1], 0) > 1) { toast('Choose a different characteristic for each loss'); return; }
+    if (f.injury_) G.injure(g, picks); else { const res = G.applyLosses(g, picks, 'ageing'); if (res.crisis) toast('Ageing crisis: see the log'); }
+    done = picks.map(p => `${p.k} ${p.d}`).join(', ') || 'none';
+  }
+  b.used[i] = done;
+}
+
+// ---------- step 11 ----------
+function muster(g) {
+  const rows = Object.entries(g.careers).filter(([, r]) => r.terms > 0).map(([cid, r]) => {
+    const c = G.career(cid); const left = G.benefitRolls(g, cid);
+    return `<tr><td>${esc(c.name)}</td><td>${r.terms}</td><td>${r.rank}${r.officer ? ' (officer)' : ''}</td><td>${r.lostAll ? 'all lost' : left}</td>
+      <td>${left > 0 ? `${r.benDMs.length ? `<select id="wz-bdm-${cid}">${opt('', '', 'no event DM')}${r.benDMs.map((d, j) => opt(j, '', `use DM${sgn(d)}`)).join('')}</select>` : ''}${g.cashRolls < 3 ? btn(`data-wz="ben" data-c="${cid}" data-k="cash"`, 'Cash') : ''}${btn(`data-wz="ben" data-c="${cid}" data-k="benefit"`, 'Benefits', 'primary')}` : ''}</td></tr>`;
+  }).join('');
+  const meds = g.injuries.map((inj, i) => `<li>${inj.points} point${inj.points > 1 ? 's' : ''} lost (${esc(inj.picks.map(p => p.k + ' ' + p.d).join(', '))}) in ${esc(G.career(inj.career)?.name || '?')}: ${inj.bill ? `employer pays ${Math.round(inj.bill.share * 100)}%; restoring costs you ${cr(inj.bill.cost)} ${inj.restored ? '<span class="tag ok">restored</span>' : inj.declined ? '<span class="tag">left as is</span>' : btn(`data-wz="restore" data-i="${i}"`, 'Restore') + btn(`data-wz="norestore" data-i="${i}"`, 'Leave it', 'ghost')}` : btn(`data-wz="medbill" data-i="${i}"`, 'Roll medical bills')}</li>`).join('');
+  const blocks = g.blocks?.length ? `<div class="wz-blocks">${g.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
+  return `<h3>5. Mustering out (Core p.46–49)</h3>
+    <table class="small"><tr><th>Career</th><th>Terms</th><th>Rank</th><th>Rolls left</th><th></th></tr>${rows}</table>
+    <p class="small muted">Cash rolls used ${g.cashRolls} of 3 · DM+1 on Cash with Gambler 1+ · DM+1 on all rolls from a career where you reached rank 5+.</p>
+    ${blocks}
+    ${meds ? `<h4>Medical care</h4><p class="small">Cr5,000 a point restored; your old employer pays a share on 2D + rank (Core p.49).</p><ul class="small">${meds}</ul>` : ''}
+    <p>Pension: ${G.pension(g) ? cr(G.pension(g)) + ' a year' : 'none'} (Core p.48: five terms or more, not Scout, Rogue, Prisoner or Drifter).</p>
+    <div class="row end">${btn('data-wz="back"', 'Back to careers', 'ghost')}${btn('data-wz="next"', 'Next: finish', 'primary')}</div>`;
+}
+// ---------- step 12 ----------
+function finish(g) {
+  const o = campOpts(); const pk = g.pkg || '';
+  return `<h3>6. Finish (Core p.50–52)</h3>
+    <label>Skills package (Core p.50)<select data-wz-k="pkg">${opt('', pk, '(none)')}${Object.keys(K.SKILL_PACKAGES).map(k => opt(k, pk, k[0].toUpperCase() + k.slice(1))).join('')}</select></label>
+    ${pk ? `<p class="small">Tick the package skills this Traveller takes (in a party, each picks in turn until all are taken):</p><div class="chips wrap">${K.SKILL_PACKAGES[pk].map((s, j) => { const o = G.options(s); return `<label class="check"><input type="checkbox" data-wz-pk="${j}" ${(g.pkPicks || []).includes(j) ? 'checked' : ''}> ${o.length > 1 ? `<select data-wz-pks="${j}">${o.map((x, i) => opt(i, (g.pkSpec || {})[j] || 0, x.label)).join('')}</select>` : esc(s)}</label>`; }).join('')}</div>` : ''}
+    <h4>People you know</h4>
+    ${g.conns.length ? `<div class="grid2">${g.conns.map((c, j) => `<label>${esc(c.kind === 'rivalOrEnemy' ? 'Rival or Enemy' : c.kind[0].toUpperCase() + c.kind.slice(1))}${c.note ? ` <span class="muted">(${esc(c.note)})</span>` : ''}<div class="name-row"><input id="wz-cn-${j}" data-wz-conn="${j}" value="${esc(c.name)}" placeholder="Name">${nameBtn('npc', `wz-cn-${j}`)}</div></label>`).join('')}</div>` : '<p class="small muted">None.</p>'}
+    <label>Why are you travelling? (Core p.52)<input data-wz-k="why" value="${esc(g.why)}"></label>
+    ${o.jumpSickness ? '<p class="small muted">The jump sickness number (HR-1) is rolled when you create the character.</p>' : ''}
+    ${o.wlt || o.lck || o.mrl || o.sty ? `<p class="small muted">Companion characteristics are set at the end: ${[o.wlt && 'WLT = SOC + Cash rolls, −1 if injured', o.lck && 'LCK 2D', o.mrl && 'MRL 2D + 1 per military term', o.sty && 'STY 2D'].filter(Boolean).join('; ')} (Companion p.3–8).</p>` : ''}
+    ${g.hooks.length ? `<p class="small"><b>Hooks for the referee:</b> ${g.hooks.map(h => esc(h.text)).join('; ')}</p>` : ''}
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="create"', 'Create character', 'primary')}</div>`;
+}
+
+// ---------- events ----------
+const setPath = (o, path, v) => { const ks = path.split('.'); let x = o; for (const k of ks.slice(0, -1)) x = x[k] = x[k] || {}; x[ks.at(-1)] = v; };
+export function input(el, rec, save) {
+  const g = rec.wiz; if (!g) return false;
+  if (el.dataset.wzK) { let v = el.value; if (el.dataset.wzK === 'ch.npc') v = v === 'true'; setPath(g, el.dataset.wzK, v); if (el.dataset.wzK === 'ch.name') rec.name = (v || 'New Traveller') + ' (wizard)'; save(rec, 600); return el.tagName === 'SELECT' ? 'rerender' : true; }
+  if (el.dataset.wzChar) { g.ch.chars[el.dataset.wzChar] = Math.max(0, Math.min(15, +el.value || 0)); save(rec, 600); return true; }
+  if (el.dataset.wzBg != null) { const s = el.dataset.wzBg; const bg = new Set(g.bg); if (el.checked) bg.add(s); else bg.delete(s); if (bg.size > G.bgCount(g)) { el.checked = false; toast(`Only ${G.bgCount(g)} background skills`); return true; } G.setBackground(g, [...bg]); save(rec, 0); return 'rerender'; }
+  if (el.dataset.wzPk != null) { const j = +el.dataset.wzPk; const s = new Set(g.pkPicks || []); if (el.checked) s.add(j); else s.delete(j); g.pkPicks = [...s]; save(rec, 0); return true; }
+  if (el.dataset.wzPks != null) { (g.pkSpec = g.pkSpec || {})[el.dataset.wzPks] = +el.value; save(rec, 0); return true; }
+  if (el.dataset.wzConn != null) { g.conns[+el.dataset.wzConn].name = el.value; save(rec, 600); return true; }
+  return false;
+}
+export async function click(b, rec, { save, rerender, root, onDone }) {
+  const g = rec.wiz; const a = b.dataset.wz; if (!a || !g) return false;
+  const done = () => { rec.chars = { ...g.ch.chars }; save(rec, 0); rerender(); };
+  const val = id => root.querySelector('#' + id)?.value;
+  const idx = STEPS.findIndex(s => s[0] === g.step);
+  if (a === 'discard') { if (await confirmBox('Discard this wizard draft? This cannot be undone.', 'Discard')) { store.del('chars', rec.id); onDone?.(null); rerender(); } return true; }
+  if (a === 'next') {
+    if (g.step === 'chars' && g.opts.order === 'assign' && g.rolled) { const have = K.CHAR_KEYS.map(k => +g.ch.chars[k]).sort((x, y) => x - y).join(); if (have !== [...g.rolled].sort((x, y) => x - y).join()) { toast('The scores don\u2019t match the six rolls'); return true; } }
+    if (g.step === 'home' && g.bg.length < G.bgCount(g) && !(await confirmBox(`Only ${g.bg.length} of ${G.bgCount(g)} background skills chosen. Go on anyway?`, 'Go on'))) return true;
+    if (g.step === 'terms') { g.step = 'muster'; return done(), true; }
+    g.step = STEPS[Math.min(STEPS.length - 1, idx + 1)][0]; done(); return true;
+  }
+  if (a === 'back') { g.step = STEPS[Math.max(0, idx - 1)][0]; done(); return true; }
+  if (a === 'rollchars') { G.rollChars(g); logRoll({ label: `${g.ch.name || 'New Traveller'}: ${lastLog(g)}`, total: g.rolled.reduce((x, y) => x + y, 0) }); done(); return true; }
+  if (a === 'pickworld') return true;
+  // careers
+  if (a === 'qualify') {
+    const [cid, aid] = val('wz-career').split(':'); const r = G.qualify(g, cid, aid); report(g);
+    if (r.ok) { G.beginTerm(g, cid, aid); g.pendingFail = false; } else g.pendingFail = true;
+    done(); return true;
+  }
+  if (a === 'draft') { const d = G.draft(g); g.forced = { career: d.cid, aid: d.aid, auto: true, drafted: true }; g.pendingFail = false; report(g); done(); return true; }
+  if (a === 'todrifter') { g.forced = { career: 'drifter', auto: true }; g.pendingFail = false; done(); return true; }
+  if (a === 'forced') { const cid = g.forced.career; const aid = val('wz-fa'); G.beginTerm(g, cid, aid, { how: g.forced.drafted ? 'drafted' : g.forced.auto ? 'without a qualification roll' : 'forced' }); done(); return true; }
+  if (a === 'continue') { const r = G.rec(g, g.cur); G.beginTerm(g, g.cur, r.assign, { how: 'continuing' }); done(); return true; }
+  if (a === 'chgassign') {
+    const aid = val('wz-chg'); const cid = g.cur; const r = G.qualify(g, cid, aid);
+    G.beginTerm(g, cid, r.ok ? aid : G.rec(g, cid).assign, { how: r.ok ? 'new assignment' : 'assignment change failed, same assignment' }); report(g); done(); return true;
+  }
+  if (a === 'quit') { G.rec(g, g.cur).left = true; done(); return true; }
+  if (a === 'tomuster') { g.step = 'muster'; done(); return true; }
+  if (a === 'uni' || a === 'academy') {
+    const kind = a === 'uni' ? 'uni' : 'academy'; const br = b.dataset.b || null; const r = G.eduEntry(g, kind, br); report(g);
+    if (r.ok) G.eduBegin(g, kind, br); else { g.edu = { kind, failedEntry: true }; toast('Entry failed: try a career this term (Core p.16)'); }
+    done(); return true;
+  }
+  if (a === 'uniskills') { const z = val('wz-u0'); const all = K.UNI_SKILLS.flatMap(s => G.options(s.replace(/ \(training or veterinary\)/, ''))).filter((x, i, ar) => ar.findIndex(y => y.label === x.label) === i); const one = all[+val('wz-u1')];
+    if (z === one.name) { toast('Choose two different skills'); return true; }
+    G.gainSkill(g, z, '', 0, 'university'); G.gainSkill(g, one.name, one.spec, 1, 'university'); g.edu.uniSkills = [{ name: z, spec: '' }, { name: one.name, spec: one.spec }]; g.term.phase = 'eduEvent'; done(); return true; }
+  if (a === 'acadskills') { for (const cell of G.career(g.edu.branch).service) { const o = G.options(cell, { level0: true }); for (const x of o.filter((y, i, ar) => ar.findIndex(z => z.name === y.name) === i)) G.applyOption(g, { ...x, level: 0 }, 'academy'); } g.term.phase = 'eduEvent'; done(); return true; }
+  if (a === 'eduevent') { const n = G.rollDie(g, '2D', 'Pre-career Event'); pushBlock(g, `Pre-career Event ${n}`, K.PRE_EVENTS[n]); g.term.rolledEM = true; done(); return true; }
+  if (a === 'edugrad') { g.term.phase = 'eduGrad'; done(); return true; }
+  if (a === 'graduate') { G.eduGraduate(g); report(g); g.term.phase = 'eduDone'; done(); return true; }
+  if (a === 'edufinish') { G.eduFinish(g); done(); return true; }
+  // the term
+  const t = g.term;
+  if (a === 'basic') {
+    const rows = G.basicList(g); let picks;
+    if (t.firstCareer) picks = rows.map((cell, i) => { const o = G.options(cell, { level0: true }); return o[o.length > 1 ? +val(`wz-basic-${i}`) : 0]; });
+    else picks = [rows.flatMap(cell => G.options(cell, { level0: true }))[+val('wz-basic-one')]];
+    G.basicTraining(g, picks); if (!t.skillRolls) t.phase = 'skills'; done(); return true;
+  }
+  if (a === 'precomm' || a === 'noprecomm') { t.preCommDone = true; if (a === 'precomm') { const r = G.commission(g, { pre: true }); report(g); if (r.ok && r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); } done(); return true; }
+  if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.tab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.tab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }); done(); return true; }
+  if (a === 'tosurv') { t.phase = 'survival'; done(); return true; }
+  if (a === 'survival') { G.survival(g); report(g); done(); return true; }
+  if (a === 'mishap') { const x = G.rollMishap(g); t.rolledEM = true; t.mishapN = x.n; pushBlock(g, `Mishap ${x.n}`, x.e); report(g); done(); return true; }
+  if (a === 'event') { const x = G.rollEvent(g); t.rolledEM = true; t.eventN = x.n; pushBlock(g, `Event ${x.n}`, x.e); report(g); done(); return true; }
+  if (a === 'afterem') {
+    const c = G.career(t.career);
+    if (t.phase === 'mishap' && !t.stay) t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end';
+    else t.phase = c.commission && G.canCommission(g) && !G.rec(g, t.career).officer ? 'commission' : 'advance';
+    done(); return true;
+  }
+  if (a === 'commission' || a === 'nocomm') {
+    if (a === 'commission') { const r = G.commission(g); report(g); if (r.ok) { if (r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
+    t.phase = 'advance'; done(); return true;
+  }
+  if (a === 'advance') {
+    const r = G.advance(g); report(g);
+    const title = K.rankTitle(t.career, t.assign, r.rank, G.rec(g, t.career).officer);
+    if (r.ok && r.bonus) pushBlock(g, `Rank ${r.rank}${title ? ' ' + title : ''}: bonus`, { fx: [{ skill: r.bonus }] });
+    t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; done(); return true;
+  }
+  if (a === 'ageing') { const x = G.ageing(g); t.aged = true; pushBlock(g, `Ageing: ${x.total}`, { t: x.row.t, fx: x.row.loss.length ? [{ loss: x.row.loss }] : [] }); report(g); done(); return true; }
+  if (a === 'toend') { t.phase = 'end'; done(); return true; }
+  if (a === 'endterm') {
+    if (t.skillRolls > 0 && !(await confirmBox(`${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} not taken. End the term anyway?`, 'End the term'))) return true;
+    const how = b.dataset.how; const cid = t.career; const closed = G.closeTerm(g);
+    if (how === 'leave') G.rec(g, cid).left = true;
+    if (closed.released) g.forced = null;
+    done(); return true;
+  }
+  if (a === 'fx') { const blk = findBlock(g, b.dataset.b); if (blk) { applyFx(g, blk, +b.dataset.i, b, root); report(g); done(); } return true; }
+  // muster
+  if (a === 'ben') {
+    const cid = b.dataset.c; const r = G.rec(g, cid); const sel = val(`wz-bdm-${cid}`); let dm = 0; if (sel !== undefined && sel !== '') { dm = r.benDMs[+sel]; r.benDMs.splice(+sel, 1); }
+    const res = G.rollBenefit(g, cid, b.dataset.k, dm); if (res.refused) { toast(res.refused); return true; } report(g);
+    if (res.opts) { if (res.opts.length === 1) G.applyBenefit(g, res.opts[0], `${G.career(cid).name} benefit`); else pushBlock(g, `${G.career(cid).name} benefit ${res.row}: ${res.cell}`, { fx: [{ opts: res.opts.map(o => [o.map(x => x.label).join(' and '), [{ benefitApply: o }]]) }] }); }
+    done(); return true;
+  }
+  if (a === 'medbill') { const inj = g.injuries[+b.dataset.i]; inj.bill = G.medicalBill(g, inj); report(g); done(); return true; }
+  if (a === 'restore') { const inj = g.injuries[+b.dataset.i]; for (const p of inj.picks) G.addChar(g, p.k, -p.d, 'medical care'); g.debt += inj.bill.cost; inj.restored = true; done(); return true; }
+  if (a === 'norestore') { g.injuries[+b.dataset.i].declined = true; done(); return true; }
+  if (a === 'create') { const out = finishRecord(g, rec); store.put('chars', out, 0); onDone?.(out.id); rerender(); toast(`${out.name} created`); return true; }
+  return false;
+}
+function report(g) { const l = g.log.at(-1); if (l) logRoll({ label: `${g.ch.name || 'New Traveller'}: ${l.label}`, total: l.total }); }
+// The benefit choice blocks use a special effect
+const _apply = applyFx;
+export { _apply as applyFx };
+
+function finishRecord(g, rec) {
+  const o = campOpts();
+  if (g.pkg) for (const j of g.pkPicks || []) { const cell = K.SKILL_PACKAGES[g.pkg][j]; const x = G.options(cell)[(g.pkSpec || {})[j] || 0]; G.applyOption(g, x, 'skills package'); }
+  const out = { ...G.toRecord(g), id: rec.id };
+  if (!o.contacts) out.contacts = out.contactsText;
+  if (o.wlt) out.chars.WLT = Math.min(15, (+out.chars.SOC || 0) + g.cashRolls - (g.injured ? 1 : 0));
+  if (o.lck) out.chars.LCK = G.roll('2D');
+  if (o.mrl) out.chars.MRL = G.roll('2D') + g.terms.filter(t => t.kind === 'career' && G.career(t.career).military).length;
+  if (o.sty) out.chars.STY = G.roll('2D');
+  if (o.effSoc) out.effSoc = out.chars.SOC;
+  if (o.jumpSickness) { const n = G.roll('2D'); const r = C.jumpTN(n, out.chars.END, null, charDM); out.jumpTN = { ...r, at: null }; }
+  delete out.wiz;
+  return out;
+}

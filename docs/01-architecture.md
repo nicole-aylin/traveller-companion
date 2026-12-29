@@ -88,6 +88,8 @@ Only fields the app reads or writes are listed. Missing fields fall back to the 
 ```
 The current score of a characteristic is `max(0, score − damage)`. All rolls use the current score.
 
+Characters made with the wizard ([21](21-character-creation.md)) also carry `gender`, `concept`, `homeworldRef`, `shipShares`, `hooks[]` (`{ text, source }`), `terms[]` (each term as the wizard ran it) and `creation` (`{ status: 'done', finishedAt, options, log }`). A draft has `creation.status: 'draft'` and the wizard's state in `wiz`; the Crew tab shows the wizard for it.
+
 `ancestry` is free text: the character's descent or lineage within their species (for a Human, for example, Solomani, Vilani or Zhodani stock, or mixed). It defaults to empty, and a character saved without it loads as empty.
 
 ### Ship (`ships`)

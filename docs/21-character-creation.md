@@ -1,14 +1,48 @@
 # Character creation wizard
 
-**Specification, not yet built.** A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
+**Stage 1 built 2026-12-29** (the Core rules: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
 
-Today the app has no character creation: the Crew sheet is filled in by hand ([02](02-crew-ship-dice.md#characters-crew-view)). The wizard writes the same character record ([01](01-architecture.md#records)), plus the new fields listed under [Record fields](#record-fields).
+**Create with the wizard** on the Crew tab starts a draft character; until it is finished the Crew tab shows the wizard in place of its sheet. The wizard writes the same character record ([01](01-architecture.md#records)), plus the new fields listed under [Record fields](#record-fields).
 
 Book codes in this document: **Core** = Core Rulebook 2022, **Comp** = Traveller Companion, **CB1/CB2/CB3** = SPICA Career Books 1, 2 and 3 (index codes `spica1`, `spica2`, `spica3`). Page numbers are printed pages. As in the other app docs, the rule tables are not copied here; each step names the table and its page, and the reference code would hold each one as a named constant.
 
 > **SPICA books are Mongoose 1st edition** (2008–2009). Their careers and tables use 1e skill names and refer to the 1e Main Rulebook ("TMB"). The wizard converts them on entry; see [SPICA conversion](#spica-to-2e-conversion). Their background and family rules are system-neutral and need little change.
 
 ---
+
+## Build stages
+
+| Stage | What | Status |
+|---|---|---|
+| 1 | Core rules: identity, characteristics, homeworld and background skills, university and military academy, the 12 Core careers and Prisoner (qualification, the Draft and Drifter, basic training, skill tables, survival, mishaps, events, life and unusual events, commission, advancement, ageing and ageing crises, injuries), mustering out (Cash and Benefits, ship shares, pensions, medical bills), skills packages, people known, Companion characteristics if their options are on, the jump sickness number (HR-1) | **Built 2026-12-29** |
+| 2 | SPICA physical features and family background (steps 3–4) | Not built |
+| 3 | The HR-12 house careers (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion), the SPICA mishap and event tables, and SPICA Life Events (HR-12 point 6) | Not built |
+| 4 | The Connections rule (step 9), Companion contact ratings, anagathics, Aslan and Vargr, the Enter and Choose roll modes, and the optional SPICA injury and benefit tables | Not built |
+
+Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
+
+### How stage 1 works
+
+- The steps are Identity, Characteristics, Homeworld (with background skills), Careers, Mustering out and Finish. The draft is saved on the character record (`creation.status: 'draft'`, state in `wiz`) after every action, so it can be left and resumed. **Discard draft** deletes it.
+- A side panel shows the UPP, age, terms, rank, skills (with the 3 × (INT + EDU) limit), connections, benefits and the roll log. Every roll also goes to the app's roll log.
+- **Careers:** each term is a checklist: basic training, skills and training, survival, mishap or event, commission, advancement, ageing (from the fourth term), then stay or leave. The career list shows each assignment's qualification target, DM and chance.
+- **Events and mishaps** are shown as short paraphrases with a button for each effect: gain a skill (with a choice where the table gives one), a connection, a DM, a characteristic change, a check (characteristic checks add the DM; skill checks add only the skill level, Core p.11), a choice, an injury, a nested mishap, life or unusual event, and so on. The player applies them; anything unusual is noted for the referee.
+- **Mustering out:** Cash and Benefits rolls per career, with the rank and Gambler DMs and any event DMs; choices where a benefit offers one; medical bills for each injury, with the option to restore the points (the cost goes to debt).
+- **Finish:** a skills package (tick the skills this Traveller takes, choosing specialities), names for the people met, and why they travel. **Create character** writes the finished record: skills, characteristics, age, careers and rank, credits, pension, debt, gear, Ship Shares (in the notes), the term history and hooks.
+
+### Stage 1 interpretations
+
+- **CG1. Basic training replaces the first term's skill roll** in each career, as Core p.18 reads ("instead of rolling for a skill"). The spec's step 8 said two rolls in the first term of the first career; that is not in the Core text. The engine has a `firstTermRoll` option for one roll as well, off.
+- **CG2.** A commission (Core p.19) gives rank 1 and its bonus but no extra skill roll; only advancement gives the extra roll.
+- **CG3.** "Automatically promoted" counts as this term's advancement (no roll, the rank bonus and the extra skill roll). The Navy's "pass your next promotion or commission roll" works the same way.
+- **CG4.** Benefits are rolled together at the end (step 11), not as each career is left. Nothing changes except the order.
+- **CG5.** A pension counts all career terms, if the last career pays one (Core p.48 does not say whether the five terms must be in one career).
+- **CG6.** Gambling Benefit rolls (Merchant, Rogue): success adds half the wager, rounded up; failure loses the wager.
+- **CG7.** Prisoners are never ejected: a failed survival roll means a mishap but no ejection; they are released when the advancement roll beats the Parole Threshold (Core p.52).
+- **CG8.** In solo play the skills package is ticked by the player: take what this Traveller should have (Core has the party pick in turns).
+- **CG9.** Until stage 3, Life Events use Core p.46, not the SPICA tables of HR-12 point 6.
+- **CG10.** Psionic results (Pre-career Event 2, Unusual Event 1) have no effect (R-8 Q3).
+- **CG11.** A drafted Traveller picks the assignment; the Draft table's fixed ones (Merchant Marine, Law Enforcement) are preselected.
 
 ## Contents
 
