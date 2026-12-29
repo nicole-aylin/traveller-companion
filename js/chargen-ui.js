@@ -247,6 +247,7 @@ function termScreen(g) {
       ${step('mishap', 'Mishap', ph === 'mishap' && !t.rolledEM ? btn('data-wz="mishap"', 'Roll on the Mishap table', 'primary') : '')}
       ${step('event', 'Event', ph === 'event' && !t.rolledEM ? btn('data-wz="event"', 'Roll on the Events table', 'primary') : '')}
       ${(ph === 'mishap' || ph === 'event') && t.rolledEM ? `<li>${btn('data-wz="afterem"', 'Next', 'primary')}</li>` : ''}
+      ${G.isPhysician(g) && g.opts.spicaEvents !== false ? step('licence', 'Medical licence (SPICA CB3 p.18)', ph === 'licence' ? btn('data-wz="licence"', `Roll Medic 10+ DM ${sgn((G.levelOf(g.ch, 'Medic') < 0 ? -3 : G.levelOf(g.ch, 'Medic')) + G.dmOf(g, 'EDU'))}`, 'primary') + btn('data-wz="nolic"', 'Skip', 'ghost') : g.licensed ? `Licensed: ${G.licTitle(g)}.` : t.licTried ? 'Exam failed this term.' : '') : ''}
       ${c.commission ? step('commission', 'Commission', ph === 'commission' ? btn('data-wz="commission"', `Roll ${c.commission[0]} ${c.commission[1]}+ DM ${sgn(-r.terms + g.dm.adv)}`, 'primary') + btn('data-wz="nocomm"', 'Skip', 'ghost') : t.commissioned ? 'Commissioned.' : '') : ''}
       ${step('advance', c.prison ? 'Advancement and parole' : 'Advancement', ph === 'advance' ? btn('data-wz="advance"', `Roll ${a.adv[0]} ${a.adv[1]}+${g.dm.autoAdv ? ' (automatic)' : ''}`, 'primary') : t.advanced ? `Promoted to rank ${r.rank}.` : '')}
       ${ageDue ? step('ageing', 'Ageing (Core p.49)', ph === 'ageing' && !t.aged ? btn('data-wz="ageing"', `Roll 2D − ${G.totalTerms(g) + 1}`, 'primary') : ph === 'ageing' ? btn('data-wz="toend"', 'Next', 'primary') : '') : ''}
@@ -282,6 +283,12 @@ function eduScreen(g) {
 
 // ---------- effect blocks ----------
 let bid = 0;
+// Start a term; a licensed physician entering a career with officers is commissioned at once (SPICA CB3 p.18)
+function beginTerm(g, ...a) {
+  const t = G.beginTerm(g, ...a);
+  if (t.licComm) pushBlock(g, 'Licensed Physician: commissioned, rank 1 officer', { fx: t.licComm === true ? [] : [{ skill: t.licComm }] });
+  return t;
+}
 export function pushBlock(g, title, entry, extra = {}) {
   const { host: h, ...rest } = extra; const host = h || g.term || g; host.blocks = host.blocks || [];
   const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...rest };
@@ -309,7 +316,7 @@ function fxControl(g, b, f, i) {
   if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
   if (f.soc10) return go('SOC 10 or +1');
   if (f.famSoc) return go(+g.ch.chars.SOC >= 11 ? 'SOC +1' : +g.ch.chars.SOC <= 9 ? 'SOC becomes 10' : 'SOC 10: no change');
-  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit === 'double' ? 'Double your Benefit rolls from this career' : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? `Lose ${f.benefit.slice(1)} Benefit rolls` : `${f.benefit} extra Benefit rolls`) : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
+  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit === 'double' ? 'Double your Benefit rolls from this career' : f.benefit === 'half' ? 'Give up half your Benefit rolls from this career' : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? `Lose ${f.benefit.slice(1)} Benefit rolls` : `${f.benefit} extra Benefit rolls`) : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
   if (f.rank) return go(`Lose ${-f.rank} rank`);
   if (f.convert && f.all) return go(`Every ${f.convert[0][0]} becomes an ${f.convert[0][1]}`);
   if (f.tableEvent) return go(`Roll a ${G.TABLES[f.tableEvent].name} event`);
@@ -318,7 +325,7 @@ function fxControl(g, b, f, i) {
   if (f.shares) return go(`${f.shares} Ship Share${f.shares === 1 ? '' : 's'}`);
   if (f.bonusTable) return go('Roll on the Personal Development table');
   if (f.raise0) { const o = g.ch.skills.filter(x => x.level === 0); return used ? go('') : sel(o) + go('Raise to 1'); }
-  if (f.rads) return go(f.rads.startsWith('-') ? `Radiation ${f.rads.slice(1)} × 10 rads removed` : `Radiation: ${f.rads} × 10 rads`);
+  if (f.rads) return go(f.rads.startsWith('-') ? `Radiation ${f.rads.slice(1)} × ${f.mult || 10} rads removed` : `Radiation: ${f.rads} × ${f.mult || 10} rads`);
   if (f.gamble) return used ? go('') : `<label class="inline">Wager <input id="fx-${id}-n" type="number" min="1" class="short" value="1"> Benefit rolls on</label> <select id="fx-${id}">${f.gamble.map((s, j) => opt(j, 0, s + ' 8+')).join('')}</select>` + go('Gamble');
   if (f.check) {
     let what = f.check; if (what[0] === 'term' || what[0] === 'chosen' || what[0] === 'branch') what = [...new Set(g.ch.skills.map(s => G.label(s.name, s.spec)))];
@@ -332,6 +339,8 @@ function fxControl(g, b, f, i) {
   if (f.unusual) return go('Roll an Unusual Event');
   if (f.table) return go('Roll 1D');
   if (f.promote || f.autoAdv) return go('Automatic promotion (or commission) this term');
+  if (f.license) return go(g.licensed ? 'Already licensed: automatic promotion this term' : 'Become a Licensed Physician');
+  if (f.unlicense) return go(g.licensed ? 'Lose your medical licence' : 'Not licensed: nothing more');
   if (f.prisoner) return go('Prisoner career next term');
   if (f.draft) return go('The Draft next term');
   if (f.drifter) return go('Drifter career next term');
@@ -352,6 +361,7 @@ function fxControl(g, b, f, i) {
   if (f.incTerm) { const o = haveOpts(g.ch); return used ? go('') : sel(o) + go('Raise +1'); }
   if (f.loss) return lossControl(g, b, f, i);
   if (f.benefitApply) return go('Take it');
+  if (f.assignPick) { const a = G.career(g.term?.career)?.assign[g.term.assign]; const o = a ? a.skills.flatMap(x => G.options(x)) : []; return used || !o.length ? go('') : sel(o) + go('Gain +1'); }
   if (f.otherAssign) { const c = G.career(g.term?.career); return used || !c ? go('') : `<select id="fx-${id}">${Object.entries(c.assign).filter(([aid]) => aid !== g.term.assign).map(([aid, a]) => opt(aid, '', a.name)).join('')}</select>` + go('Roll on that assignment table'); }
   if (f.bonusRoll) return used ? go('') : `<select id="fx-${id}">${Object.entries(G.career(f.bonusRoll).assign).map(([aid, a], j) => opt(aid, '', a.name)).join('')}</select>` + go('Roll on that assignment table');
   return '';
@@ -388,7 +398,7 @@ function applyFx(g, b, i, el, root) {
   else if (f.qualDM) g.dm.qual += f.qualDM;
   else if (f.survDM) { if (f.career && r) r.survDM = (r.survDM || 0) + f.survDM; else g.dm.surv += f.survDM; }
   else if (f.char) { const k = Array.isArray(f.char) ? f.char[pick()] : f.char === 'phys' ? K.PHYS[pick()] : f.char; G.addChar(g, k, f.d, why); done = `${k} ${sgn(f.d)}`; }
-  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else { const n = f.benefit === 'double' ? G.benefitRolls(g, cid) : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? -G.roll(f.benefit.slice(1)) : G.roll(f.benefit)) : f.benefit; r.benefit += n; done = `${n > 0 ? '+' : ''}${n} Benefit rolls`; } }
+  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else { const n = f.benefit === 'double' ? G.benefitRolls(g, cid) : f.benefit === 'half' ? -Math.ceil(G.benefitRolls(g, cid) / 2) : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? -G.roll(f.benefit.slice(1)) : G.roll(f.benefit)) : f.benefit; r.benefit += n; done = `${n > 0 ? '+' : ''}${n} Benefit rolls`; } }
   else if (f.gamble) {
     const n = Math.max(1, +root.querySelector(`#fx-${id}-n`).value || 1); const sk = f.gamble[pick()];
     const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; if (!f.plain) G.gainSkill(g, sk, '', null, why);
@@ -417,13 +427,16 @@ function applyFx(g, b, i, el, root) {
   else if (f.convert) { const [from, to] = f.convert[+val || 0]; const c = [...g.conns].reverse().find(x => x.kind === from); if (c) { c.note = `${c.note ? c.note + '; ' : ''}was a${from === 'ally' ? 'n' : ''} ${from}`; c.kind = to; done = `${from} → ${to}`; } else if (f.orGain) { G.addConn(g, f.orGain, { source: why }); done = `no ${from}: gained an ${f.orGain}`; } else done = `no ${from} to change`; }
   else if (f.shares) { g.shares += f.shares; G.say(g, `${f.shares} Ship Share${f.shares === 1 ? "" : "s"} (${why})`, f.shares); done = `${f.shares} Ship Shares`; }
   else if (f.bonusTable) { const c = G.career(cid); const n = G.rollDie(g, '1D', 'Personal Development'); const cell = c[f.bonusTable][n - 1]; pushBlock(g, `Personal Development ${n}: ${cell}`, { fx: [{ skill: cell }] }); done = cell; }
+  else if (f.assignPick) { const a = G.career(cid).assign[g.term.assign]; const x = a.skills.flatMap(y => G.options(y))[pick()]; G.applyOption(g, x, why); done = x.label; }
   else if (f.otherAssign) { const c = G.career(cid); const aid = root.querySelector(`#fx-${id}`).value; const a = c.assign[aid]; const n = G.rollDie(g, '1D', `${a.name} table`); pushBlock(g, `${a.name} ${n}: ${a.skills[n - 1]}`, { t: `You may take the ${a.name} assignment next term.`, fx: [{ skill: a.skills[n - 1] }] }); done = a.name; }
   else if (f.tableEvent) { const x = G.rollEvent(g, cid, f.tableEvent); pushBlock(g, x.label, x.e); done = x.label; }
   else if (f.loseConn) { const c = [...g.conns].reverse().find(x => x.kind === 'contact' || x.kind === 'ally'); if (c) { g.conns.splice(g.conns.indexOf(c), 1); done = `lost a${c.kind === 'ally' ? 'n' : ''} ${c.kind}`; } else done = 'none to lose'; }
   else if (f.raise0) { const o = g.ch.skills.filter(x => x.level === 0); const x = o[pick()]; if (!x) { toast('No level-0 skill'); return; } G.gainSkill(g, x.name, x.spec, 1, why); done = `${G.label(x.name, x.spec)} 1`; }
-  else if (f.rads) { const n = G.addRads(g, f.rads, why); done = `${f.rads.startsWith('-') ? '−' : '+'}${n} rads`; }
+  else if (f.rads) { const n = G.addRads(g, f.rads, why, f.mult); done = `${f.rads.startsWith('-') ? '−' : '+'}${n} rads`; }
   else if (f.table) { const x = G.rollSub(g, f.table); pushBlock(g, `${x.n}`, x.e); done = `rolled ${x.n}`; }
   else if (f.promote || f.autoAdv) g.dm.autoAdv = true;
+  else if (f.license) { if (g.licensed) { g.dm.autoAdv = true; done = 'automatic promotion'; } else { G.license(g); done = 'licensed'; } }
+  else if (f.unlicense) { done = G.unlicense(g) ? 'licence revoked' : 'not licensed'; }
   else if (f.prisoner) { g.forced = { career: 'prisoner', auto: true }; if (g.term?.kind === 'career') g.term.eject = true; }
   else if (f.draft) { g.forced = { draft: true }; if (g.term) g.term.eject = true; }
   else if (f.drifter) { g.forced = { career: 'drifter', auto: true }; }
@@ -538,16 +551,16 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
   // careers
   if (a === 'qualify') {
     const [cid, aid] = val('wz-career').split(':'); const r = G.qualify(g, cid, aid); report(g);
-    if (r.ok) { G.beginTerm(g, cid, aid); g.pendingFail = false; } else g.pendingFail = true;
+    if (r.ok) { beginTerm(g, cid, aid); g.pendingFail = false; } else g.pendingFail = true;
     done(); return true;
   }
   if (a === 'draft') { const d = G.draft(g); g.forced = { career: d.cid, aid: d.aid, auto: true, drafted: true }; g.pendingFail = false; report(g); done(); return true; }
   if (a === 'todrifter') { g.forced = { career: 'drifter', auto: true }; g.pendingFail = false; done(); return true; }
-  if (a === 'forced') { const cid = g.forced.career; const aid = val('wz-fa'); G.beginTerm(g, cid, aid, { how: g.forced.drafted ? 'drafted' : g.forced.auto ? 'without a qualification roll' : 'forced' }); done(); return true; }
-  if (a === 'continue') { const r = G.rec(g, g.cur); G.beginTerm(g, g.cur, r.assign, { how: 'continuing' }); done(); return true; }
+  if (a === 'forced') { const cid = g.forced.career; const aid = val('wz-fa'); beginTerm(g, cid, aid, { how: g.forced.drafted ? 'drafted' : g.forced.auto ? 'without a qualification roll' : 'forced' }); done(); return true; }
+  if (a === 'continue') { const r = G.rec(g, g.cur); beginTerm(g, g.cur, r.assign, { how: 'continuing' }); done(); return true; }
   if (a === 'chgassign') {
     const aid = val('wz-chg'); const cid = g.cur; const r = G.qualify(g, cid, aid);
-    G.beginTerm(g, cid, r.ok ? aid : G.rec(g, cid).assign, { how: r.ok ? 'new assignment' : 'assignment change failed, same assignment' }); report(g); done(); return true;
+    beginTerm(g, cid, r.ok ? aid : G.rec(g, cid).assign, { how: r.ok ? 'new assignment' : 'assignment change failed, same assignment' }); report(g); done(); return true;
   }
   if (a === 'quit') { G.rec(g, g.cur).left = true; done(); return true; }
   if (a === 'tomuster') { g.step = 'muster'; done(); return true; }
@@ -581,8 +594,12 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
   if (a === 'afterem') {
     const c = G.career(t.career);
     if (t.phase === 'mishap' && !t.stay) t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end';
-    else t.phase = c.commission && G.canCommission(g) && !G.rec(g, t.career).officer ? 'commission' : 'advance';
+    else t.phase = G.canLicense(g) ? 'licence' : c.commission && G.canCommission(g) && !G.rec(g, t.career).officer ? 'commission' : 'advance';
     done(); return true;
+  }
+  if (a === 'licence' || a === 'nolic') {
+    if (a === 'licence') { G.licenseExam(g); report(g); }
+    t.phase = 'advance'; done(); return true;
   }
   if (a === 'commission' || a === 'nocomm') {
     if (a === 'commission') { const r = G.commission(g); report(g); if (r.ok) { if (r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
@@ -592,6 +609,7 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
     const r = G.advance(g); report(g);
     const title = K.rankTitle(t.career, t.assign, r.rank, G.rec(g, t.career).officer);
     if (r.ok && r.bonus) pushBlock(g, `Rank ${r.rank}${title ? ' ' + title : ''}: bonus`, { fx: [{ skill: r.bonus }] });
+    if (r.lic) pushBlock(g, `Licensed rank ${g.licensed.lrank} ${G.licTitle(g)}: bonus`, { fx: [{ skill: r.lic }] });
     t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; done(); return true;
   }
   if (a === 'ageing') { const x = G.ageing(g); t.aged = true; pushBlock(g, `Ageing: ${x.total}`, { t: x.row.t, fx: x.row.loss.length ? [{ loss: x.row.loss }] : [] }); report(g); done(); return true; }

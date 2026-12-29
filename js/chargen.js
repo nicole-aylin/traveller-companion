@@ -8,6 +8,7 @@ import * as S from './spica-tables.js';
 import { CORE_TABLES, CORE_SUB } from './spica-core-tables.js';
 import { ASSIGN_TABLES, ASSIGN_SUB } from './spica-assign-tables.js';
 // every SPICA mishap/event table by key: the house careers' and the CB1 career-wide ones
+export const ASUB = ASSIGN_SUB;
 export const TABLES = { ...S.TABLES, ...CORE_TABLES, ...ASSIGN_TABLES };
 // SPICA tables linked to Core assignments (docs/21 "Linked tables"): [table key, condition ('' = always)].
 // A condition is the player's call, ticked on the term screen (g.linkOn). Only tables built so far are listed.
@@ -16,16 +17,17 @@ const PRISON = [['prisonerX', '']];
 export const ALINKS = {
   agent: { law: [['portAuth', 'customs or port police']], intel: [['secretPolice', 'serving an authoritarian state'], ['insurgent', 'a double agent for a resistance']] },
   army: { infantry: [['militant', 'serving in a faith\u2019s army']] },
-  citizen: { corp: [['corpCitizen', '']], worker: [['worker', ''], ['cosmonaut', 'on a station or in orbit']], colonist: [['colonist', '']] },
+  citizen: { corp: [['corpCitizen', ''], ['assistant', 'personal staff to a patron']], worker: [['worker', ''], ['cosmonaut', 'on a station or in orbit']], colonist: [['colonist', '']] },
   drifter: { scavenger: [['cosmonaut', '']] },
-  entertainer: { artist: [['media', '']], performer: [['athlete', 'a sportsperson'], ['media', '']] },
+  entertainer: { artist: [['media', '']], journalist: [['journalist', '']], performer: [['athlete', 'a sportsperson'], ['media', '']] },
   noble: { admin: [['politician', '']], diplomat: [['politician', '']] },
-  rogue: { thief: [['chancer', 'a con artist']], enforcer: [['enforcer', '']] },
-  merchant: { broker: [['chancer', 'a shady dealer']] },
+  rogue: { thief: [['chancer', 'a con artist']], enforcer: [['enforcer', '']], pirate: [['privateer', '']] },
+  scholar: { field: [['fieldRes', '']], scientist: [['scientist', '']], physician: [['physician', '']] },
+  merchant: { mm: [['merchMarine', '']], free: [['freeTrader', '']], broker: [['broker', ''], ['chancer', 'a shady dealer']] },
   prisoner: { inmate: PRISON, thug: PRISON, fixer: PRISON },
   marine: { star: [['spacePatrol', 'serving in a patrol force']] },
   navy: { line: PATROL, eng: PATROL, flight: [...PATROL, ['cosmonaut', '']] },
-  scout: { explorer: [['adventurer', '']] },
+  scout: { explorer: [['adventurer', '']], surveyor: [['fieldRes', '']] },
 };
 export const linkId = (cid, aid, key) => `${cid}:${aid}:${key}`;
 export const assignLinks = (cid, aid) => (ALINKS[cid]?.[aid] || []).filter(([k]) => TABLES[k]);
@@ -220,6 +222,8 @@ export function beginTerm(g, cid, aid, { how = 'qualified' } = {}) {
     phase: first ? 'basic' : 'skills', skillRolls: first && !g.opts.firstTermRoll ? 0 : 1, rolled: [], fx: [], eject: false, stay: false, keepBenefit: false };
   g.cur = cid; g.forced = null;
   // Commission before the first term: university or academy graduates (Core p.16-17)
+  // A licensed physician is commissioned on entering a career with officers (SPICA CB3 p.18)
+  if (first && g.licensed && c.commission && !rec(g, cid).officer) { const r = rec(g, cid); r.officer = true; r.rank = 1; g.term.commissioned = true; g.term.licComm = rankBonus(g, cid, aid, 1, true) || true; }
   if (first && c.military && g.edu?.graduated && !g.edu.usedComm && careerTerms(g) === 0 && (g.edu.kind === 'uni' || g.edu.branch === cid)) g.term.preComm = true;
   say(g, `Term ${g.term.n}: ${c.name} (${c.assign[aid]?.name || aid}), ${how}`, g.term.n);
   return g.term;
@@ -240,6 +244,7 @@ export function tables(g) {
   for (const [id, a] of Object.entries(c.assign)) if (id === t.assign) out.push({ key: 'assign', name: a.name, rows: a.skills });
   if (c.adv && +g.ch.chars.EDU >= c.adv.min) out.push({ key: 'adv', name: `Advanced Education (EDU ${c.adv.min}+)`, rows: c.adv.t });
   if (c.officerTable && r.officer) out.push({ key: 'officer', name: 'Officer', rows: c.officerTable });
+  if (g.licensed && isPhysician(g)) out.push({ key: 'lic', name: 'Licensed Physician', rows: LICENSED.table });
   return out;
 }
 export function skillRoll(g, key) {
@@ -303,8 +308,23 @@ export function rollUnusual(g, which = null) {
 }
 export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key] || CORE_SUB[key] || ASSIGN_SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
 // Radiation (Core p.81): SPICA results in tens of rads; negative for treatment
-export function addRads(g, die, why) { const neg = die.startsWith('-'); const n = rollDie(g, die.replace('-', ''), why) * 10; g.rads = Math.max(0, (g.rads || 0) + (neg ? -n : n)); say(g, `Radiation ${neg ? '−' : '+'}${n} rads: ${g.rads} in all`, g.rads); return n; }
+export function addRads(g, die, why, mult = 10) { const neg = die.startsWith('-'); const n = rollDie(g, die.replace('-', ''), why) * mult; g.rads = Math.max(0, (g.rads || 0) + (neg ? -n : n)); say(g, `Radiation ${neg ? '−' : '+'}${n} rads: ${g.rads} in all`, g.rads); return n; }
 
+// Licensed Physicians (SPICA CB3 p.18 and p.36-37): a Scholar (Physician) may sit the exam once a term
+export const LICENSED = { table: ['Admin', 'Advocate', 'Science', 'Leadership', 'Medic', 'Persuade'],
+  ranks: ['Intern', '', 'Resident', '', 'Attending', '', 'Chief'], bonus: ['', 'Admin 1', '', 'Diplomat 1', '', 'Leadership 1', ''] };
+export const isPhysician = g => g.term?.career === 'scholar' && g.term?.assign === 'physician';
+export const canLicense = g => g.opts.spicaEvents !== false && isPhysician(g) && !g.licensed && !g.term.licTried;
+export function licenseExam(g) {
+  g.term.licTried = true; const res = check(g, 'Medic', 10, dmOf(g, 'EDU'), 'Medical licence exam (Medic, EDU, Difficult)');
+  if (res.ok) license(g); return res;
+}
+export function license(g) {
+  if (g.licensed) return false; g.licensed = { lrank: 0 }; if (g.term) g.term.licensed = true;
+  addChar(g, 'SOC', 1, 'Licensed Physician'); say(g, 'Licensed Physician: the title Doctor, licensed rank 0 (Intern)', 0); return true;
+}
+export function unlicense(g) { if (!g.licensed) return false; g.licensed = null; say(g, 'Medical licence revoked', 0); return true; }
+export const licTitle = g => g.licensed ? (LICENSED.ranks[g.licensed.lrank] || `licensed rank ${g.licensed.lrank}`) : '';
 // Commission (Core p.19): military, once unless SOC 9+, DM−1 per term after the first
 export function canCommission(g) {
   const t = g.term, c = career(t.career), r = rec(g, t.career);
@@ -337,7 +357,10 @@ export function advance(g, { auto = false } = {}) {
     if (res.nat === 12) t.mustStay = true;
     else if (res.total <= r.terms + 1) t.eject = true, t.outgrown = true;
   }
-  if (res.ok && r.rank < 6) { r.rank++; t.skillRolls++; t.advanced = true; return { ...res, rank: r.rank, bonus: rankBonus(g, t.career, t.assign, r.rank, r.officer) }; }
+  let lic = '';   // a licensed physician also rises on the licensed track (SPICA CB3 p.36)
+  if (res.ok && g.licensed && isPhysician(g) && g.licensed.lrank < 6) { g.licensed.lrank++; lic = LICENSED.bonus[g.licensed.lrank]; }
+  if (res.ok && r.rank < 6) { r.rank++; t.skillRolls++; t.advanced = true; return { ...res, rank: r.rank, bonus: rankBonus(g, t.career, t.assign, r.rank, r.officer), lic }; }
+  if (lic) return { ...res, lic };
   return res;
 }
 // Close the term: count it, age, set what happens next
@@ -428,6 +451,7 @@ export function benefitRolls(g, cid) {
 }
 export function benefitDM(g, cid, kind) {
   const r = g.careers[cid]; let dm = r.rank >= 5 ? 1 : 0;
+  if (g.licensed && cid === 'scholar' && r.assign === 'physician') dm++;   // SPICA CB3 p.18
   if (kind === 'cash' && levelOf(g.ch, 'Gambler') >= 1) dm++;
   return dm;
 }
@@ -490,10 +514,10 @@ export function toRecord(g) {
   return {
     name: ch.name || 'New Traveller', species: ch.species, ancestry: ch.ancestry, age: g.age,
     homeworld: ch.homeworld ? `${ch.homeworld.name}${ch.homeworld.uwp ? ' ' + ch.homeworld.uwp : ''}` : '',
-    careers: cdesc, rank: title ? `${title} (rank ${lr.rank}${lr.officer ? ', officer' : ''})` : lr ? `Rank ${lr.rank}` : '',
+    careers: cdesc, rank: (title ? `${title} (rank ${lr.rank}${lr.officer ? ', officer' : ''})` : lr ? `Rank ${lr.rank}` : '') + (g.licensed ? `; Licensed Physician, ${licTitle(g)}` : ''),
     chars: { ...ch.chars }, dmg: { STR: 0, DEX: 0, END: 0 }, skills: ch.skills.map(s => ({ ...s })),
     weapons: [], armour: [], gear: g.gear.join('\n'), credits: g.cash, pension: pension(g), debt: g.debt,
-    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', g.rads ? `Radiation exposure: ${g.rads} rads (Core p.81)` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
+    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', g.rads ? `Radiation exposure: ${g.rads} rads (Core p.81)` : '', g.licensed ? `Licensed Physician: may use the title Doctor (SPICA CB3 p.18), licensed rank ${g.licensed.lrank} ${licTitle(g)}` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
     contacts: conns, contactsText: g.conns.map(c => `${c.kind}: ${c.name || '(unnamed)'}${c.note ? ' – ' + c.note : ''}`).join('\n'),
     augments: '', shipShares: g.shares, hooks: g.hooks, terms: g.terms.map(t => ({ ...t })),
     homeworldRef: ch.homeworld?.hex || null, gender: ch.gender || '', concept: ch.concept || '',

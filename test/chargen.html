@@ -168,13 +168,13 @@ try {
 
   // ---------- stage 3a: SPICA tables (HR-12) ----------
   { const D66 = []; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) D66.push(a * 10 + b);
-    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM', 'noReturn', 'plain', 'all', 'tableEvent', 'parole', 'eject']);
+    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM', 'noReturn', 'plain', 'all', 'tableEvent', 'parole', 'eject', 'assignPick', 'mult', 'license', 'unlicense']);
     const bad = []; const names = new Set(SKILLS.map(x => x.name));
     const cell = (c, where) => { if (/^contact/.test(c)) return; const o = G.options(c); if (!o.length || o.some(x => x.kind === 'skill' && !names.has(x.name))) bad.push(`${where}: ${c}`); };
     const walk = (fx, where) => { for (const f of fx || []) { for (const k of Object.keys(f)) if (!KNOWN.has(k)) bad.push(`${where}: unknown effect ${k}`);
       if (f.skill) cell(f.skill, where); if (f.one) f.one.forEach(c => cell(c, where)); if (f.pass) walk(f.pass, where); if (f.fail) walk(f.fail, where); if (f.opts) f.opts.forEach(([, x]) => walk(x, where));
       if (f.check) f.check.forEach(w => { if (!['STR', 'DEX', 'END', 'INT', 'EDU', 'SOC', '1D', '2D'].includes(w) && !names.has(w)) bad.push(`${where}: check ${w}`); });
-      if (f.tableEvent && !G.TABLES[f.tableEvent]) bad.push(`${where}: tableEvent`); if (f.mishap && f.from && !G.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.bonusTable && !K.CAREERS.agent[f.bonusTable]) bad.push(`${where}: bonusTable`); if ((f.otherEvent || f.otherMishap || []).some(c => !K.CAREERS[c])) bad.push(`${where}: other career`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table] && !CT.CORE_SUB[f.table]) bad.push(`${where}: table`); } };
+      if (f.tableEvent && !G.TABLES[f.tableEvent]) bad.push(`${where}: tableEvent`); if (f.mishap && f.from && !G.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.bonusTable && !K.CAREERS.agent[f.bonusTable]) bad.push(`${where}: bonusTable`); if ((f.otherEvent || f.otherMishap || []).some(c => !K.CAREERS[c])) bad.push(`${where}: other career`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table] && !CT.CORE_SUB[f.table] && !G.ASUB[f.table]) bad.push(`${where}: table`); } };
     for (const [cid, as] of Object.entries(G.ALINKS)) for (const [aid, ls] of Object.entries(as)) { ok(`${cid}:${aid} exists`, !!K.CAREERS[cid]?.assign[aid]); ls.forEach(([k]) => ok(`${cid}:${aid} → ${k} built`, !!G.TABLES[k])); }
     eq('seven career-wide tables', Object.keys(CT.CORE_TABLES).length, 7); for (const [cid, k] of Object.entries(G.WIDE)) ok(`${cid} links ${k}`, !!K.CAREERS[cid] && !!CT.CORE_TABLES[k]);
     for (const [k, T] of Object.entries(G.TABLES)) {
@@ -274,6 +274,35 @@ try {
     dice({ '1D': [6, 6] }); WZ.applyFx(g, b, 4, el(), root); WZ.applyFx(g, b, 5, el(), root);
     eq('double, −D3, every Ally an Enemy, Melee (blade) 1, a Space Patrol event, barred', [after, g.careers.rogue.benefit, g.conns.map(c => c.kind), G.levelOf(g.ch, 'Melee', 'Blade'), g.term.blocks.at(-1).title, G.qualInfo(g, 'rogue', 'thief').impossible],
       [3 + before, after - 2, ['enemy', 'enemy', 'contact'], 1, 'Space Patrol Event 66 (SPICA CB1 p.29)', true]); }
+
+  // ---------- stage 3b part 2c: CB3 tables ----------
+  { eq('all 25 assignment tables built', Object.keys(G.TABLES).filter(k => !k.endsWith('X') && !['bh', 'clergy', 'wl', 'mar', 'comp'].includes(k)).length + 1, 25);
+    const g = draft(); G.beginTerm(g, 'merchant', 'free');
+    dice({ '1D': 4, '2D': 3 }); eq('Free Trader 4: career-wide', G.rollMishap(g).from, 'merchantX');
+    dice({ '1D': 5, '2D': 3 }); eq('5: Free Trader', G.rollMishap(g).from, 'freeTrader');
+    G.beginTerm(g, 'merchant', 'broker'); eq('Broker: Chancer only if ticked', G.activeLinks(g, 'merchant', 'broker'), ['broker']);
+    G.beginTerm(g, 'scholar', 'physician'); dice({ '1D': [6, 6, 6] }); eq('Physician 66', G.rollEvent(g).label, 'Physician Event 66 (SPICA CB3 p.37)');
+    dice({ '1D': 4 }); G.addRads(g, '1D', 'flare', 5); eq('rads × 5', g.rads, 20); }
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'merchant', 'broker'); g.careers.merchant.benefit = 4; const root = document.createElement('div');
+    const before = G.benefitRolls(g, 'merchant'); const b = WZ.pushBlock(g, 't', { fx: [{ benefit: 'half' }, { assignPick: true }, { table: 'traderOddJob' }] });
+    WZ.applyFx(g, b, 0, { dataset: {} }, root); WZ.applyFx(g, b, 1, { dataset: {} }, root); dice({ '1D': 6 }); WZ.applyFx(g, b, 2, { dataset: {} }, root);
+    eq('half the Benefit rolls, a Broker assignment skill, odd job 6', [G.benefitRolls(g, 'merchant'), G.levelOf(g.ch, 'Admin'), g.term.blocks.at(-1).fx[0].conn], [before - Math.ceil(before / 2), 1, 'ally']); }
+
+  // ---------- Licensed Physicians (SPICA CB3 p.18) ----------
+  { const g = draft(); G.beginTerm(g, 'scholar', 'scientist'); eq('no exam outside Physician', G.canLicense(g), false);
+    G.beginTerm(g, 'scholar', 'physician'); eq('exam open to a Physician', G.canLicense(g), true);
+    const soc = +g.ch.chars.SOC; dice({ '2D': 5 }); eq('failed exam', G.licenseExam(g).ok, false); eq('once a term', G.canLicense(g), false);
+    G.beginTerm(g, 'scholar', 'physician'); G.gainSkill(g, 'Medic', '', 3); g.ch.chars.EDU = 9; dice({ '2D': 8 }); eq('passed exam', G.licenseExam(g).ok, true);
+    eq('licensed: SOC +1, Intern, Licensed table', [+g.ch.chars.SOC - soc, G.licTitle(g), G.tables(g).some(x => x.key === 'lic')], [1, 'Intern', true]);
+    G.rec(g, 'scholar').assign = 'physician'; const r = G.rec(g, 'scholar'); r.rank = 0; eq('Benefit DM+1 while licensed', G.benefitDM(g, 'scholar', 'cash') - (G.levelOf(g.ch, 'Gambler') >= 1 ? 1 : 0), 1);
+    const adv = G.advance(g, { auto: true }); eq('advancement raises the licensed rank too', [g.licensed.lrank, adv.lic], [1, 'Admin 1']);
+    G.closeTerm(g); G.beginTerm(g, 'navy', 'line'); eq('commissioned entering the Navy', [G.rec(g, 'navy').officer, G.rec(g, 'navy').rank, !!g.term.commissioned], [true, 1, true]);
+    eq('on the record', G.toRecord(g).rank.includes('Licensed Physician, Resident') || G.toRecord(g).rank.includes('Licensed Physician'), true);
+    eq('licence revoked', [G.unlicense(g), g.licensed, G.unlicense(g)], [true, null, false]);
+    const h = draft(); h.opts.spicaEvents = false; G.beginTerm(h, 'scholar', 'physician'); eq('no licensing with the SPICA option off', G.canLicense(h), false); }
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'scholar', 'physician'); const root = document.createElement('div');
+    const b = WZ.pushBlock(g, 't', { fx: [{ license: true }, { license: true }] }); WZ.applyFx(g, b, 0, { dataset: {} }, root); WZ.applyFx(g, b, 1, { dataset: {} }, root);
+    eq('event 66: licensed, then automatic promotion', [!!g.licensed, g.dm.autoAdv], [true, true]); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);
