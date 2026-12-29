@@ -4,6 +4,7 @@
 import { rollExpr } from './dice.js';
 import { SKILLS, skillDef, charDM } from './rules.js';
 import * as K from './careers.js';
+import * as S from './spica-tables.js';
 
 let rx = expr => rollExpr(expr)?.total ?? 0;
 export const setRoller = f => { rx = f || (expr => rollExpr(expr)?.total ?? 0); };
@@ -12,7 +13,7 @@ export const roll = expr => rx(expr);
 // ---------- the draft ----------
 export function newDraft(opts = {}) {
   return {
-    v: 1, step: 'identity', opts: { order: 'inOrder', firstTermRoll: false, spicaPhysical: true, spicaFamily: true, ...opts },
+    v: 1, step: 'identity', opts: { order: 'inOrder', firstTermRoll: false, spicaPhysical: true, spicaFamily: true, spicaLifeEvents: true, spicaEvents: true, ...opts },
     ch: { name: '', species: 'Human', ancestry: '', gender: '', concept: '', npc: false, chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [], homeworld: null },
     rolled: null, bg: [], age: 18, terms: [], careers: {}, cur: null, term: null,
     drafted: false, dm: { adv: 0, qual: 0, surv: 0, autoAdv: false }, forced: null, edu: null,
@@ -226,11 +227,47 @@ export function survival(g) {
   if (!r.ok) { if (career(t.career).prison) t.stay = true; else t.eject = true; }   // prisoners are never ejected (Core p.52)
   return r;
 }
-export function rollMishap(g, cid = g.term.career) { const n = rollDie(g, '1D', `${career(cid).name} Mishap`); return { n, e: career(cid).mishaps[n - 1] }; }
-export function rollEvent(g, cid = g.term.career) { const n = rollDie(g, '2D', `${career(cid).name} Event`); return { n, e: career(cid).events[n] }; }
-export function rollLife(g) { const n = rollDie(g, '2D', 'Life Event'); return { n, e: K.LIFE[n] }; }
-export function rollUnusual(g) { const n = rollDie(g, '1D', 'Unusual Event'); return { n, e: K.UNUSUAL[n] }; }
-export function rollSub(g, key) { const s = K.SUBTABLES[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
+// Which table a mishap or event comes from (HR-12): a house career always uses its SPICA table; an assignment
+// linked to one rolls 1D, 1-3 the Core table, 4-6 the SPICA table. `from`: 'core', a SPICA key, or unset to choose.
+const d66 = () => rx('1D') * 10 + rx('1D');
+export function spicaLink(g, cid, aid = g.term?.assign) {
+  const c = career(cid); if (c.spica) return { key: c.spica, only: true };
+  const a = c.assign?.[aid]; if (a?.spica && g.opts.spicaEvents !== false) return { key: a.spica, only: false };
+  return null;
+}
+function pickTable(g, cid, from, what) {
+  if (from) return from === 'core' ? null : from;
+  const l = spicaLink(g, cid); if (!l) return null; if (l.only) return l.key;
+  const n = rollDie(g, '1D', `Which ${what} table (1-3 Core, 4-6 ${S.TABLES[l.key].name})`); return n >= 4 ? l.key : null;
+}
+export function rollMishap(g, cid = g.term.career, from) {
+  if (from === 'core' && !career(cid).mishaps) from = undefined;   // a house career has no Core table
+  const key = pickTable(g, cid, from, 'Mishap');
+  if (key) { const T = S.TABLES[key]; const n = rollDie(g, '2D', `${T.name} Mishap`); return { n, e: T.mishaps[n], from: key, label: `${T.name} Mishap ${n} (${T.src})` }; }
+  const n = rollDie(g, '1D', `${career(cid).name} Mishap`); return { n, e: career(cid).mishaps[n - 1], from: 'core', label: `Mishap ${n}` };
+}
+export function rollEvent(g, cid = g.term.career, from) {
+  if (from === 'core' && !career(cid).events) from = undefined;   // a house career has no Core table
+  const key = pickTable(g, cid, from, 'Event');
+  if (key) { const T = S.TABLES[key]; const n = d66(); say(g, `${T.name} Event: D66 = ${n}`, n); return { n, e: T.events[n], from: key, label: `${T.name} Event ${n} (${T.src})` }; }
+  const n = rollDie(g, '2D', `${career(cid).name} Event`); return { n, e: career(cid).events[n], from: 'core', label: `Event ${n}` };
+}
+// Life Events: SPICA's two D66 tables (HR-12 point 6), or Core p.46 with the option off
+export function rollLife(g) {
+  if (g.opts.spicaLifeEvents === false) { const n = rollDie(g, '2D', 'Life Event'); return { n, e: K.LIFE[n], label: `Life Event ${n}` }; }
+  const t = rollDie(g, '1D', 'Life Events table (1-3 table 1, 4-6 table 2)') <= 3 ? 1 : 2; const n = d66();
+  say(g, `Life Events table ${t}: D66 = ${n}`, n);
+  return { n, e: (t === 1 ? S.LIFE1 : S.LIFE2)[n], table: t, label: `Life Event ${n} (SPICA CB1 p.${t === 1 ? 12 : 13}, table ${t})` };
+}
+export function rollUnusual(g, which = null) {
+  if (which === 'spica') which = g.opts.spicaLifeEvents === false ? null : rollDie(g, '1D', 'Unusual Events table (1-3 table 1, 4-6 table 2)') <= 3 ? 1 : 2;
+  if (which === 1) { const n = rollDie(g, '2D', 'Unusual Event (table 1)'); return { n, e: S.UNUSUAL1[n], label: `Unusual Event ${n} (SPICA CB1 p.12)` }; }
+  if (which === 2) { const n = rollDie(g, '1D', 'Unusual Event (table 2)'); return { n, e: S.UNUSUAL2[n], label: `Unusual Event ${n} (SPICA CB1 p.13)` }; }
+  const n = rollDie(g, '1D', 'Unusual Event'); return { n, e: K.UNUSUAL[n], label: `Unusual Event ${n}` };
+}
+export function rollSub(g, key) { const s = K.SUBTABLES[key] || S.SUB[key]; const n = rollDie(g, s.die, key); let e = s.rows[n]; if (typeof e === 'number') e = s.rows[e]; return { n, e }; }
+// Radiation (Core p.81): SPICA results in tens of rads; negative for treatment
+export function addRads(g, die, why) { const neg = die.startsWith('-'); const n = rollDie(g, die.replace('-', ''), why) * 10; g.rads = Math.max(0, (g.rads || 0) + (neg ? -n : n)); say(g, `Radiation ${neg ? '−' : '+'}${n} rads: ${g.rads} in all`, g.rads); return n; }
 
 // Commission (Core p.19): military, once unless SOC 9+, DM−1 per term after the first
 export function canCommission(g) {
@@ -372,7 +409,8 @@ export function rollBenefit(g, cid, kind, extraDM = 0) {
 export function benefitOptions(g, cell) {
   const one = s => {
     let m = s.match(/^(STR|DEX|END|INT|EDU|SOC) \+(\d)$/); if (m) return [{ kind: 'char', k: m[1], d: +m[2], label: s }];
-    m = s.match(/^(Two|1D|2D)? ?Ship Shares?$/i); if (m) return [{ kind: 'shares', n: m[1] === 'Two' ? 2 : m[1] || 1, label: s }];
+    m = s.match(/^(Two|Five|1D|2D)? ?Ship Shares?$/i); if (m) return [{ kind: 'shares', n: m[1] === 'Two' ? 2 : m[1] === 'Five' ? 5 : m[1] || 1, label: s }];
+    if (s === 'Holy Relic') return [{ kind: 'gear', name: 'Holy Relic (worth Cr1,000 × 1D, priceless to the faithful; SPICA CB1 p.15)', label: s }];
     if (s === 'Ally' || s === 'Contact') return [{ kind: 'conn', conn: s.toLowerCase(), label: `A${s === 'Ally' ? 'n' : ''} ${s}` }];
     if (s === 'TAS Membership' && g.gear.includes('TAS Membership')) return [{ kind: 'shares', n: 2, label: 'TAS Membership again: two Ship Shares' }];
     if (/^(Deception|Melee)/.test(s)) return options(s.replace(/, /g, ' or '));
@@ -392,7 +430,7 @@ export function applyBenefit(g, effects, why) {
 }
 export function pension(g) {
   const last = g.terms.filter(t => t.kind === 'career').at(-1); if (!last) return 0;
-  if (career(last.career).noPension) return 0;
+  if (career(last.career).noPension || career(last.career).assign[last.assign]?.noPension) return 0;   // HR-12: Bounty Hunters and Companions get none
   return K.PENSION(careerTerms(g));
 }
 // Medical bills (Core p.49): the employer pays a share on 2D + rank
@@ -419,7 +457,7 @@ export function toRecord(g) {
     careers: cdesc, rank: title ? `${title} (rank ${lr.rank}${lr.officer ? ', officer' : ''})` : lr ? `Rank ${lr.rank}` : '',
     chars: { ...ch.chars }, dmg: { STR: 0, DEX: 0, END: 0 }, skills: ch.skills.map(s => ({ ...s })),
     weapons: [], armour: [], gear: g.gear.join('\n'), credits: g.cash, pension: pension(g), debt: g.debt,
-    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
+    notes: [ch.concept && `Concept: ${ch.concept}`, g.why && `Why travelling: ${g.why}`, g.shares ? `Ship Shares: ${g.shares}` : '', g.rads ? `Radiation exposure: ${g.rads} rads (Core p.81)` : '', 'Career history:', ...history, g.hooks.length ? 'Hooks: ' + g.hooks.map(h => h.text).join('; ') : ''].filter(Boolean).join('\n'),
     contacts: conns, contactsText: g.conns.map(c => `${c.kind}: ${c.name || '(unnamed)'}${c.note ? ' – ' + c.note : ''}`).join('\n'),
     augments: '', shipShares: g.shares, hooks: g.hooks, terms: g.terms.map(t => ({ ...t })),
     homeworldRef: ch.homeworld?.hex || null, gender: ch.gender || '', concept: ch.concept || '',

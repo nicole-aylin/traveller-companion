@@ -10,6 +10,8 @@ import * as store from '../js/store.js';
 import * as G from '../js/chargen.js';
 import * as K from '../js/careers.js';
 import * as LF from '../js/looks-family.js';
+import * as S from '../js/spica-tables.js';
+import { SKILLS } from '../js/rules.js';
 import * as CREW from '../js/crew.js';
 import { setOpt } from '../js/campaign.js';
 const out = []; let pass = 0, fail = 0;
@@ -162,6 +164,57 @@ try {
   { const g = draft({ EDU: 9 }); eq('allowance', [G.bgCount(g), G.bgFree(g)], [4, 4]); g.famSkills = [{ name: 'Survival', spec: '' }]; G.gainSkill(g, 'Survival', '', 0);
     eq('one from family', G.bgFree(g), 3); G.setBackground(g, ['Survival', 'Admin', 'Drive', 'Medic', 'Carouse']); eq('family skill not chosen again', g.bg, ['Admin', 'Drive', 'Medic']);
     G.setBackground(g, ['Admin']); ok('family skill kept', G.levelOf(g.ch, 'Survival') === 0); }
+
+  // ---------- stage 3a: SPICA tables (HR-12) ----------
+  { const D66 = []; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) D66.push(a * 10 + b);
+    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads']);
+    const bad = []; const names = new Set(SKILLS.map(x => x.name));
+    const cell = (c, where) => { if (/^contact/.test(c)) return; const o = G.options(c); if (!o.length || o.some(x => x.kind === 'skill' && !names.has(x.name))) bad.push(`${where}: ${c}`); };
+    const walk = (fx, where) => { for (const f of fx || []) { for (const k of Object.keys(f)) if (!KNOWN.has(k)) bad.push(`${where}: unknown effect ${k}`);
+      if (f.skill) cell(f.skill, where); if (f.one) f.one.forEach(c => cell(c, where)); if (f.pass) walk(f.pass, where); if (f.fail) walk(f.fail, where); if (f.opts) f.opts.forEach(([, x]) => walk(x, where));
+      if (f.check) f.check.forEach(w => { if (!['STR', 'DEX', 'END', 'INT', 'EDU', 'SOC', '1D', '2D'].includes(w) && !names.has(w)) bad.push(`${where}: check ${w}`); });
+      if (f.mishap && f.from && !S.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table]) bad.push(`${where}: table`); } };
+    for (const [k, T] of Object.entries(S.TABLES)) {
+      eq(`${k}: 11 mishaps`, Object.keys(T.mishaps).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); eq(`${k}: 36 events`, Object.keys(T.events).map(Number).sort((a, b) => a - b), D66);
+      for (const [n, e] of Object.entries(T.mishaps)) { ok(`${k} mishap ${n} text`, !!e.t); walk(e.fx, `${k} M${n}`); }
+      for (const [n, e] of Object.entries(T.events)) { ok(`${k} event ${n} text`, !!e.t); walk(e.fx, `${k} E${n}`); } }
+    eq('life tables', [Object.keys(S.LIFE1).map(Number).sort((a, b) => a - b), Object.keys(S.LIFE2).map(Number).sort((a, b) => a - b)], [D66, D66]);
+    eq('unusual tables', [Object.keys(S.UNUSUAL1).length, Object.keys(S.UNUSUAL2).length], [11, 6]);
+    for (const [n, e] of Object.entries({ ...S.LIFE1 })) walk(e.fx, `L1 ${n}`); for (const [n, e] of Object.entries(S.LIFE2)) walk(e.fx, `L2 ${n}`);
+    for (const [n, e] of Object.entries(S.UNUSUAL1)) walk(e.fx, `U1 ${n}`); for (const [n, e] of Object.entries(S.UNUSUAL2)) walk(e.fx, `U2 ${n}`); for (const [n, e] of Object.entries(S.SUB.radTreat.rows)) walk(e.fx, `rad ${n}`);
+    for (const cid of ['clergy', 'mariner', 'companion']) { const c = K.CAREERS[cid]; [...c.pd, ...c.service, ...c.adv.t].forEach(x => cell(x, cid)); for (const [aid, a] of Object.entries(c.assign)) { a.skills.forEach(x => cell(x, `${cid}:${aid}`)); K.rankTable(cid, aid, false).forEach(([, b]) => b && cell(b, `${cid}:${aid} rank`)); } }
+    for (const [cid, aid] of [['agent', 'bounty'], ['drifter', 'wastelander']]) { const a = K.CAREERS[cid].assign[aid]; a.skills.forEach(x => cell(x, aid)); K.rankTable(cid, aid, false).forEach(([, b]) => b && cell(b, `${aid} rank`)); }
+    eq('every table entry and skill cell is valid', bad, []); }
+  { const g = draft();
+    eq('links', [G.spicaLink(g, 'clergy', 'monastic'), G.spicaLink(g, 'agent', 'bounty'), G.spicaLink(g, 'agent', 'law')], [{ key: 'clergy', only: true }, { key: 'bh', only: false }, null]);
+    g.opts.spicaEvents = false; eq('option off: Bounty Hunter Core only, Clergy still SPICA', [G.spicaLink(g, 'agent', 'bounty'), G.spicaLink(g, 'clergy', 'monastic').key], [null, 'clergy']); g.opts.spicaEvents = true;
+    G.beginTerm(g, 'agent', 'bounty');
+    dice({ '1D': [5, 6, 6] }); let x = G.rollEvent(g); eq('4-6: SPICA event 66', [x.from, x.n, !!x.e.fx[0].promote], ['bh', 66, true]);
+    dice({ '1D': 2, '2D': 4 }); x = G.rollEvent(g); eq('1-3: Core Agent event 4', [x.from, x.n, x.e.fx[0].benDM], ['core', 4, 1]);
+    dice({ '1D': 6, '2D': 9 }); x = G.rollMishap(g); eq('SPICA mishap 9', [x.from, x.n, x.e.fx[0].check[0]], ['bh', 9, 'Investigate']);
+    dice({ '2D': 4 }); eq('Disaster from a SPICA table stays SPICA', G.rollMishap(g, 'agent', 'bh').label, 'Bounty Hunter Mishap 4 (SPICA CB1 p.19)'); }
+  { const g = draft({ INT: 8 }); G.beginTerm(g, 'clergy', 'monastic'); eq('Clergy basic training: Service skills', G.basicList(g).length, 6);
+    dice({ '2D': 3 }); const x = G.rollMishap(g); eq('Clergy mishap 3 without a Core roll', [x.from, x.e.fx[0].rank], ['clergy', -1]);
+    dice({ '1D': [3, 4] }); eq('Clergy event 34: Life Event', G.rollEvent(g).e.fx[0].life, true); }
+  { const g = draft(); dice({ '1D': [2, 2, 1] }); let x = G.rollLife(g); eq('SPICA Life table 1, 21: Language 1', [x.table, x.n, x.e.fx[0].skill], [1, 21, 'Language 1']);
+    dice({ '1D': [5, 6, 6] }); x = G.rollLife(g); eq('table 2, 66: unusual table 2', [x.table, x.e.fx[0].unusual], [2, 2]);
+    dice({ '1D': [5, 4] }); eq('unusual from either table', G.rollUnusual(g, 'spica').label, 'Unusual Event 4 (SPICA CB1 p.13)');
+    dice({ '2D': 8 }); eq('unusual table 1', G.rollUnusual(g, 1).e.fx[1].note, 'among an alien species');
+    g.opts.spicaLifeEvents = false; dice({ '2D': 9 }); eq('option off: Core Life Events', G.rollLife(g).e.fx[0].qualDM, 2); }
+  { const g = draft(); const term = (cid, aid) => ({ kind: 'career', career: cid, assign: aid });
+    g.terms = [1, 2, 3, 4].map(() => term('agent', 'law')).concat([term('agent', 'bounty')]); eq('ending as a Bounty Hunter: no pension', G.pension(g), 0);
+    g.terms.at(-1).assign = 'law'; ok('as Law Enforcement: pension', G.pension(g) > 0);
+    g.terms = [1, 2, 3, 4, 5].map(() => term('companion', 'geisha')); eq('Companion: none', G.pension(g), 0);
+    g.terms = [1, 2, 3, 4, 5].map(() => term('clergy', 'preacher')); eq('Clergy: Cr10,000', G.pension(g), 10000);
+    eq('Five Ship Shares', G.benefitOptions(g, 'Five Ship Shares')[0][0].n, 5); ok('Holy Relic', /priceless/.test(G.benefitOptions(g, 'Holy Relic')[0][0].name));
+    g.age = 34; eq('Companion aged 34: DM−1', G.qualInfo(g, 'companion', 'geisha').dm, -1);
+    dice({ '2D': 7 }); G.addRads(g, '2D', 'test'); dice({ '1D': 3 }); G.addRads(g, '-1D', 'test'); eq('radiation', g.rads, 40); ok('rads on the record', /Radiation exposure: 40 rads/.test(G.toRecord(Object.assign(draft(), { rads: g.rads })).notes)); }
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'clergy', 'preacher'); g.careers.clergy.rank = 2;
+    G.addConn(g, 'contact', { note: 'Jo' }); G.addConn(g, 'ally'); G.gainSkill(g, 'Admin', '', 0);
+    const b = WZ.pushBlock(g, 't', { fx: [{ convert: [['ally', 'enemy']] }, { rank: -1 }, { loseConn: true }, { raise0: true }, { benefit: -2 }] });
+    const el = v => ({ dataset: { v } }); const root = document.createElement('div');
+    WZ.applyFx(g, b, 0, el('0'), root); WZ.applyFx(g, b, 1, el(), root); WZ.applyFx(g, b, 2, el(), root); WZ.applyFx(g, b, 3, el(), root); WZ.applyFx(g, b, 4, el(), root);
+    eq('convert, rank, lose, raise, benefit', [g.conns.map(c => c.kind), g.careers.clergy.rank, G.levelOf(g.ch, 'Admin'), g.careers.clergy.benefit], [['enemy'], 1, 1, -2]); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);

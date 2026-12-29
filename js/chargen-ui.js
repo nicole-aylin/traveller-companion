@@ -76,7 +76,9 @@ function identity(g) {
       <label>Player or NPC<select data-wz-k="ch.npc">${opt('false', String(!!ch.npc), 'Player character')}${opt('true', String(!!ch.npc), 'NPC')}</select></label>
     </div>
     <div class="row wrap"><label class="check"><input type="checkbox" data-wz-opt="spicaFamily" ${g.opts.spicaFamily !== false ? 'checked' : ''}> Family background (SPICA CB3 p.15–17)</label>
-      <label class="check"><input type="checkbox" data-wz-opt="spicaPhysical" ${g.opts.spicaPhysical !== false ? 'checked' : ''}> Appearance and ageing looks (SPICA CB3 p.11–14)</label></div>
+      <label class="check"><input type="checkbox" data-wz-opt="spicaPhysical" ${g.opts.spicaPhysical !== false ? 'checked' : ''}> Appearance and ageing looks (SPICA CB3 p.11–14)</label>
+      <label class="check"><input type="checkbox" data-wz-opt="spicaLifeEvents" ${g.opts.spicaLifeEvents !== false ? 'checked' : ''}> SPICA Life Events (HR-12)</label>
+      <label class="check"><input type="checkbox" data-wz-opt="spicaEvents" ${g.opts.spicaEvents !== false ? 'checked' : ''}> SPICA mishaps and events in linked assignments (HR-12)</label></div>
     <p class="small muted">Aliens (Core p.52–54) come in a later stage of the wizard.</p>
     <div class="row end">${btn('data-wz="next"', 'Next: characteristics', 'primary')}</div>`;
 }
@@ -202,7 +204,7 @@ function startScreen(g) {
     const opts = Object.entries(c.assign).map(([id, a]) => {
       const q = G.qualInfo(g, c.id, id);
       const p = q.auto ? 100 : q.impossible ? 0 : G.chance(q.target, q.dm);
-      return `<option value="${c.id}:${id}">${esc(c.name)}: ${esc(a.name)} — ${q.auto ? 'automatic' : q.impossible ? 'cannot qualify' : `${q.stat} ${q.target}+ DM ${sgn(q.dm)}, ${p}%`}</option>`;
+      return `<option value="${c.id}:${id}">${esc(c.name)}: ${esc(a.name)}${c.house || a.house ? ' (house)' : ''} — ${q.auto ? 'automatic' : q.impossible ? 'cannot qualify' : `${q.stat} ${q.target}+ DM ${sgn(q.dm)}, ${p}%`}</option>`;
     }).join('');
     return opts;
   }).join('');
@@ -230,7 +232,7 @@ function termScreen(g) {
   const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-tab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
   const after = t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
   const ageDue = G.totalTerms(g) + 1 >= 4;
-  return `<h4>Term ${t.n}: ${esc(c.name)}, ${esc(a.name)} <span class="hint">Core p.${c.page}</span></h4>
+  return `<h4>Term ${t.n}: ${esc(c.name)}, ${esc(a.name)} <span class="hint">${esc(a.src || c.src || `Core p.${c.page}`)}</span></h4>
     <p class="small muted">Survival ${a.surv[0]} ${a.surv[1]}+ · Advancement ${a.adv[0]} ${a.adv[1]}+${c.commission ? ` · Commission ${c.commission[0]} ${c.commission[1]}+` : ''} · rank ${r.rank}${r.officer ? ' (officer)' : ''}${r.parole ? ` · Parole Threshold ${r.parole}` : ''}${g.dm.adv ? ` · next advancement DM ${sgn(g.dm.adv)}` : ''}${g.dm.surv ? ` · next survival DM ${sgn(g.dm.surv)}` : ''}</p>
     <ol class="wz-check">
       ${t.firstInCareer ? step('basic', 'Basic training', basic) : ''}
@@ -302,7 +304,12 @@ function fxControl(g, b, f, i) {
   if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
   if (f.soc10) return go('SOC 10 or +1');
   if (f.famSoc) return go(+g.ch.chars.SOC >= 11 ? 'SOC +1' : +g.ch.chars.SOC <= 9 ? 'SOC becomes 10' : 'SOC 10: no change');
-  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : 'Lose one Benefit roll');
+  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
+  if (f.rank) return go(`Lose ${-f.rank} rank`);
+  if (f.convert) return used ? go('') : f.convert.map(([a, b], j) => go(`A${a === 'ally' ? 'n' : ''} ${a[0].toUpperCase() + a.slice(1)} becomes a${b === 'ally' || b === 'enemy' ? 'n' : ''} ${b[0].toUpperCase() + b.slice(1)}`, `data-v="${j}"`)).join(' ');
+  if (f.loseConn) return go('Lose a Contact or Ally');
+  if (f.raise0) { const o = g.ch.skills.filter(x => x.level === 0); return used ? go('') : sel(o) + go('Raise to 1'); }
+  if (f.rads) return go(f.rads.startsWith('-') ? `Radiation ${f.rads.slice(1)} × 10 rads removed` : `Radiation: ${f.rads} × 10 rads`);
   if (f.gamble) return used ? go('') : `<label class="inline">Wager <input id="fx-${id}-n" type="number" min="1" class="short" value="1"> Benefit rolls on</label> <select id="fx-${id}">${f.gamble.map((s, j) => opt(j, 0, s + ' 8+')).join('')}</select>` + go('Gamble');
   if (f.check) {
     let what = f.check; if (what[0] === 'term' || what[0] === 'chosen' || what[0] === 'branch') what = [...new Set(g.ch.skills.map(s => G.label(s.name, s.spec)))];
@@ -365,11 +372,11 @@ function applyFx(g, b, i, el, root) {
   else if (f.conn) { const kind = f.conn === 'rivalOrEnemy' ? val : f.conn; G.addConn(g, kind, { n: f.n || 1, note: f.note || '', source: why }); done = kind; }
   else if (f.betray) { G.betray(g, val); done = val; }
   else if (f.advDM) g.dm.adv += f.advDM;
-  else if (f.benDM) r && r.benDMs.push(f.benDM);
+  else if (f.benDM) { if (r) r.benDMs.push(f.benDM); else done = 'no career'; }
   else if (f.qualDM) g.dm.qual += f.qualDM;
   else if (f.survDM) { if (f.career && r) r.survDM = (r.survDM || 0) + f.survDM; else g.dm.surv += f.survDM; }
   else if (f.char) { const k = Array.isArray(f.char) ? f.char[pick()] : f.char === 'phys' ? K.PHYS[pick()] : f.char; G.addChar(g, k, f.d, why); done = `${k} ${sgn(f.d)}`; }
-  else if (f.benefit) { if (f.benefit === 'all') r.lostAll = true; else r.benefit += f.benefit; }
+  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else r.benefit += f.benefit; }
   else if (f.gamble) {
     const n = Math.max(1, +root.querySelector(`#fx-${id}-n`).value || 1); const sk = f.gamble[pick()];
     const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; G.gainSkill(g, sk, '', null, why);
@@ -390,9 +397,14 @@ function applyFx(g, b, i, el, root) {
   }
   else if (f.opts) { const [l, fx] = f.opts[+val]; if (fx.length === 1 && fx[0].benefitApply) G.applyBenefit(g, fx[0].benefitApply, why); else if (fx.length) pushBlock(g, l, { fx }); done = l; }
   else if (f.injury) { const x = G.rollInjury(g, f.injury); const loss = x.row.loss; const rolled = loss.map(([a]) => (a === '1D' ? G.roll('1D') : a)); pushBlock(g, `Injury ${x.n}`, { t: x.row.t, fx: loss.length ? [{ loss, rolled, injury_: true }] : [] }); done = `Injury ${x.n}`; }
-  else if (f.mishap) { const x = G.rollMishap(g, cid); if (f.eject) g.term.eject = true; pushBlock(g, `Mishap ${x.n}${f.eject ? '' : ' (not ejected)'}`, { t: x.e.t, fx: x.e.fx.filter(z => !z.stay) }); done = `Mishap ${x.n}`; }
-  else if (f.life) { const x = G.rollLife(g); pushBlock(g, `Life Event ${x.n}`, x.e); done = `Life Event ${x.n}`; }
-  else if (f.unusual) { const x = G.rollUnusual(g); pushBlock(g, `Unusual Event ${x.n}`, x.e); done = `Unusual ${x.n}`; }
+  else if (f.mishap) { const x = G.rollMishap(g, cid, f.from || 'core'); if (f.eject) g.term.eject = true; pushBlock(g, `${x.label}${f.eject ? '' : ' (not ejected)'}`, { t: x.e.t, fx: x.e.fx.filter(z => !z.stay) }); done = x.label; }
+  else if (f.life) { const x = G.rollLife(g); pushBlock(g, x.label, x.e); done = x.label; }
+  else if (f.unusual) { const x = G.rollUnusual(g, f.unusual === true ? null : f.unusual); pushBlock(g, x.label, x.e); done = x.label; }
+  else if (f.rank) { if (!r) { toast('No career: no effect'); return; } r.rank = Math.max(0, r.rank + f.rank); done = `rank ${r.rank}`; }
+  else if (f.convert) { const [from, to] = f.convert[+val || 0]; const c = [...g.conns].reverse().find(x => x.kind === from); if (c) { c.note = `${c.note ? c.note + '; ' : ''}was a${from === 'ally' ? 'n' : ''} ${from}`; c.kind = to; done = `${from} → ${to}`; } else done = `no ${from} to change`; }
+  else if (f.loseConn) { const c = [...g.conns].reverse().find(x => x.kind === 'contact' || x.kind === 'ally'); if (c) { g.conns.splice(g.conns.indexOf(c), 1); done = `lost a${c.kind === 'ally' ? 'n' : ''} ${c.kind}`; } else done = 'none to lose'; }
+  else if (f.raise0) { const o = g.ch.skills.filter(x => x.level === 0); const x = o[pick()]; if (!x) { toast('No level-0 skill'); return; } G.gainSkill(g, x.name, x.spec, 1, why); done = `${G.label(x.name, x.spec)} 1`; }
+  else if (f.rads) { const n = G.addRads(g, f.rads, why); done = `${f.rads.startsWith('-') ? '−' : '+'}${n} rads`; }
   else if (f.table) { const x = G.rollSub(g, f.table); pushBlock(g, `${x.n}`, x.e); done = `rolled ${x.n}`; }
   else if (f.promote || f.autoAdv) g.dm.autoAdv = true;
   else if (f.prisoner) { g.forced = { career: 'prisoner', auto: true }; if (g.term?.kind === 'career') g.term.eject = true; }
@@ -545,8 +557,8 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
   if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.tab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.tab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }); done(); return true; }
   if (a === 'tosurv') { t.phase = 'survival'; done(); return true; }
   if (a === 'survival') { G.survival(g); report(g); done(); return true; }
-  if (a === 'mishap') { const x = G.rollMishap(g); t.rolledEM = true; t.mishapN = x.n; pushBlock(g, `Mishap ${x.n}`, x.e); report(g); done(); return true; }
-  if (a === 'event') { const x = G.rollEvent(g); t.rolledEM = true; t.eventN = x.n; pushBlock(g, `Event ${x.n}`, x.e); report(g); done(); return true; }
+  if (a === 'mishap') { const x = G.rollMishap(g); t.rolledEM = true; t.mishapN = x.n; t.mishapFrom = x.from; pushBlock(g, x.label, x.e); report(g); done(); return true; }
+  if (a === 'event') { const x = G.rollEvent(g); t.rolledEM = true; t.eventN = x.n; t.eventFrom = x.from; pushBlock(g, x.label, x.e); report(g); done(); return true; }
   if (a === 'afterem') {
     const c = G.career(t.career);
     if (t.phase === 'mishap' && !t.stay) t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end';

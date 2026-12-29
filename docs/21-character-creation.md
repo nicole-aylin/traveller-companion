@@ -1,6 +1,6 @@
 # Character creation wizard
 
-**Stages 1 and 2 built 2026-12-29** (the Core rules, SPICA appearance and family: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
+**Stages 1, 2 and 3a built 2026-12-29** (the Core rules, SPICA appearance and family, the house careers and SPICA Life Events: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
 
 **Create with the wizard** on the Crew tab starts a draft character; until it is finished the Crew tab shows the wizard in place of its sheet. The wizard writes the same character record ([01](01-architecture.md#records)), plus the new fields listed under [Record fields](#record-fields).
 
@@ -16,10 +16,11 @@ Book codes in this document: **Core** = Core Rulebook 2022, **Comp** = Traveller
 |---|---|---|
 | 1 | Core rules: identity, characteristics, homeworld and background skills, university and military academy, the 12 Core careers and Prisoner (qualification, the Draft and Drifter, basic training, skill tables, survival, mishaps, events, life and unusual events, commission, advancement, ageing and ageing crises, injuries), mustering out (Cash and Benefits, ship shares, pensions, medical bills), skills packages, people known, Companion characteristics if their options are on, the jump sickness number (HR-1) | **Built 2026-12-29** |
 | 2 | SPICA physical features with ageing looks, and family background (steps 3–4) | **Built 2026-12-29** |
-| 3 | The HR-12 house careers (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion), the SPICA mishap and event tables, and SPICA Life Events (HR-12 point 6) | Not built |
+| 3a | The HR-12 house careers (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion) with their SPICA mishap and event tables, and SPICA Life and Unusual Events (HR-12 point 6) | **Built 2026-12-29** |
+| 3b | The linked SPICA tables for the Core careers' assignments (the CB1 career-wide tables and the assignment tables in [Linked tables](#spica-mishap-and-event-tables-hr-12)) | Not built: Core assignments use Core tables only until then |
 | 4 | The Connections rule (step 9), Companion contact ratings, anagathics, Aslan and Vargr, the Enter and Choose roll modes, and the optional SPICA injury and benefit tables | Not built |
 
-Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/looks-family.js` (SPICA appearance and family), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
+Code: `js/careers.js` (the Core tables and the house careers), `js/spica-tables.js` (SPICA Life, Unusual, mishap and event tables), `js/chargen.js` (rules), `js/looks-family.js` (SPICA appearance and family), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
 
 ### How stage 1 works
 
@@ -39,6 +40,26 @@ Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/looks-fami
 - **Appearance:** one roll fills height, mass, skin, hair and eyes; every field can then be changed. Optional female offset (−10 cm, −4 kg). Red or violet eyes tick Albinism (it can be unticked); violet sets white hair.
 - **Ageing looks:** at the end of every term (education too) height and mass change per CB3 p.13–14, logged.
 - The finished record has `physical` and `family` (see [Record fields](#record-fields)); the notes start with an Appearance line and a Family line. Family hooks (Vanished, Secret, Treasure, Inheritance Due with amount and age, Hidden Twin, Sect or Cult) join the record's hooks.
+
+### How stage 3a works
+
+- Two more options on the Identity screen, both on: **SPICA Life Events** and **SPICA mishaps and events in linked assignments**.
+- The career list marks the five house careers and assignments "(house)"; their page reference is the SPICA book.
+- **Which table:** Clergy, Mariner and Companion roll their SPICA tables always (2D mishaps, D66 events). Bounty Hunter and Wastelander roll 1D first: 1–3 the Core career table, 4–6 their SPICA table. The roll is logged and the block title names the table and page. A "Disaster!" from a SPICA table rolls that SPICA mishap table; one from a Core table rolls Core's.
+- **Life Events:** 1D picks SPICA table 1 or 2, then D66; their 66 goes to Unusual Events table 1 (2D) or 2 (1D). Pre-career Life Events use them too. With the option off, Core p.46.
+- New effects: lose a rank; change a Contact, Ally or Rival into another kind; lose a Contact or Ally; raise a level-0 skill to 1; radiation in tens of rads, totalled on the record (Core p.81).
+
+### Stage 3a interpretations
+
+- **SP1.** SPICA's "lose a benefit throw" is a lost Benefit roll; "DM on one benefit throw" goes on this career's Benefit rolls, as Core's.
+- **SP2.** 1e skills in the tables are read through the conversion table, and: Zero-G → Athletics (dexterity); Interrogation → Persuade; Instruction (Clergy event 45) has no 2e skill and is dropped from the choice; Discipline (Wastelander event 21) becomes a DEX check that gains Vacc Suit.
+- **SP3.** "Gain X" with no level is +1 (or level 1), as Core's "gain a level".
+- **SP4.** Results that keep your rank in another career (Bounty Hunter mishap 12) are noted; set the rank by hand.
+- **SP5.** "You may transfer to another career with DM+2" gives the DM+2 to the next qualification roll; the player chooses the career. "Prisoner (Convict)" is Core's Prisoner career.
+- **SP6.** Language 0 three times (Life Event table 2, 63) is one Language 0 entry: 2e has no separate level-0 languages.
+- **SP7.** Psionic results do nothing (R-8 Q3). Addictions and amnesia are hooks for the referee.
+- **SP8.** The Wastelander's environment (gas giant, hellworld, radlands) is flavour and not asked for; its radiation results are tracked in rads.
+- **SP9.** With no career yet (a Life Event during university), results that touch this career's Benefit rolls do nothing.
 
 ### Stage 2 interpretations
 
