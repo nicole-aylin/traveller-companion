@@ -133,10 +133,16 @@ try {
     rows[0].querySelector('.na-life').value = 'cheap'; rows[0].querySelector('.na-life').dispatchEvent(new Event('change', { bubbles: true }));
     m.querySelector('#na-days').value = 2; m.querySelector('#na-days').dispatchEvent(new Event('input', { bubbles: true }));
     ok('dialog total', /Cr250/.test(m.querySelector('#na-total').textContent), m.querySelector('#na-total').textContent);
-    click(m.querySelector('#na-ok')); eq('nights charged', store.get('ships', 'UPK').finance.funds, 100000 - 2000 - 1490 - 250); }
+    ok('clock tick on by default', m.querySelector('#na-clock').checked);
+    const before = now(); click(m.querySelector('#na-ok')); eq('nights charged', store.get('ships', 'UPK').finance.funds, 100000 - 2000 - 1490 - 250);
+    eq('clock moved 2 days', [now().year, now().day, now().hour], [before.year, before.day + 2, before.hour]);
+    ok('charge logged on the first day', (store.get('log', `1105-${String(before.day).padStart(3, '0')}`)?.entries || []).some(e => /Nights ashore, 2 days/.test(e.text))); }
+  SHIP.render(sroot); click(sroot.querySelector('[data-act=nights]')); { const m = last(); m.querySelector('#na-clock').checked = false; const before = now();
+    click(m.querySelector('#na-ok')); eq('tick cleared: clock stays', now(), before); eq('charged anyway', store.get('ships', 'UPK').finance.funds, 100000 - 2000 - 1490 - 250 - 200);
+    setClock({ year: 1105, day: 100, hour: 9 }); }
   setOpt('upkeep', false); eq('option off: nothing', UK.monthly(s), 0); SHIP.render(sroot);
   ok('option off: old total, no button', /Pay one month \(Cr1,000\)/.test(sroot.textContent) && !sroot.querySelector('[data-act=nights]'));
-  click(sroot.querySelector('[data-act=paymonth]')); eq('option off: only the old costs', store.get('ships', 'UPK').finance.funds, 100000 - 3000 - 1490 - 250);
+  click(sroot.querySelector('[data-act=paymonth]')); eq('option off: only the old costs', store.get('ships', 'UPK').finance.funds, 100000 - 3000 - 1490 - 250 - 200);
   setOpt('upkeep', true); sroot.innerHTML = '';
 
   // 9. the Missions tab clicked through

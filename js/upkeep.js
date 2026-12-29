@@ -1,7 +1,7 @@
 // Upkeep (house rule HR-13; app/docs/25-missions.md §4): personal incidentals of Cr10 × SOC² per Traveller
 // with the month's costs, and nights ashore by lifestyle. Paid from the ship's funds (UK1).
 import * as store from './store.js';
-import { on } from './campaign.js';
+import { on, advance } from './campaign.js';
 import { chronicle } from './log.js';
 import { $, esc, cr, modal, toast } from './ui.js';
 
@@ -34,10 +34,13 @@ export function nightsCost(rows, days) {
   const total = items.reduce((t, x) => t + x.cost, 0);
   return { total, items, desc: `Nights ashore, ${n} day${n === 1 ? '' : 's'}: ${items.map(x => `${x.name} ${x.life}${x.rate !== (LIFESTYLES[x.life.toLowerCase()]?.day) ? ` (${cr(x.rate)}/day)` : ''}`).join(', ')}` };
 }
-export function chargeNights(s, rows, days, addLedger) {
+// moveClock: the clock goes forward by the days ashore (§4.3), after the charge is logged at the start
+export function chargeNights(s, rows, days, addLedger, { moveClock = true } = {}) {
   const c = nightsCost(rows, days); if (!c) return null;
   addLedger(s, c.desc, -c.total, { logged: true });
   chronicle('money', `${c.desc}, ${cr(-c.total)} (HR-13).`, { shipId: s.id, hex: s.location?.hex || null, data: { amount: -c.total } });
+  const n = Math.round(+days);
+  if (moveClock) advance(n * 24, `${s.name}: ${n} day${n === 1 ? '' : 's'} ashore`);
   return c;
 }
 
@@ -52,6 +55,7 @@ export function nightsDialog(s, { save, rerender, addLedger }) {
       <td><input class="na-rate short" type="number" min="25" value="100" aria-label="Cr a day for ${esc(ch.name)}"></td></tr>`).join('')}
     </tbody></table>
     <label class="inline">Days <input id="na-days" type="number" min="1" class="short" value="1"></label>
+    <label class="check"><input type="checkbox" id="na-clock" checked> Move the clock forward by the days ashore</label>
     <p>Total <b id="na-total"></b></p>
     <div class="row end"><button class="primary" id="na-ok">Charge to the ledger</button></div>`, { wide: true });
   const f = m.el;
@@ -59,6 +63,6 @@ export function nightsDialog(s, { save, rerender, addLedger }) {
   const draw = () => { const c = nightsCost(rows(), $('#na-days', f).value); $('#na-total', f).textContent = c ? cr(c.total) : '–'; };
   f.addEventListener('change', e => { if (e.target.classList.contains('na-life')) { const r = e.target.closest('[data-nc]'); $('.na-rate', r).value = LIFESTYLES[e.target.value].day; } draw(); });
   f.addEventListener('input', draw); draw();
-  $('#na-ok', f).onclick = () => { const c = chargeNights(s, rows(), $('#na-days', f).value, addLedger); if (!c) { toast('Tick someone and give the days'); return; } save(s, 0); m.close(); rerender(); };
+  $('#na-ok', f).onclick = () => { const c = chargeNights(s, rows(), $('#na-days', f).value, addLedger, { moveClock: $('#na-clock', f).checked }); if (!c) { toast('Tick someone and give the days'); return; } save(s, 0); m.close(); rerender(); };
   return m;
 }

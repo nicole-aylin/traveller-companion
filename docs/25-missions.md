@@ -108,7 +108,7 @@ With `upkeep` on, **Pay one month** on the Ship sheet also charges **Cr10 × SOC
 
 ### 4.3 Nights ashore
 
-**Nights ashore…** (Finances) charges hotel and meals for nights off the ship (HR-13 point 1). It lists the Travellers, each with a tick and a lifestyle (**Cheap Cr25**, **Standard Cr100**, **Luxury Cr500**, per day; Luxury's rate can be raised, as HR-13 says Cr500+), and asks for the number of days. The total is charged to the ship's ledger as one line, `Nights ashore, 3 days: <name> Standard, …`, and logged. The clock does not move: time ashore passes with whatever the crew does there.
+**Nights ashore…** (Finances) charges hotel and meals for nights off the ship (HR-13 point 1). It lists the Travellers, each with a tick and a lifestyle (**Cheap Cr25**, **Standard Cr100**, **Luxury Cr500**, per day; Luxury's rate can be raised, as HR-13 says Cr500+), and asks for the number of days. The total is charged to the ship's ledger as one line, `Nights ashore, 3 days: <name> Standard, …`, and logged at the current time. Then the **clock moves forward** by the days ashore (24 hours a day), like the other timed actions; the tick **Move the clock forward**, on by default, can be cleared when the days have already passed on the clock (charging after the fact).
 
 ## 5. The captain's log
 
@@ -132,7 +132,7 @@ Upkeep entries go in as `money` with the month's costs (`maint`) or as their own
 5. Pay received: half by default, then the rest; the ship's ledger and funds.
 6. Chaos Factor clamps at 1 and 9; New adventure gives 5 and an empty list.
 7. Each action writes one `mission` entry.
-8. Upkeep: SOC 7, 10, 12 cost Cr490, Cr1,000, Cr1,440; a character in two roles counts once; Effective SOC is ignored; Pay one month with the option on, off and skipped; Nights ashore for two Travellers at different lifestyles.
+8. Upkeep: SOC 7, 10, 12 cost Cr490, Cr1,000, Cr1,440; a character in two roles counts once; Effective SOC is ignored; Pay one month with the option on, off and skipped; Nights ashore for two Travellers at different lifestyles, moving the clock 2 days (and not, with the tick cleared).
 9. The tab clicked through: a new thread, +1, +2, resize with a reason, a finishing roll with forced dice applied once, pay, the characters list, and the option off hiding the tab.
 
 ## Interpretations
@@ -145,4 +145,4 @@ Upkeep entries go in as `money` with the month's costs (`maint`) or as their own
 - **MS6.** Pay goes into the current ship's funds, as the crew share one purse.
 - **MS7.** The hidden twist is not stored, so the app holds nothing the player can't see.
 - **UK1.** Upkeep is paid from the ship's funds like the other monthly costs, for the characters in crew roles; a Traveller who pays their own way can be left unticked in Nights ashore, and the referee adjusts the ledger.
-- **UK2.** Nights ashore doesn't move the clock and doesn't touch life support (HR-8): stores used aboard are counted by the clock whether or not the crew sleep ashore.
+- **UK2.** Nights ashore moves the clock but doesn't touch life support (HR-8) directly: the stores are counted by the clock as usual, whether or not the crew sleep ashore.
