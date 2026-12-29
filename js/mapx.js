@@ -36,9 +36,6 @@ export function extraPanelHTML(hex, s, u) {
     const mb = mainBody(s); const ph = mb ? (mb.m || mb.w).phys : null;
     out.push(hazardsCard({ name: s.name, size: u.size, atm: u.atm, hyd: u.hyd, phys: ph }, { title: 'Hazards (mainworld)' }));
   }
-  if (o.law && u) out.push(`<div class="row wrap"><button class="ghost" data-mx="customs">Customs check</button><button class="ghost" data-mx="arms">Find an arms dealer</button></div>`);
-  const wanted = (wantedHexes().get(hex) || []);
-  if (o.law && wanted.length) out.push(`<div class="warn-box small"><b>Wanted here:</b> ${wanted.map(x => `${esc(x.who)} (${esc(x.w.crime)}, ${esc(x.w.severity)}${x.w.hex !== hex ? ', by extradition from ' + esc(x.w.world) : ''})`).join('; ')}</div>`);
   if (o.animals && u) {
     const bodies = encounterBodies(s);
     const withC = bodies.map(b => ({ b, n: creaturesFor(b).length })).filter(x => x.n);
@@ -56,6 +53,15 @@ export function encounterBodies(s) {
   return out;
 }
 
+// Law at the port (the Map panel's Starport tab): customs and arms dealer buttons, and who is wanted here
+export function lawPanelHTML(hex, s, u) {
+  const o = opts(); if (!o.law) return '';
+  const out = [];
+  if (u) out.push(`<div class="row wrap"><button class="ghost" data-mx="customs">Customs check</button><button class="ghost" data-mx="arms">Find an arms dealer</button></div>`);
+  const wanted = (wantedHexes().get(hex) || []);
+  if (wanted.length) out.push(`<div class="warn-box small"><b>Wanted here:</b> ${wanted.map(x => `${esc(x.who)} (${esc(x.w.crime)}, ${esc(x.w.severity)}${x.w.hex !== hex ? ', by extradition from ' + esc(x.w.world) : ''})`).join('; ')}</div>`);
+  return out.join('');
+}
 // Starport detail card (the Map panel's Starport tab); empty when the option is off
 export function portPanelHTML(s, u) { return opts().portDetail && u ? portHTML(s, u) : ''; }
 function portHTML(s, u) {

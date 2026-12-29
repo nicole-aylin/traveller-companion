@@ -19,14 +19,16 @@ export function legendHTML() {
 // One line for the PBG row of the panel
 export const flagNote = s => (XB.onXboat(s) ? ' · Xboat route' + (XB.xboatSetting(s) === 'yes' ? ' (set by hand)' : '') : XB.xboatSetting(s) === 'no' && XB.xboatHexes().has(s.id) ? ' · off the Xboat network (set by hand)' : '');
 
-// Route list with remove buttons, the hand-editing button and the news tool
+// Route list with remove buttons, the hand-editing button and the news tool.
+// st.part 'routes' or 'news' returns only that piece (the Map panel's System tab places them apart).
 export function panelHTML(hex, s, st) {
   const links = XB.linksAt(hex);
   const byType = XB.TYPES.map(t => [t, links.filter(l => l.r.type === t)]).filter(([, l]) => l.length);
   const list = byType.map(([t, ls]) => `<p class="small"><b>${XB.TYPE_NAME[t]} route:</b> links to ${ls.map(l => `<span class="xr-link">${esc(farLabel(l))} (${l.len} pc)${t === 'xboat' && l.len > XB.XBOAT_JUMP ? ' <span class="neg" title="HG p.158">longer than an Xboat can jump</span>' : ''}${l.r.source === 'manual' ? ' <span class="muted">by hand</span>' : l.r.source === 'generated' ? ' <span class="muted">generated</span>' : ''} <button class="icon small" data-xrdel="${esc(l.r.id)}" aria-label="Remove the ${XB.TYPE_NAME[t]} route to ${esc(l.other)}" title="Remove this route">✕</button></span>`).join(', ')}</p>`).join('');
   const linking = st.linking === hex;
   const add = s ? (linking ? `<p class="small"><b>Tap the hex at the other end.</b> <button class="ghost" data-xrcancel="1">Cancel</button></p>` : `<button class="ghost" data-xradd="${hex}">Add route to…</button>`) : '';
-  const news = s ? newsHTML(hex, st) : '';
+  const news = s && st.part !== 'routes' ? newsHTML(hex, st) : '';
+  if (st.part === 'news') return news ? `<div class="xr-panel">${news}</div>` : '';
   if (!list && !add && !news) return '';
   return `<div class="xr-panel">${list}${add}${news}</div>`;
 }

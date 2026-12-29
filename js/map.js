@@ -158,15 +158,16 @@ function panel(hex, s) {
     ${editHTML(hex, s, codes)}
     <div class="row end"><button class="danger ghost" data-delsys="${hex}">Delete system</button></div>`;
   const port = `${u ? `<p class="small"><b>Class ${esc(u.port)}:</b> ${esc(PORT_DESC[u.port] || '')}</p>` : '<p class="muted">No UWP recorded.</p>'}
-    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${MX.portPanelHTML(s, u)}`;
+    ${MX.lawPanelHTML(hex, s, u)}${P.portCardHTML(s, u)}${P.relationHTML(s)}${MX.portPanelHTML(s, u)}`;
   const trade = `${EU.panelHTML(s, u) || '<p class="small muted">The economy options are off (Campaign settings).</p>'}
     <div class="col"><a class="btn primary" href="#trade" data-tradefrom="${hex}">Trade from here</a></div>`;
   const system = `${wb ? wbhSummary(wb) : '<p class="small muted">No World Builder\'s Handbook detail for this system yet.</p>'}
+    ${XU.panelHTML(hex, s, { linking, news, ship, part: 'news' })}
     <div class="col">
       <button class="primary" data-sysmap="${hex}">System map and travel</button>
       <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
     </div>
-    ${XU.panelHTML(hex, s, { linking, news, ship })}
+    ${XU.panelHTML(hex, s, { linking, news, ship, part: 'routes' })}
     ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}`;
   const tabs = [['overview', 'Overview', overview], ['port', 'Starport', port], ['trade', 'Trade', trade], ['system', 'System', system]];
   if (linking) panelTab = 'system'; // the Xboat route picker lives on the System tab
