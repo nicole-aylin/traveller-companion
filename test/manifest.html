@@ -14,6 +14,7 @@ import * as LG from '../js/log.js';
 import * as D from '../js/damage.js';
 import * as SHIP from '../js/ship.js';
 import { setClock } from '../js/campaign.js';
+import * as TF from '../js/traffic.js';
 const out = []; let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
 const eq = (name, a, b) => ok(name, JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
@@ -80,6 +81,10 @@ try {
     m.querySelector('#bk-dest').value = '0102'; m.querySelector('#bk-dest').dispatchEvent(new Event('change', { bubbles: true }));
     eq('UI fare from the passage table', +m.querySelector('#bk-f-high').value, 9000);
     m.querySelector('#bk-n-high').value = 1; m.querySelector('#bk-n-low').value = 2; m.querySelector('#bk-names').checked = false;
+    m.querySelector('#bk-n-low').dispatchEvent(new Event('input', { bubbles: true }));
+    ok('UI blocked until passengers are found', m.querySelector('#bk-go').disabled && /Roll to find passengers/.test(m.querySelector('#bk-warn').textContent));
+    m.querySelector('#bk-over').checked = true; m.querySelector('#bk-over').dispatchEvent(new Event('change', { bubbles: true }));
+    ok('UI referee override unblocks', !m.querySelector('#bk-go').disabled);
     click(m.querySelector('#bk-go'));
     const sh = store.get('ships', 'UI1');
     eq('UI booked rows', M.list(sh).map(p => [p.cls, p.name]), [['high', 'High passenger 1'], ['low', 'Low passenger 1'], ['low', 'Low passenger 2']]);
@@ -96,6 +101,27 @@ try {
     eq('UI disembarked all', M.list(store.get('ships', 'UI1')).length, 0);
     eq('UI log: booked, revived, set down', kinds(), ['pax', 'pax', 'pax']);
     ok('UI today link on the sheet', /Today's log \(3 entries\)/.test(root.textContent)); }
+  // UI: passengers found today cap the booking, the same from the Ship and from Trade (interpretation E37)
+  wipe();
+  store.del('markets', '0101');
+  { const s = ship({ id: 'UI2', name: 'Cap', crew: crew4 }); store.put('ships', s, 0); SHIP.setCurrentShip('UI2');
+    const off0 = TF.paxOffer(s, '0102'); ok('offer needs a find first', !off0.groups && /Roll to find/.test(off0.need));
+    TF.saveCoreFind('0101', off0.key, { high: 1, middle: 0, basic: 0, low: 2 });
+    const off = TF.paxOffer(s, '0102'); eq('offer after the find', off.groups.map(g => g.left), [1, 0, 0, 2]);
+    eq('offer fares are Core', off.fares.high, 9000);
+    eq('over the offer', TF.paxOver(off, { high: 2, low: 2 }), ['High: 1 left']);
+    const root = document.getElementById('root'); const rr = () => SHIP.render(root); SHIP.bind(root, rr); rr();
+    click(root.querySelector('[data-pl=book]')); const m = [...document.querySelectorAll('.modal')].at(-1);
+    m.querySelector('#bk-dest').value = '0102'; m.querySelector('#bk-dest').dispatchEvent(new Event('change', { bubbles: true }));
+    ok('dialog shows the offer', /On offer here/.test(m.querySelector('#bk-offer').textContent));
+    ok('find already made today', m.querySelector('#bk-find').disabled);
+    m.querySelector('#bk-n-high').value = 2; m.querySelector('#bk-n-high').dispatchEvent(new Event('input', { bubbles: true }));
+    ok('two High blocked', m.querySelector('#bk-go').disabled);
+    m.querySelector('#bk-n-high').value = 1; m.querySelector('#bk-n-low').value = 2; m.querySelector('#bk-n-low').dispatchEvent(new Event('input', { bubbles: true }));
+    ok('within the offer allowed', !m.querySelector('#bk-go').disabled);
+    click(m.querySelector('#bk-go'));
+    eq('booked 3', M.list(store.get('ships', 'UI2')).length, 3);
+    eq('nothing left', TF.paxOffer(store.get('ships', 'UI2'), '0102').groups.map(g => g.left), [0, 0, 0, 0]); }
 } catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
 document.getElementById('o').textContent = `manifest: ${pass} passed, ${fail} failed\n` + out.join('\n');
 window.__done = true;

@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { GOODS, purchasePct, salePct, PASSAGE, freightDice, trafficDice, trafficDMs, parseUWP, tradeCodes, TRADE_CODE_NAMES, charDM } from './rules.js';
 import { distribution, rollExpr, nd, sum, d66, d6, d10 } from './dice.js';
-import { $, esc, sgn, cr, renderInto, modal, toast, diceHTML, logRoll, skillLevel, quickCheck, resultHTML, askClaude, claudeHTML } from './ui.js';
+import { $, esc, sgn, cr, renderInto, modal, toast, diceHTML, logRoll, skillLevel, quickCheck, resultHTML, askClaude, claudeHTML, confirmBox } from './ui.js';
 import { currentShipId, setCurrentShip, cargoUsed, addLedger } from './ship.js';
 import { hexDist } from './map.js';
 import * as C from './companion.js';
@@ -17,6 +17,7 @@ import * as B from './biz.js';
 import * as LG from './log.js';
 import * as MU from './manifest-ui.js';
 import * as F from './food.js';
+import * as TF from './traffic.js';
 
 // A cargo deal's money is logged once, as a `cargo` entry (L6)
 const ledgerL = (s, d, a) => addLedger(s, d, a, { logged: true });
@@ -27,7 +28,7 @@ export function cargoMoney(ship, here, amt, desc) {
 }
 
 // Starport trade effects (Companion p.129-130), only with portDetail and portTrade on and port detail rolled
-const portEff = s => { const o = opts(); return o.portDetail && o.portTrade && s?.port ? C.portTradeEffects(s.port) : null; };
+const portEff = TF.portEff;
 const isCommon = g => g.avail === 'All';
 const portBuyDM = (g, s, market) => { const e = portEff(s); if (!e) return 0; return (isCommon(g) ? e.buyDM.common : e.buyDM.trade) + (e.indep ? +(market?.indep?.[g.d] || 0) : 0); };
 const portSaleDM = s => portEff(s)?.saleDM || 0;
@@ -60,8 +61,21 @@ const frictionDMOf = sys => (T().friction && sys ? E.frictionDM(E.friction(sys).
 const foodDM = (good, sys, k) => (opts().foodScore && sys ? F.tradeDM(sys, good)[k] : 0);
 const badNameDM = sys => +store.get('ships', currentShipId())?.badName?.[sys?.id] || 0;
 
+// Legality (Core p.243, p.255): goods illegal throughout the Imperium, plus goods a world bans by its Law Level.
+// Core's Law Level table covers only weapons and armour, so only weapon goods get a ban level (interpretation E42).
+const BAN_LAW = { 24: 3, 65: 1 }; // Advanced Weapons: military weapons, banned from Law 3 (Core p.243's example); Illegal Weapons: from Law 1
+export function legality(g, sys) {
+  const law = parseUWP(sys?.uwp)?.law ?? 0; const at = BAN_LAW[g.d];
+  const local = at != null && law >= at ? law - at : null;
+  if (g.illegal) return { cls: 'red', text: 'Illegal everywhere', title: 'Illegal throughout the Imperium (Core p.243)', banned: true, dm: local };
+  if (local != null) return { cls: 'warn', text: `Banned here (Law ${law})`, title: `Banned from Law ${at}; smuggled in, it sells at DM+${local} (Core p.243)`, banned: true, dm: local };
+  return { cls: 'ok', text: 'Legal here', title: at != null ? `Banned from Law ${at}; this world is Law ${law}` : 'Not banned anywhere by the Core rules', banned: false, dm: null };
+}
+const legalTag = (g, sys) => { const l = legality(g, sys); return `<span class="tag ${l.cls === 'ok' ? '' : l.cls}" title="${esc(l.title)}">${esc(l.text)}</span>`; };
+// The sale DM from the table, or for a good banned on the buyer's world the Law Level difference if higher (Core p.243)
+const saleDM = (good, codes, sys) => { const t = bestDM(good.sell, codes); const l = sys ? legality(good, sys).dm : null; return l != null ? Math.max(t, l) : t; };
 export function buyMod(good, codes, sys = null, market = null) { return negotiationDM() + bestDM(good.buy, codes) - bestDM(good.sell, codes) - supplierBroker + portBuyDM(good, sys, market) + frictionDMOf(sys) + foodDM(good, sys, 'buy'); }
-export function sellMod(good, codes, sys = null) { return negotiationDM() + bestDM(good.sell, codes) - bestDM(good.buy, codes) - supplierBroker + portSaleDM(sys) + frictionDMOf(sys) + foodDM(good, sys, 'sell'); }
+export function sellMod(good, codes, sys = null) { return negotiationDM() + saleDM(good, codes, sys) - bestDM(good.buy, codes) - supplierBroker + portSaleDM(sys) + frictionDMOf(sys) + foodDM(good, sys, 'sell'); }
 const expBuy = (g, codes, sys, market) => g.price * expPct(buyMod(g, codes, sys, market), purchasePct) / 100;
 const expSell = (g, codes, sys) => g.price * expPct(sellMod(g, codes, sys), salePct) / 100 * (1 - fee());
 
@@ -83,18 +97,7 @@ function available(sys, market) {
 }
 
 // Freight and passenger expectations (Core p.239-241)
-const D2 = [...distribution(2)];
-const expDice = (dm, fn) => D2.reduce((s, [t, p]) => s + fn(t + dm) * 3.5 * p, 0);
-function freightEstimate(a, b, pc) {
-  const dm = trafficDMs(a, b, pc, 'freight');
-  const e = portEff(a); const fd = dm + (e?.freightDM || 0);
-  const nm = e && a.port?.event === 'newMarket' && a.port.newMarket?.hexes?.includes(b.id) ? a.port.newMarket : null;
-  const tons = (expDice(fd - 4, freightDice) * 35 + expDice(fd, freightDice) * 17.5 + expDice(fd + 2, freightDice) * 3.5) * (e ? e.freightMult * e.freightLotMult : 1) * (nm ? 3 : 1);
-  const pd = trafficDMs(a, b, pc, 'pax') + (e?.paxDM || 0), pm = e?.paxMult || 1;
-  const pax = { high: expDice(pd - 4, trafficDice) * pm, middle: expDice(pd, trafficDice) * pm, basic: expDice(pd, trafficDice) * pm, low: expDice(pd + 1, trafficDice) * pm };
-  const p = Math.min(6, Math.max(1, pc));
-  return { tons, rate: PASSAGE.freight[p - 1] * (nm ? 1 + nm.bonus / 100 : 1), newMarket: !!nm, pax, fares: Object.fromEntries(['high', 'middle', 'basic', 'low'].map(k => [k, PASSAGE[k][p - 1]])) };
-}
+const freightEstimate = TF.freightEstimate;
 
 export function render(root) {
   const ships = store.all('ships');
@@ -147,11 +150,12 @@ export function render(root) {
       <select id="t-sort" aria-label="Sort goods"><option value="profit" ${sortBy === 'profit' ? 'selected' : ''}>Best profit first</option><option value="d66" ${sortBy === 'd66' ? 'selected' : ''}>Table order</option></select></div></div>
     ${o.sogMarket ? `<div class="row wrap small"><label class="check"><input type="checkbox" id="t-all" ${showAll ? 'checked' : ''}> Show all goods (referee view)</label>${held ? `<label class="check"><input type="checkbox" id="t-force" ${forceRoll ? 'checked' : ''}> Force a re-roll this month (referee)</label>` : ''}<span class="muted">Prices hold for a month (Suns of Gold p.18); a world sells at most ${E.supplyCap(here, B.marketMult(here.id)).toLocaleString()} tons of any one good a month (1 per 5,000 people${B.marketMult(here.id) > 1 ? `, market access ×${B.marketMult(here.id)}` : ''}).</span></div>` : ''}
     ${portEffectsHTML(here)}
+    ${noSaleHTML(here, market)}
     ${market ? `<p class="small">Market rolled ${market.t ? esc(stampStr(market.t)) : esc(new Date(market.at).toLocaleString())}${market.extra?.length && !sogOn() ? ` · random extra goods: ${market.extra.map(d => esc(GOODS.find(g => g.d === d)?.name || d)).join(', ')}` : ''}</p>` : ''}
     <div class="goods">${rows.map(r => `
       <div class="good ${r.best && r.best.profit > 0 ? 'up' : 'down'}">
         <div class="good-main">
-          <div class="good-name">${esc(r.g.name)}${r.g.illegal ? ' <span class="tag red">illegal</span>' : ''}${+special === r.g.d && sogOn() ? ' <span class="tag">special order +4 Friction</span>' : ''}</div>
+          <div class="good-name">${esc(r.g.name)} ${legalTag(r.g, here)}${+special === r.g.d && sogOn() ? ' <span class="tag">special order +4 Friction</span>' : ''}</div>
           <div class="small muted">Base ${cr(r.g.price)} · tons ${r.tons != null ? `<b>${r.tons}</b> available` : `${esc(r.g.tons)} (~${Math.round(tonsAvg(r.g.tons))})`}</div>
         </div>
         <div class="good-buy"><div class="small muted">${r.rolled ? 'Price offered' : 'Expected buy'}</div><b>${cr(r.buy)}</b>/t</div>
@@ -170,7 +174,7 @@ export function render(root) {
   ${ship ? `<section class="card">
     <h3>Sell cargo on ${esc(here.name)}</h3>
     ${(ship.cargo?.lots || []).map((l, i) => { const g = GOODS.find(x => x.name === l.good); const exp = g ? expSell(g, codes, here) : null; return `<div class="good">
-      <div class="good-main"><div class="good-name">${esc(l.good)}${l.type === 'ft' ? ` <span class="tag">FT ${esc(l.risk)} risk</span>` : ''}${l.freight ? ' <span class="tag">freight</span>' : ''}</div><div class="small muted">${esc(l.tons)} tons · ${l.freight ? `to ${esc(store.get('systems', l.dest)?.name || l.dest || '?')}, fee ${cr(l.fee || 0)}` : `paid ${cr(l.paid)}/t at ${esc(l.fromName || l.from || '?')}`}</div></div>
+      <div class="good-main"><div class="good-name">${esc(l.good)}${l.type === 'ft' ? ` <span class="tag">FT ${esc(l.risk)} risk</span>` : ''}${l.freight ? ' <span class="tag">freight</span>' : ''}</div><div class="small muted">${esc(l.tons)} tons · ${l.freight ? `to ${esc(store.get('systems', l.dest)?.name || l.dest || '?')}, fee ${cr(l.fee || 0)}${TF.isWaiting(l) ? ` · <b>booked: loads ${esc(stampStr(l.departs))}</b>` : ''}` : `paid ${cr(l.paid)}/t at ${esc(l.fromName || l.from || '?')}`}</div></div>
       <div class="good-buy"><div class="small muted">Expected sale</div><b>${exp != null ? cr(exp) : l.type === 'ft' ? cr(l.origin) + ' × reaction' : '—'}</b>/t</div>
       <div class="good-best">${exp != null ? `<div class="small muted">Expected result</div><b class="${exp - l.paid >= 0 ? 'pos' : 'neg'}">${cr((exp - l.paid) * l.tons)}</b>` : '<span class="small muted">Freight: deliver for the agreed fee</span>'}</div>
       <div class="row tight">${g || l.type === 'ft' ? `<button class="primary" data-sell="${i}">Find buyer</button>` : `<button data-deliver="${i}">Delivered</button>`}</div></div>`; }).join('') || '<p class="muted">The hold is empty.</p>'}
@@ -178,6 +182,14 @@ export function render(root) {
   </section>` : ''}` : ''}`);
 }
 
+// Alert when nothing can be bought here: the Suns of Gold supply cap (SoG p.14) or a market whose tonnage all rolled 0
+function noSaleHTML(here, market) {
+  const o = T(); const u = parseUWP(here.uwp) || {};
+  if (o.sogMarket && E.supplyCap(here, B.marketMult(here.id)) === 0) return `<p class="warn-box"><b>Nothing can be bought here.</b> ${esc(here.name)} has too few people to sell cargo: Suns of Gold allows 1 ton of any good a month for every 5,000 inhabitants (p.14), and about ${E.popCount(here).toLocaleString()} people gives 0 tons. You can still sell cargo and take freight and passengers. The referee can allow a purchase anyway in the Buy dialog.</p>`;
+  const t = Object.values(market?.tons || {});
+  if (t.length && t.every(x => !x)) return `<p class="warn-box"><b>Nothing for sale this time.</b> Every tonnage roll came to 0${u.pop <= 3 ? ` (Population ${u.pop}: DM−3 on tonnage, Core p.243)` : ''}. The referee can allow a purchase anyway in the Buy dialog.</p>`;
+  return '';
+}
 function sogButtons(here, market) {
   const tb = E.tradeTable(here); const has = marketMonth(market) && market.best;
   return `${has ? '' : '<button class="primary" data-act="best">Find this month\'s best deals (1D10 twice)</button>'}
@@ -194,39 +206,42 @@ function coreTrafficHTML(here, dests) {
 }
 
 // ---------- Far Trader traffic (spec 11 §3) ----------
-function ftDests(here) {
-  const o = T(); const ro = { ...routeOpts(o), range: Math.max(range, routeOpts(o).jump) };
-  const list = E.partners(here.id, store.all('systems'), { ...ro, range }).filter(p => p.pc <= range);
-  const routes = o.routes ? routeInfo().routes : [];
-  return list.map(p => { const r = routes.find(x => (x.a === here.id && x.b === p.s.id) || (x.b === here.id && x.a === p.s.id)); return { ...p, cls: r?.cls || null }; });
-}
-function avgFor(here, p) {
-  return { rate: E.coreFreight(p.pc), freight: E.freeShare(p.cls) * E.bandMid(E.volBand('tonsWeek', p.btn + E.longHaul(p.pc))), pax: E.coreFare('high', p.pc), paxVol: E.bandMid(E.volBand('paxWeek', p.pbtn)) };
-}
-function seriesFor(here, p, market) {
-  const key = `${here.id}:${p.s.id}`; const wk = E.weekIndex(now());
-  const st = E.seriesAt(market?.series?.[p.s.id], avgFor(here, p), wk, key);
-  return st;
-}
+const ftDests = here => TF.ftDests(here, range);
+const seriesFor = (here, p, market) => TF.seriesFor(here, p, market);
 function ftTrafficHTML(here, ship, market) {
   const o = T(); const ps = ftDests(here);
-  const cls = o.routes ? routeInfo().classes.get(here.id) || 'none' : null;
-  const front = cls === 'none' ? frontierHTML(here, ship) : '';
+  const front = frontierHTML(here, ship);
+  const fr = p => TF.frontierPair(here.id, p);
+  const frCell = n => `<td colspan="${n}" class="muted small">Frontier link: no scheduled traffic (FT p.37). See the frontier search above.</td>`;
+  const paxBtn = id => ship ? `<button class="ghost" data-bookpax="${esc(id)}">Book passengers…</button>` : '';
   if (o.traffic === 'ftBasic') {
     const day = Math.floor(E.daysOf(now())); const fd = market?.ftDay?.day === day ? market.ftDay : null;
     return `${front}<div class="row wrap"><button data-act="ftDay">${fd ? 'Re-roll' : 'Roll'} today's traffic</button><span class="small muted">Freight 2D × BTN tons, passengers (1D−1) × passenger BTN of each class (FT p.19, interpretation E11 keeps Core rates)</span></div>
-      <div class="scroll"><table><thead><tr><th class="name">Destination</th><th>pc</th><th>BTN</th><th>Pax BTN</th><th>Freight today</th><th>Core Cr/t</th><th>Pax H / M / B+L today</th><th>FT reference Cr/t</th></tr></thead><tbody>
-      ${ps.map(p => { const d = fd?.dest?.[p.s.id]; return `<tr><td class="name">${esc(p.s.name)}</td><td>${p.pc}</td><td>${p.btn.toFixed(1)}</td><td>${p.pbtn.toFixed(1)}</td><td>${d ? d.tons + ' t' : '–'}</td><td>${cr(E.coreFreight(p.pc))}</td><td>${d ? d.pax.join(' / ') : '–'}</td><td class="muted">${cr(R.FT_FREIGHT_RATE.at(-1)[p.pc >= 2 ? 2 : 1] * p.pc)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">No partners in range.</td></tr>'}
-      </tbody></table></div>`;
+      <div class="scroll"><table><thead><tr><th class="name">Destination</th><th>pc</th><th>BTN</th><th>Pax BTN</th><th>Freight today</th><th>Core Cr/t</th><th>Pax H / M / B+L today</th><th>FT reference Cr/t</th><th></th></tr></thead><tbody>
+      ${ps.map(p => { const d = fd?.dest?.[p.s.id]; const head = `<tr><td class="name">${esc(p.s.name)}</td><td>${p.pc}</td><td>${p.btn.toFixed(1)}</td><td>${p.pbtn.toFixed(1)}</td>`; return fr(p) ? `${head}${frCell(5)}</tr>` : `${head}<td>${d ? d.tons + ' t' : '–'}</td><td>${cr(E.coreFreight(p.pc))}</td><td>${d ? d.pax.join(' / ') : '–'}</td><td class="muted">${cr(R.FT_FREIGHT_RATE.at(-1)[p.pc >= 2 ? 2 : 1] * p.pc)}</td><td>${paxBtn(p.s.id)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No partners in range.</td></tr>'}
+      </tbody></table></div>${columnsHelp()}`;
   }
   const mult = E.freightRateMult(leadWeeks, 1, express);
   return `${front}<div class="row wrap small"><label class="inline">Booked ahead <select id="t-lead">${[0, 2, 4, 8, 12, 16].map(w => `<option value="${w}" ${w === leadWeeks ? 'selected' : ''}>${w ? w + ' weeks' : 'under a week (tramp)'}</option>`).join('')}</select></label><label class="check"><input type="checkbox" id="t-express" ${express ? 'checked' : ''}> Express</label>
-      <span class="muted">Rates and volumes drift each campaign week (FT p.24, p.36); booking ahead is cheaper, express dearer (FT p.22 as ratios of the Core rate, interpretation E11). Week ${E.weekIndex(now())}.</span></div>
+      <span class="muted">Applies to contracts you take. Rates and volumes drift each campaign week (FT p.24, p.36). Week ${E.weekIndex(now())}.</span></div>
     <div class="scroll"><table><thead><tr><th class="name">Destination</th><th>pc</th><th>BTN</th><th>Route</th><th>Freight Cr/t</th><th>Tons this week</th><th>High fare</th><th>Passengers this week</th><th></th></tr></thead><tbody>
-    ${ps.map(p => { const st = seriesFor(here, p, market); const ratePc = st.rate * E.freightRateMult(leadWeeks, p.pc, express) * (shipJ3(p) ? E.j3Premium(p.pc) : 1); return `<tr><td class="name">${esc(p.s.name)}</td><td>${p.pc}</td><td>${p.btn.toFixed(1)}</td><td>${p.cls ? R.FT_ROUTE.find(r => r.key === p.cls).name : 'off-route'}</td><td>${cr(ratePc)}${shipJ3(p) ? ' <span class="tag" title="Jump-3 premium (FT p.23)">J3</span>' : ''}</td><td>${Math.round(st.freight)}</td><td>${cr(st.pax)}</td><td>${Math.round(st.paxVol)}</td><td><button class="ghost" data-contracts="${esc(p.s.id)}">Contracts</button><button class="ghost" data-forecast="${esc(p.s.id)}">Forecast</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No partners in range.</td></tr>'}
+    ${ps.map(p => { const head = `<tr><td class="name">${esc(p.s.name)}</td><td>${p.pc}</td><td>${p.btn.toFixed(1)}</td><td>${p.cls ? R.FT_ROUTE.find(r => r.key === p.cls).name : 'off-route'}</td>`;
+      if (fr(p)) return `${head}<td>${cr(E.coreFreight(p.pc))}</td>${frCell(3)}<td></td></tr>`;
+      const st = seriesFor(here, p, market); const ratePc = st.rate * E.freightRateMult(leadWeeks, p.pc, express) * (shipJ3(p) ? E.j3Premium(p.pc) : 1); return `${head}<td>${cr(ratePc)}${shipJ3(p) ? ' <span class="tag" title="Jump-3 premium (FT p.23)">J3</span>' : ''}</td><td>${Math.round(st.freight)}</td><td>${cr(st.pax)}</td><td>${Math.round(st.paxVol)}</td><td><button class="ghost" data-contracts="${esc(p.s.id)}">Contracts</button>${paxBtn(p.s.id)}<button class="ghost" data-forecast="${esc(p.s.id)}">Forecast</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No partners in range.</td></tr>'}
     </tbody></table></div>${forecastsHTML(market)}
-    <p class="small muted">Free traders get ${Math.round(E.freeShare('feeder') * 100)}% of Feeder and Minor route freight, almost none on Main routes, all of it off-route (FT p.24, interpretation E9). Middle, basic and low fares move with the high fare. ×${mult.toFixed(2)} for the booking chosen at 1 parsec.</p>`;
+    <p class="small muted">Free traders get ${Math.round(E.freeShare('feeder') * 100)}% of Feeder and Minor route freight, almost none on Main routes, all of it off-route (FT p.24, interpretation E9). Middle, basic and low fares move with the high fare. ×${mult.toFixed(2)} for the booking chosen at 1 parsec.</p>${columnsHelp(true)}`;
 }
+const columnsHelp = (adv = false) => `<details class="small"><summary>What the columns and buttons mean</summary><ul>
+  <li><b>pc</b>: parsecs from here. Freight rates and fares rise with distance.</li>
+  <li><b>BTN</b>: Bilateral Trade Number (FT p.17), how much trade flows between the two worlds. Each point is about ten times more. A link with BTN 6.5 or less to or from a frontier world (one on no route) has no scheduled traffic.</li>
+  ${adv ? `<li><b>Route</b>: Main, Feeder or Minor trade route, or off-route. Big lines carry almost all Main-route freight; off-route freight is all yours.</li>
+  <li><b>Freight Cr/t</b>: what a shipper pays per ton delivered. <b>Tons this week</b>: freight waiting for that world.</li>
+  <li><b>High fare</b>: what one High passenger pays. Middle, Basic and Low move with it. <b>Passengers this week</b>: how many want to go.</li>
+  <li><b>Contracts</b>: this week's freight lots; <b>Take</b> loads one. You're paid on delivery (Sell cargo, Delivered).</li>
+  <li><b>Book passengers</b>: the same booking as on the Ship tab, capped at the passengers on offer here.</li>
+  <li><b>Forecast</b>: your negotiator's hidden Broker or Streetwise (INT) roll predicting next week's freight rate. A failed roll gives a wrong range. The truth shows next week.</li>
+  <li><b>Booked ahead</b>: a contract booked weeks ahead pays less a ton (to 62% at 16 weeks) and loads on its departure date. Leaving before then breaks it. <b>Express</b> pays about 1.7×.</li>` : `<li><b>Pax BTN</b>: the same for passengers. <b>Roll today's traffic</b> sets today's freight and passengers.</li>`}
+</ul></details>`;
 const shipJ3 = p => { const sh = store.get('ships', currentShipId()); return (+sh?.jump || 0) >= 3 && p.pc >= 3 && p.cls !== 'main'; };
 function forecastsHTML(market) {
   const fs = market?.forecasts || []; if (!fs.length) return '';
@@ -234,8 +249,21 @@ function forecastsHTML(market) {
   return `<div class="small"><b>Forecasts</b>: ${fs.map(f => `${esc(store.get('systems', f.dest)?.name || f.dest)} week ${f.week}: ${cr(f.low)}${f.high !== f.low ? '-' + cr(f.high) : ''}${wk >= f.week ? ` <span class="muted">(revealed: rolled ${f.total}, Effect ${sgn(f.effect)}; actual ${cr(f.actual)})</span>` : ''}`).join(' · ')}</div>`;
 }
 function frontierHTML(here, ship) {
-  const adv = ship ? Math.min(R.ADVERT_FRONTIER_CAP, E.advertDM(ship.adverts, here.id, now(), R.ADVERT_FRONTIER_CAP)) : 0;
-  return `<p class="small"><b>Frontier world</b> (no routes): no scheduled traffic. <button data-act="frontier">Look for freight and passengers</button> rolls 1D under WTN ${E.wtn(parseUWP(here.uwp)).wtn.toFixed(1)}${adv ? ` (+${adv} advance notice)` : ''} until a roll fails; each success finds a lot or a passenger, bound for the nearest world with routes (FT p.37).</p>`;
+  const links = TF.frontierLinks(here); if (!links.length) return '';
+  const atHere = ship?.location?.hex === here.id;
+  return links.map(l => {
+    const adv = !l.inbound && ship ? Math.min(R.ADVERT_FRONTIER_CAP, E.advertDM(ship.adverts, here.id, now(), R.ADVERT_FRONTIER_CAP)) : 0;
+    const w = E.wtn(parseUWP(l.wtnOf.uwp)).wtn; const f = TF.frontierFind(here.id, l.dest.id); const rate = E.coreFreight(l.pc);
+    const intro = l.inbound
+      ? `<b>Waiting for ${esc(l.dest.name)}</b>, a frontier world (no routes) whose nearest world with routes is here: freight and passengers for it are found by rolling 1D under its WTN ${w.toFixed(1)} (FT p.37).`
+      : `<b>Frontier world</b> (no routes): links of BTN 6.5 or less have no scheduled traffic. Roll 1D under WTN ${w.toFixed(1)}${adv ? ` +${adv} advance notice` : ''} until a roll fails: each success is a freight lot (freight) or 1D passengers (passengers). All of it is bound for <b>${esc(l.dest.name)}</b> (${l.pc} pc), ${l.routed ? 'the nearest world with routes (FT p.37)' : 'the nearest world, as no world nearby has routes (interpretation E38)'}.`;
+    const finds = f ? `<div class="small">Found this week (rolls ${f.fRolls.join(', ')} for freight, ${f.pRolls.join(', ')} for passengers; target under ${(+f.target).toFixed(1)}):
+        <table class="small"><tbody>${f.lots.map((x, i) => `<tr><td>Freight lot ${x.tons} t</td><td>${cr(x.tons * rate)} on delivery (${cr(rate)}/t, Core rate)</td><td>${(f.taken || []).includes(i) ? 'taken' : ship && atHere ? `<button data-frtake="${esc(l.dest.id)}:${i}">Take</button>` : ''}</td></tr>`).join('') || '<tr><td>No freight.</td></tr>'}
+        <tr><td>Passengers: ${f.pax}${f.paxDice?.length ? ` (1D each: ${f.paxDice.join(', ')})` : ''}</td><td>${f.pax ? 'any class, booked at Core fares' : ''}</td><td>${f.pax && ship && atHere ? `<button data-bookpax="${esc(l.dest.id)}">Book passengers…</button>` : ''}</td></tr></tbody></table>
+        <button class="ghost" data-frlook="${esc(l.dest.id)}" data-frforce="1">Search again (referee)</button></div>`
+      : `<button data-frlook="${esc(l.dest.id)}">Look for freight and passengers</button> <span class="small muted">Once a week (interpretation E39).</span>`;
+    return `<div class="frontier card-inset"><p class="small">${intro}</p>${finds}${ship && !atHere ? `<p class="small muted">${esc(ship.name)} isn't here, so nothing can be taken on.</p>` : ''}</div>`;
+  }).join('');
 }
 function advertLine(ship, here) {
   const dm = E.advertDM(ship.adverts, here.id, now()) + badNameDM(here);
@@ -269,8 +297,8 @@ function destDetail(d) {
   modal(`${g.name}: where to sell`, `
     <p>Buying on ${esc(here.name)} at ${market?.prices?.[d] ? 'the rolled price' : 'an expected'} <b>${cr(buy)}</b> per ton (purchase DM ${sgn(buyMod(g, codes, here, market))}).</p>
     <p class="small muted">Purchase DMs: ${Object.entries(g.buy).map(([k, v]) => `${k} ${sgn(v)}`).join(', ')} · Sale DMs: ${Object.entries(g.sell).map(([k, v]) => `${k} ${sgn(v)}`).join(', ')}${R.GOOD_TYPES[g.d] ? ` · Suns of Gold types: ${R.GOOD_TYPES[g.d].join(', ')}` : ''}</p>
-    <div class="scroll"><table><thead><tr><th class="name">World</th><th>pc</th><th>Codes</th><th>Sale DM</th><th>Expected sale</th><th>Profit / ton</th></tr></thead><tbody>
-    ${dests.map(x => `<tr><td class="name">${esc(x.s.name)}</td><td>${x.pc}</td><td>${esc(x.c.join(' '))}</td><td>${sgn(x.mod)}</td><td>${cr(x.sell)}</td><td class="${x.sell - buy >= 0 ? 'pos' : 'neg'}">${cr(x.sell - buy)}</td></tr>`).join('') || '<tr><td colspan="6">No worlds in range.</td></tr>'}
+    <div class="scroll"><table><thead><tr><th class="name">World</th><th>pc</th><th>Codes</th><th>Legality</th><th>Sale DM</th><th>Expected sale</th><th>Profit / ton</th></tr></thead><tbody>
+    ${dests.map(x => `<tr><td class="name">${esc(x.s.name)}</td><td>${x.pc}</td><td>${esc(x.c.join(' '))}</td><td>${legalTag(g, x.s)}</td><td>${sgn(x.mod)}</td><td>${cr(x.sell)}</td><td class="${x.sell - buy >= 0 ? 'pos' : 'neg'}">${cr(x.sell - buy)}</td></tr>`).join('') || '<tr><td colspan="7">No worlds in range.</td></tr>'}
     </tbody></table></div>`, { wide: true });
 }
 
@@ -328,7 +356,8 @@ export function bind(root, rerender) {
     if (act === 'best' && here) { const m = mk(here); const r = [d10(), d10()]; m.best = r.map(x => x - 1); logRoll({ label: `${here.name}: best deals this month, 1D10 twice: ${r.join(', ')} (${r.map(x => goodName(E.tradeTable(here)[x - 1])).join(', ')})`, total: r[0] }); store.put('markets', m, 0); rollMarket(here); rerender(); }
     if (act === 'reroll' && here) { const m = mk(here); const r = [d10(), d10()]; m.best = r.map(x => x - 1); m.rerollF = (+m.rerollF || 0) + 1; logRoll({ label: `${here.name}: reroll best deals (+1 Friction on the next deal, now +${m.rerollF})`, total: r[0] }); store.put('markets', m, 0); forceRoll = true; rollMarket(here); rerender(); }
     if (act === 'ftDay' && here) ftDayRoll(here, rerender);
-    if (act === 'frontier' && here) frontierRoll(here, ship, rerender);
+    if (b.dataset.frlook && here) frontierRoll(here, ship, b.dataset.frlook, !!b.dataset.frforce, rerender);
+    if (b.dataset.frtake && here && ship) { const [d, i] = b.dataset.frtake.split(':'); frontierTake(here, ship, d, +i, rerender); }
     if (act === 'ftLook' && here) ftLook(here, rerender);
     if (act === 'whSell' && here) warehouseSell(here, ship, rerender);
     if (b.dataset.contracts && here) contractsDialog(here, ship, b.dataset.contracts, rerender);
@@ -407,6 +436,7 @@ function buyDialog(g, here, ship, rerender) {
   const big = portEff(here)?.bigLotBuyDM || 0;
   let pct = market?.prices?.[g.d] || null;
   const m = modal(`Buy ${g.name}`, `
+    <p>${legalTag(g, here)} ${legality(g, here).banned ? '<span class="small neg">Getting caught means fines or prison (Core p.255).</span>' : ''}</p>
     <p>Purchase roll: 3D <span id="b-mod"></span> on the Purchase column (Core p.243). ${avail != null ? `<b>${avail}</b> tons available.` : 'Tonnage not rolled yet.'} ${rf ? 'Goes to the warehouse.' : `${free} tons free in the hold.`}${big ? ` Trade nexus: DM${big} on the purchase roll for lots over 100 tons; set Tons before rolling.` : ''}</p>
     ${dealFrictionHTML(here, '')}
     <div id="b-price">${pct ? `<p>Price offered: <b>${pct}%</b> = ${cr(g.price * pct / 100)}/t</p>` : `<button class="primary" id="b-roll">Roll purchase price</button>`}</div>
@@ -414,6 +444,7 @@ function buyDialog(g, here, ship, rerender) {
     <label>Price per ton (Cr)<input id="b-ppt" type="number" inputmode="numeric" value="${pct ? Math.round(g.price * pct / 100) : ''}"></label></div>
     ${portOpsHTML('buy', g, 0, here, ship)}
     <div id="b-trouble"></div>
+    ${avail != null ? `<label class="check"><input type="checkbox" id="b-over"> Referee: allow more than the supplier has (${avail} t)</label>` : ''}
     <p id="b-total"></p>
     <div class="row end">${o.trouble ? '<button id="b-agree">Agree, then check for trouble</button>' : ''}<button class="primary" id="b-ok" ${o.trouble ? 'hidden' : ''}>Buy and load</button></div>`, { onClose: () => { if (trouble && !done) { toast('The deal went ahead: trouble was already rolled'); finish(true); } } });
   let done = false;
@@ -437,7 +468,7 @@ function buyDialog(g, here, ship, rerender) {
     const [t0, p, f] = total(); let t = t0;
     if (!t || !p) { if (!forced) toast('Enter tons and a price'); return; }
     if (!rf && t > free) { toast(`Only ${free} tons free in the hold`); return; }
-    if (avail != null && t > avail) { toast(`The supplier only has ${avail} tons`); return; }
+    if (avail != null && t > avail && !$('#b-over', m.el)?.checked) { toast(`The supplier only has ${avail} tons (tick the referee box to allow more)`); return; }
     const cost = t * p + f + po.fees;
     if (!cargoMoney(ship, here, -cost, `Bought ${t}t ${g.name} on ${here.name}`)) { toast(currencyOf(here) ? `Not enough ${currencyOf(here).name}: change money on the Ship tab first` : `Not enough ship funds (${cr(ship.finance?.funds)}). Update funds on the Ship tab.`); return; }
     if (trouble?.kind === 'loss') t = Math.max(0, Math.round(t * (1 - Math.min(100, trouble.v * 10) / 100)));
@@ -533,13 +564,27 @@ function ftDayRoll(here, rerender) {
   m.ftDay = { day, dest }; store.put('markets', m, 0);
   logRoll({ label: `${here.name}: today's traffic (FT p.19)`, total: Object.values(dest).reduce((t, x) => t + x.tons, 0) }); rerender();
 }
-function frontierRoll(here, ship, rerender) {
-  const w = E.wtn(parseUWP(here.uwp)).wtn; const adv = ship ? E.advertDM(ship.adverts, here.id, now(), R.ADVERT_FRONTIER_CAP) : 0;
-  const run = () => { let n = 0, r; const rolls = []; do { r = d6(); rolls.push(r); if (r < w + adv) n++; } while (r < w + adv && n < 30); return { n, rolls }; };
-  const f = run(), p = run(); const lots = Array.from({ length: f.n }, () => Math.max(1, sum(nd(4)) - 4));
-  const routed = routeInfo().classes; const near = store.all('systems').filter(s => s.id !== here.id && routed.has(s.id)).sort((a, b) => hexDist(a.id, here.id) - hexDist(b.id, here.id))[0];
-  logRoll({ label: `${here.name}: frontier freight 1D < ${w + adv}: ${f.rolls.join(', ')} → ${f.n} lots; passengers ${p.rolls.join(', ')} → ${p.n}`, total: f.n });
-  modal(`${here.name}: frontier traffic`, `<p>Freight: ${f.n ? lots.map(t => t + ' t').join(', ') : 'none'} (rolls ${f.rolls.join(', ')}). Passengers: ${p.n} (rolls ${p.rolls.join(', ')}).</p><p>All bound for ${near ? `${esc(near.name)} (${hexDist(near.id, here.id)} pc), the nearest world with routes` : 'the nearest world with routes'} (FT p.37). Freight pays the Core rate.</p>`);
+async function frontierRoll(here, ship, destHex, force, rerender) {
+  const l = TF.frontierLinks(here).find(x => x.dest.id === destHex); if (!l) return;
+  if (TF.frontierFind(here.id, destHex) && !force) { toast('Already searched this week'); return; }
+  if (force && !(await confirmBox(`Search again for freight and passengers bound for ${l.dest.name}? This replaces this week's finds (referee decision).`, 'Search again'))) return;
+  const adv = !l.inbound && ship ? Math.min(R.ADVERT_FRONTIER_CAP, E.advertDM(ship.adverts, here.id, now(), R.ADVERT_FRONTIER_CAP)) : 0;
+  const res = TF.rollFrontier(l.wtnOf, adv);
+  TF.saveFrontier(here.id, destHex, res);
+  logRoll({ label: `${here.name}: frontier traffic for ${l.dest.name}, 1D < ${res.target.toFixed(1)}: freight ${res.fRolls.join(', ')} → ${res.lots.length} lot${res.lots.length === 1 ? '' : 's'}; passengers ${res.pRolls.join(', ')} → ${res.pax} (FT p.37)`, total: res.lots.length });
+  LG.chronicle('freight', `Frontier search on ${here.name} for ${l.dest.name}: ${res.lots.length ? res.lots.map(x => x.tons + ' t').join(', ') + ' of freight' : 'no freight'}, ${res.pax} passenger${res.pax === 1 ? '' : 's'}.`, { shipId: ship?.id || null, hex: here.id, data: { dest: destHex, lots: res.lots.map(x => x.tons), pax: res.pax } });
+  rerender(); toast(`${res.lots.length} freight lot${res.lots.length === 1 ? '' : 's'} and ${res.pax} passenger${res.pax === 1 ? '' : 's'} found`);
+}
+function frontierTake(here, ship, destHex, i, rerender) {
+  const l = TF.frontierLinks(here).find(x => x.dest.id === destHex); const f = TF.frontierFind(here.id, destHex); const lot = f?.lots?.[i];
+  if (!l || !lot || (f.taken || []).includes(i)) return;
+  const free = Math.max(0, (+ship.cargo?.cap || 0) - cargoUsed(ship)); if (lot.tons > free) { toast(`Only ${free} tons free`); return; }
+  const fee = Math.round(lot.tons * E.coreFreight(l.pc));
+  ship.cargo = ship.cargo || { cap: 0, lots: [] };
+  ship.cargo.lots.push({ good: `Freight for ${l.dest.name}`, tons: lot.tons, paid: 0, freight: true, dest: destHex, fee, from: here.id, fromName: here.name, at: Date.now(), frontier: true, ...(T().portOps ? { terms: 'CIF', packing: 'container' } : {}) });
+  TF.takeFrontierLot(here.id, destHex, i); store.put('ships', ship, 0);
+  LG.chronicle('freight', `Loaded ${lot.tons} t of frontier freight for ${l.dest.name}, ${cr(fee)} on delivery.`, { shipId: ship.id, hex: here.id, data: { tons: lot.tons, dest: destHex, pay: fee } });
+  rerender(); toast(`${lot.tons} t loaded for ${l.dest.name}`);
 }
 function contractsDialog(here, ship, destHex, rerender) {
   const p = ftDests(here).find(x => x.s.id === destHex); if (!p) return;
@@ -548,13 +593,14 @@ function contractsDialog(here, ship, destHex, rerender) {
   const lots = E.weeklyLots(st.freight, `lots:${here.id}:${destHex}:${wk}`);
   const taken = market.taken?.[`${destHex}:${wk}`] || [];
   const rate = st.rate * E.freightRateMult(leadWeeks, p.pc, express) * (shipJ3(p) ? E.j3Premium(p.pc) : 1);
-  const m = modal(`Freight to ${p.s.name} this week`, `<p>${lots.length} lots, ${Math.round(st.freight)} tons, at ${cr(rate)} a ton (${leadWeeks ? `booked ${leadWeeks} weeks ahead` : 'tramp'}${express ? ', express' : ''}). Lots are 4D−4 tons (FT p.25).</p>
+  const m = modal(`Freight to ${p.s.name} this week`, `<p>${lots.length} lots, ${Math.round(st.freight)} tons, at ${cr(rate)} a ton (${leadWeeks ? `booked ${leadWeeks} weeks ahead` : 'tramp'}${express ? ', express' : ''}). Lots are 4D−4 tons (FT p.25).${leadWeeks ? ` Booked ${leadWeeks} weeks ahead: a lot you take is held for ${esc(ship?.name || 'the ship')} and loads on ${stampStr(addHours(now(), leadWeeks * 168))}. The space is kept free for it, and leaving this port before then breaks the contract.` : ''}</p>
     <table class="small"><tbody>${lots.slice(0, 40).map((l, i) => `<tr><td>${l.tons} t</td><td>${l.special ? `<span class="tag warn">${esc(R.SPECIAL_HANDLING.find(x => x[0] === l.special)[1])}: DM${R.SPECIAL_HANDLING.find(x => x[0] === l.special)[2]} on handling checks (house)</span>` : ''}</td><td>${cr(l.tons * rate)}</td><td>${taken.includes(i) ? 'taken' : ship ? `<button data-take="${i}">Take</button>` : ''}</td></tr>`).join('') || '<tr><td>No freight this week.</td></tr>'}</tbody></table>${lots.length > 40 ? `<p class="small muted">…and ${lots.length - 40} more lots (${lots.slice(40).reduce((t, l) => t + l.tons, 0)} tons). Volume swings widely week to week (FT p.35).</p>` : ''}`);
   m.el.addEventListener('click', e => {
     const i = e.target.dataset.take; if (i == null) return; const l = lots[+i];
     const free = Math.max(0, (+ship.cargo?.cap || 0) - cargoUsed(ship)); if (l.tons > free) { toast(`Only ${free} tons free`); return; }
-    LG.chronicle('freight', `Loaded ${l.tons} t of freight for ${p.s.name}, ${cr(Math.round(l.tons * rate))} on delivery.`, { shipId: ship.id, hex: here.id, data: { tons: l.tons, dest: destHex, pay: Math.round(l.tons * rate) } });
-    ship.cargo.lots.push({ good: `Freight for ${p.s.name}`, tons: l.tons, paid: 0, freight: true, dest: destHex, fee: Math.round(l.tons * rate), special: l.special || undefined, from: here.id, fromName: here.name, at: Date.now(), ...(leadWeeks ? { departs: addHours(now(), leadWeeks * 168) } : {}), ...(T().portOps ? { terms: 'CIF', packing: 'container' } : {}) });
+    const due = leadWeeks ? addHours(now(), leadWeeks * 168) : null;
+    LG.chronicle('freight', due ? `Booked ${l.tons} t of freight for ${p.s.name} ${leadWeeks} weeks ahead: it loads on ${stampStr(due)}, ${cr(Math.round(l.tons * rate))} on delivery. Leaving before then breaks the contract.` : `Loaded ${l.tons} t of freight for ${p.s.name}, ${cr(Math.round(l.tons * rate))} on delivery.`, { shipId: ship.id, hex: here.id, data: { tons: l.tons, dest: destHex, pay: Math.round(l.tons * rate) } });
+    ship.cargo.lots.push({ good: `Freight for ${p.s.name}`, tons: l.tons, paid: 0, freight: true, dest: destHex, fee: Math.round(l.tons * rate), special: l.special || undefined, from: here.id, fromName: here.name, at: Date.now(), ...(due ? { departs: due } : {}), ...(T().portOps ? { terms: 'CIF', packing: 'container' } : {}) });
     const mk2 = mk(here); mk2.taken = { ...(mk2.taken || {}), [`${destHex}:${wk}`]: [...taken, +i] }; taken.push(+i); store.put('markets', mk2, 0); store.put('ships', ship, 0);
     e.target.replaceWith('taken'); rerender();
   });
@@ -564,7 +610,7 @@ function forecast(here, destHex, rerender) {
   const ch = brokerChar && store.get('chars', brokerChar); if (!ch) { toast('Choose a negotiator to make the forecast'); return; }
   const main = T().routes && routeInfo().classes.get(here.id) === 'main';
   const sk = main ? 'Broker' : 'Streetwise', tgt = main ? 8 : 10; // interpretation E13
-  const market = mk(here); const st = seriesFor(here, p, market); const avg = avgFor(here, p); const wk = E.weekIndex(now());
+  const market = mk(here); const st = seriesFor(here, p, market); const avg = TF.avgFor(p); const wk = E.weekIndex(now());
   const next = E.seriesAt(st, avg, wk + 1, `${here.id}:${destHex}`);
   const dm = skillLevel(ch, sk).level + charDM(+ch.chars?.INT || 0);
   const d = nd(2); const total = sum(d) + dm; const effect = total - tgt; // rolled out of sight (FT p.31)

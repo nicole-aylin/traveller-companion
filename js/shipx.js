@@ -12,6 +12,7 @@ import { stampStr, addHours } from './travel.js';
 import * as D from './damage.js';
 import * as SD from './shipdesign.js';
 import * as LG from './log.js';
+import * as TF from './traffic.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
@@ -107,6 +108,8 @@ export async function jumpDialog(ship, { from = null } = {}) {
   const o = opts();
   const noJump = D.refusal(ship, 'jump'); if (noJump) { toast(noJump); return; }
   if (ship.jdrive && ship.jdrive.state && ship.jdrive.state !== 'ok') { if (!(await confirmBox(`The jump drive state is "${ship.jdrive.state}"${ship.jdrive.note ? ': ' + ship.jdrive.note : ''}. Jump anyway?`, 'Jump anyway'))) return; }
+  const due = TF.brokenByLeaving(ship);
+  if (due.length && !(await confirmBox(`${TF.dueText(due)} Jumping now breaks ${due.length > 1 ? 'them' : 'it'}. Jump anyway?`, 'Jump anyway'))) return;
   const here = ship.location?.hex;
   const J = +ship.jump || 1;
   const dests = store.all('systems').filter(s => here && s.id !== here && hexDist(s.id, here) <= J).sort((a, b) => hexDist(a.id, here) - hexDist(b.id, here));
@@ -215,6 +218,7 @@ export async function jumpDialog(ship, { from = null } = {}) {
     if (id === 'jq-cancel') m.close();
     if (id === 'jq-apply') {
       const r = st.res; const start = now();
+      TF.breakContracts(ship, LG.chronicle);
       const fuel = T.jumpFuel(+ship.tons || 0, r.dist);
       ship.fuel.cur = Math.max(0, (+ship.fuel.cur || 0) - fuel);
       transponderLog(ship, here, 'out');

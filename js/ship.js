@@ -22,6 +22,8 @@ import * as M from './manifest.js';
 import * as MU from './manifest-ui.js';
 import * as LS from './lifesupport.js';
 import * as LSU from './lifesupport-ui.js';
+import * as TF from './traffic.js';
+import { stampStr } from './travel.js';
 import * as KU from './locker-ui.js';
 
 let wind = 'none';
@@ -160,7 +162,7 @@ function sheet(s) {
       <table class="stack"><thead><tr><th>Goods</th><th>Tons</th><th>Paid / ton</th><th>Bought at</th><th></th></tr></thead><tbody>
       ${(s.cargo?.lots || []).map((l, i) => `<tr><td><input id="s-l${i}-good" data-k="cargo.lots.${i}.good" value="${esc(l.good)}" aria-label="Goods"></td>
         <td><input id="s-l${i}-tons" data-k="cargo.lots.${i}.tons" type="number" class="short" value="${esc(l.tons)}" aria-label="Tons"></td>
-        <td>${cr(l.paid)}</td><td>${esc(l.fromName || l.from || '')}</td>
+        <td>${cr(l.paid)}</td><td>${esc(l.fromName || l.from || '')}${TF.isWaiting(l) ? ` <span class="tag warn" title="Booked ahead: the space is held, and leaving ${esc(l.fromName || 'that port')} before then breaks the contract">loads ${esc(stampStr(l.departs))}</span>` : ''}</td>
         <td><button class="icon" data-del="cargo.lots.${i}" aria-label="Remove lot">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Hold is empty. Buy speculative cargo in Trade, or add freight here.</td></tr>'}
       </tbody></table>
       <button data-act="addlot">Add cargo lot</button>

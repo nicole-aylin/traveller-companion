@@ -121,7 +121,7 @@ const CLS_ORDER = ['high', 'middle', 'basic', 'low'];
 export const classLine = counts => CLS_ORDER.filter(k => counts[k]).map(k => `${counts[k]} ${CLASSES[k].name}`).join(', ');
 // counts { high, middle, basic, low }, fares per class, names(cls, i) -> name, basicInCargo.
 // One ledger line for the fares (P3) and one `pax` log entry.
-export function book(s, { dest = '', destName = '', counts = {}, fares = {}, names = null, basicInCargo = false, addLedger = null } = {}) {
+export function book(s, { dest = '', destName = '', counts = {}, fares = {}, names = null, basicInCargo = false, addLedger = null, note = '' } = {}) {
   const group = 'bk' + Math.random().toString(36).slice(2, 8); const rows = []; let total = 0;
   for (const cls of CLS_ORDER) for (let i = 0; i < (+counts[cls] || 0); i++) {
     const f = Math.round(+fares[cls] || 0); total += f;
@@ -132,7 +132,7 @@ export function book(s, { dest = '', destName = '', counts = {}, fares = {}, nam
   const where = destName || dest || 'no destination';
   const line = classLine(counts);
   if (addLedger && total) addLedger(s, `Fares to ${where}: ${line}`, total, { logged: true });
-  chronicle('pax', `Took on ${rows.length} passenger${rows.length > 1 ? 's' : ''} for ${where}: ${line}. Fares Cr${total.toLocaleString()}.`,
+  chronicle('pax', `Took on ${rows.length} passenger${rows.length > 1 ? 's' : ''} for ${where}: ${line}. Fares Cr${total.toLocaleString()}.${note ? ` (${note})` : ''}`,
     { shipId: s.id, hex: s.location?.hex || null, data: { ...Object.fromEntries(CLS_ORDER.map(k => [k, +counts[k] || 0])), dest, fares: total, ids: rows.map(r => r.id) } });
   return { rows, total, group };
 }

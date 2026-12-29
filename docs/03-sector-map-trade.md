@@ -694,7 +694,7 @@ A new system field `relation` records how the world's government treats the Impe
 
 ## Trade economics: Far Trader and Suns of Gold
 
-**Status: built 2026-12-29** (spec 11, now an index stub at [11-trade-economics.md](11-trade-economics.md)). Code: `js/econ-rules.js` (tables), `js/econ.js` (pure rules), `js/tradeopts.js` (options and presets), `js/routes.js` (route cache), `js/econ-ui.js` (system panel and map layer), `js/trade.js` (Trade view), `js/biz.js` (Business card on the Ship screen). Options and stored fields: [01 Trade economics rule options](01-architecture.md#trade-economics-rule-options). Tests: `test/econ.html` ([08](08-testing.md#test-pages)). Interpretations E1-E36 are at the end of this document.
+**Status: built 2026-12-29** (spec 11, now an index stub at [11-trade-economics.md](11-trade-economics.md)). Code: `js/econ-rules.js` (tables), `js/econ.js` (pure rules), `js/tradeopts.js` (options and presets), `js/routes.js` (route cache), `js/econ-ui.js` (system panel and map layer), `js/trade.js` (Trade view), `js/traffic.js` (freight and passenger traffic shared with the passenger booking), `js/biz.js` (Business card on the Ship screen). Options and stored fields: [01 Trade economics rule options](01-architecture.md#trade-economics-rule-options). Tests: `test/econ.html` ([08](08-testing.md#test-pages)). Interpretations E1-E36 are at the end of this document.
 
 - ***GURPS Traveller: Far Trader*** (FT) supplies the **economy**. Each world gets a World Trade Number (WTN) and a Gross World Product. Each pair of worlds gets a Bilateral Trade Number (BTN), and from it a trade volume in credits and tons. Those figures give **trade routes** you can draw on the map, and **freight and passenger traffic**, with rates and volumes that drift week by week. Its later chapters add **banking and loans**, **exchange rates by TL**, and the costs of **port operations** (loading time, handling fees, terms of shipping, advertising).
 - ***Stars Without Number: Suns of Gold*** (SoG) supplies the **friction of doing business**: a per-world Friction score (taxes, bribes, middlemen), a trouble check on every deal, a short "best deals this month" trade table, a monthly supply cap, and the long game of headquarters, factors and holdings.
@@ -955,9 +955,10 @@ The FT rate tables become **multipliers on the Core rates**, so Mongoose ship ec
 
 #### 3.3 Frontier worlds (FT p.37)
 
-A world with no routes (§1.6) has no scheduled traffic.
+A world with no routes (§1.6) has no scheduled traffic on its links of BTN 6.5 or less. Links above 6.5 are handled normally.
 
-- To find freight or passengers there, roll 1D under its WTN. Repeat until a roll fails; each success finds one lot or one passenger.
+- To find freight or passengers there, roll 1D under its WTN. Repeat until a roll fails; each freight success finds one lot, each passenger success 1D passengers.
+- *Built 2026-12-29:* the finds are saved for the week and can be taken (freight) or booked (passengers); see E37-E39. The nearest routed world can make the same roll for freight and passengers bound for the frontier world.
 - Each week of advance notice gives +1 to these rolls, up to +2.
 - Their destination is always the nearest world with routes.
 
@@ -1418,6 +1419,12 @@ E33. **Special handling** on a weekly freight lot comes up on 12 on 2D, with DM�
 E34. **Promotion** adds up trade as Cr a year at the middle of each BTN's band, per first neighbour on the path, against a BTN 8 route's worth; only worlds on no route qualify (§2.4, added 2026-12-29).
 E35. **Jump-3** is used for a pair with BTN 9 or more on the fewest-jumps path when it saves a jump; the BTN uses that path's length (§2.4, added 2026-12-29).
 E36. **Merge per segment:** three or more routes of exactly one size on one segment suggest one size up, once (no cascade); merged segments don't reroute their routes (§2.4, added 2026-12-29).
+E37. **One passenger offer for Ship and Trade:** both booking buttons open the same dialog, with the same fares and the same cap on passengers from where the ship is (`js/traffic.js`). Core traffic: the Find passengers roll caps it, once a day for each destination. Far Trader basic: today's roll. Advanced: this week's volume. Frontier: this week's find. Passengers booked count against it for that day or week. A referee tick allows more (logged with the booking). Added 2026-12-29.
+E38. **A frontier world with no routed world nearby** sends its freight and passengers to the nearest world instead, the larger WTN breaking ties (house; FT p.37 assumes a routed world). Links of BTN above 6.5 trade normally (FT p.37). At the nearest routed world to a frontier world, the same roll against the frontier world's WTN finds freight and passengers bound for it (FT p.37, inbound). Added 2026-12-29.
+E39. **One frontier search per destination a campaign week** (house; FT p.37 gives no limit). The finds are kept for the week: each lot can be taken once, at the Core freight rate, and the passengers (1D per success, FT p.37) booked in any class at Core fares. The referee can search again. Added 2026-12-29.
+E40. **Advanced passengers by class:** FT's weekly passenger volume is split into High, Middle, Basic and Low in the proportions of the Core expected traffic for that pair (house; FT gives one figure). Added 2026-12-29.
+E41. **Freight booked ahead** pays the FT advance rate (E11) and loads on its departure date. The space is held from booking. Leaving the port before then, by jump or by moving the ship on the map, breaks the contract: the lot is dropped and logged, after a warning (house). Added 2026-12-29.
+E42. **Legality of trade goods:** goods marked illegal (D66 61-65) are illegal everywhere (Core p.243). Of the rest, only weapon goods get a ban level, since Core's Law Level table covers only weapons and armour (p.256): Advanced Weapons are banned from Law 3 (Core p.243's own example), Illegal Weapons from Law 1. A good banned on the buyer's world sells at DM+(Law − ban level) if that beats its table DM (Core p.243). Other bans are the referee's call. Added 2026-12-29.
 
 ### Xboat routes
 

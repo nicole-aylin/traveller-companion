@@ -15,6 +15,7 @@ import * as T from '../js/trade.js';
 import * as B from '../js/biz.js';
 import * as EU from '../js/econ-ui.js';
 import { routeInfo } from '../js/routes.js';
+import * as TF from '../js/traffic.js';
 import { parseUWP, GOODS } from '../js/rules.js';
 import { hexDist } from '../js/map.js';
 const out = []; let pass = 0, fail = 0;
@@ -158,6 +159,48 @@ try {
   ok('x panel renders', typeof EU.panelHTML(store.get('systems', '0101'), parseUWP(here.uwp)) === 'string');
   ok('x ship card renders', /Business/.test(B.shipCardHTML({ ...ship, crew: [], cargo: { lots: [] } })));
   ok('x routeInfo', Array.isArray(routeInfo().routes));
+  // y. Frontier traffic, passengers on offer, booked-ahead freight, legality (E37-E42)
+  for (const sx of store.all('systems')) store.del('systems', sx.id);
+  for (const mx of store.all('markets')) store.del('markets', mx.id);
+  TO.setTradeOpts({ ...TO.ECON_PRESETS.merchant.set });
+  // three small worlds, too poor for any route: all frontier
+  store.put('systems', sys('0101', 'D845323-4', { name: 'Fa' }), 0); store.put('systems', sys('0102', 'C755555-7', { name: 'Fb' }), 0); store.put('systems', sys('0103', 'E433211-5', { name: 'Fc' }), 0);
+  ok('y no routes: all frontier', ['0101', '0102', '0103'].every(TF.isFrontier));
+  const fd = TF.frontierDest('0101'); eq('y no routed world: nearest instead', [fd.s.id, fd.routed], ['0102', false]);
+  const fl = TF.frontierLinks(store.get('systems', '0101')); eq('y one outbound link', fl.map(l => [l.dest.id, l.inbound]), [['0102', false]]);
+  const rf = TF.rollFrontier(store.get('systems', '0102'), 0);
+  eq('y one lot per freight success', rf.lots.length, rf.fRolls.filter(r => r < rf.target).length);
+  eq('y 1D passengers per success', rf.paxDice.length, rf.pRolls.filter(r => r < rf.target).length);
+  ok('y passengers are the sum of the dice', rf.pax === rf.paxDice.reduce((t, x) => t + x, 0) && rf.paxDice.every(x => x >= 1 && x <= 6));
+  TF.saveFrontier('0101', '0102', { ...rf, lots: [{ tons: 5 }, { tons: 7 }], pax: 4, paxDice: [4] });
+  ok('y find kept for the week', TF.frontierFind('0101', '0102')?.lots.length === 2);
+  TF.takeFrontierLot('0101', '0102', 1); eq('y lot taken', TF.frontierFind('0101', '0102').taken, [1]);
+  const fs = { id: 'FS', name: 'F', location: { hex: '0101' }, cargo: { cap: 50, lots: [] } };
+  const po = TF.paxOffer(fs, '0102'); eq('y frontier passengers on offer, any class', po.groups.map(g => [g.keys.length, g.left]), [[4, 4]]);
+  eq('y frontier fares are Core', po.fares.high, E.coreFare('high', 1));
+  eq('y not the frontier destination: none', TF.paxOffer(fs, '0103').groups?.[0]?.left ?? 0, 0);
+  TF.recordPaxTaken('0101', po.key, { high: 1, basic: 2 }); eq('y taken counted', TF.paxOffer(fs, '0102').groups[0].left, 1);
+  // a routed world: links of BTN above 6.5 trade normally
+  ok('y BTN 7 link is not frontier', !TF.frontierPair('0101', { btn: 7, s: { id: '0102' } }) && TF.frontierPair('0101', { btn: 6.5, s: { id: '0102' } }));
+  // booked ahead
+  const due = { year: 1105, day: 30, hour: 0 }, past = { year: 1105, day: 1, hour: 0 };
+  const bs = { id: 'BS', location: { hex: '0101' }, cargo: { cap: 50, lots: [{ good: 'Freight for Fb', tons: 5, freight: true, dest: '0102', from: '0101', departs: due }, { good: 'Freight', tons: 3, freight: true, dest: '0102', from: '0101', departs: past }, { good: 'Ore', tons: 2 }] } };
+  eq('y waiting contract found', TF.brokenByLeaving(bs).map(l => l.tons), [5]);
+  const logged = []; TF.breakContracts(bs, (k, t) => logged.push(k)); eq('y broken contract dropped and logged', [bs.cargo.lots.map(l => l.tons), logged], [[3, 2], ['freight']]);
+  // legality
+  const law9 = sys('0201', 'A867999-C'), law2 = sys('0202', 'A867942-C');
+  const aw = GOODS.find(g => g.d === 24), iw = GOODS.find(g => g.d === 65), ce = GOODS.find(g => g.d === 11);
+  eq('y advanced weapons banned at Law 9', [T.legality(aw, law9).banned, T.legality(aw, law9).dm], [true, 6]);
+  eq('y advanced weapons legal at Law 2', T.legality(aw, law2).banned, false);
+  ok('y illegal goods illegal everywhere', T.legality(iw, law2).banned && /everywhere/.test(T.legality(iw, law2).text));
+  ok('y common electronics legal', !T.legality(ce, law9).banned);
+  TO.setTradeOpts({ ...TO.ECON_PRESETS.merchant.set, friction: false });
+  eq('y banned good sells at the law difference (Core p.243)', T.sellMod(aw, [], law9) - T.sellMod(aw, [], law2), 6);
+  TO.setTradeOpts({ ...TO.ECON_PRESETS.merchant.set });
+  // supply cap alert
+  store.put('systems', sys('0101', 'D845323-4', { name: 'Fa' }), 0);
+  const dv = document.createElement('div'); T.setHere('0101'); T.render(dv); ok('y small population alert', /Nothing can be bought here/.test(dv.innerHTML));
+  ok('y legality tag shown', /Legal here|Illegal everywhere|Banned here/.test(dv.innerHTML) || !/good-name/.test(dv.innerHTML));
 } catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
 document.getElementById('o').textContent = `econ: ${pass} passed, ${fail} failed\n` + out.join('\n');
 </script></body></html>
