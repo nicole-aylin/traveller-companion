@@ -90,10 +90,10 @@ function charsScreen(g) {
   const pool = g.rolled ? [...g.rolled] : null;
   return `<h3>${num(g)}. Characteristics (Core p.9)</h3>
     <div class="row wrap"><label class="inline">Order <select data-wz-k="opts.order">${opt('inOrder', g.opts.order, 'Roll in order, STR first')}${opt('assign', g.opts.order, 'Roll six, then assign')}</select></label>
-      ${btn('data-wz="rollchars"', g.rolled ? 'Roll again' : 'Roll 2D six times', 'primary')}</div>
-    ${g.rolled ? `<p class="small">Rolled: <b>${g.rolled.join(', ')}</b>${assign ? ' — assign each to a characteristic below.' : ''}</p>` : ''}
-    <table class="small"><tr>${K.CHAR_KEYS.map(k => `<th>${k}</th>`).join('')}</tr><tr>${K.CHAR_KEYS.map(k => `<td><input class="short" type="number" min="1" max="15" data-wz-char="${k}" value="${esc(ch.chars[k])}"></td>`).join('')}</tr>
-      <tr>${K.CHAR_KEYS.map(k => `<td class="muted">DM ${sgn(charDM(ch.chars[k]))}</td>`).join('')}</tr></table>
+      <label class="check"><input type="checkbox" data-wz-opt="seven" ${g.opts.seven ? 'checked' : ''}> Roll seven times, drop the lowest (HR-21)</label>
+      ${btn('data-wz="rollchars"', g.rolled ? 'Roll again' : `Roll 2D ${g.opts.seven ? 'seven' : 'six'} times`, 'primary')}</div>
+    ${g.rolled ? `<p class="small">Rolled: <b>${g.rolledAll ? g.rolledAll.all.map((n, i) => i === g.rolledAll.dropped ? `<s class="muted">${n}</s>` : n).join(', ') : g.rolled.join(', ')}</b>${g.rolledAll ? ' (lowest dropped)' : ''}${assign ? ' — assign each to a characteristic below.' : ''}</p>` : ''}
+    <div class="wz-chars">${K.CHAR_KEYS.map(k => `<label>${k}<input type="number" min="1" max="15" data-wz-char="${k}" value="${esc(ch.chars[k])}"><span class="small muted">DM ${sgn(charDM(ch.chars[k]))}</span></label>`).join('')}</div>
     ${assign && pool ? `<p class="small muted">Assign by typing the rolled numbers into the boxes; the wizard checks they match the rolls.</p>` : ''}
     <p class="small muted">${G.socTitle(+ch.chars.SOC) ? `SOC ${ch.chars.SOC}: a possible title is ${G.socTitle(+ch.chars.SOC)} (Core p.11).` : ''} You can type scores by hand if you rolled real dice.</p>
     <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', `Next: ${nextName(g)}`, 'primary')}</div>`;
@@ -223,7 +223,10 @@ function termScreen(g) {
   const t = g.term;
   if (t.kind !== 'career') return eduScreen(g);
   const c = G.career(t.career), a = c.assign[t.assign], r = G.rec(g, t.career);
-  const step = (k, name, body) => `<li class="${t.phase === k ? 'on' : ''}"><b>${name}</b>${body ? `<div>${body}</div>` : ''}</li>`;
+  const shown = new Set();   // a step shows the rolls and results made at it, once
+  const res = k => { if (shown.has(k)) return ''; shown.add(k); const rl = t.rolls?.[k] || []; const bl = (t.blocks || []).filter(b => b.at === k);
+    return `${rl.length ? `<div class="small muted wz-roll">${rl.map(esc).join('<br>')}</div>` : ''}${bl.length ? `<div class="wz-blocks">${bl.map(b => blockHTML(g, b)).join('')}</div>` : ''}`; };
+  const step = (k, name, body) => { const r2 = res(k); return `<li class="${t.phase === k ? 'on' : ''}"><b>${name}</b>${body ? `<div>${body}</div>` : ''}${r2}</li>`; };
   const ph = t.phase;
   let basic = '';
   if (ph === 'basic') {
@@ -233,11 +236,12 @@ function termScreen(g) {
     basic += `<div>${btn('data-wz="basic"', 'Apply basic training', 'primary')}</div>`;
   }
   const skills = t.skillRolls > 0 && ph !== 'basic' ? `<p class="small">${t.skillRolls} skill roll${t.skillRolls > 1 ? 's' : ''} to make. Pick a table:</p><div class="row wrap">${G.tables(g).map(x => btn(`data-wz="skillroll" data-skilltab="${x.key}"`, esc(x.name))).join('')}</div>` : '';
-  const after = t.blocks?.length ? `<div class="wz-blocks">${t.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
+  // results not shown under a step (older drafts, or a step not on this term's list), after the list
+  const after = () => { const rest = (t.blocks || []).filter(b => !shown.has(b.at)); return rest.length ? `<div class="wz-blocks">${rest.map(b => blockHTML(g, b)).join('')}</div>` : ''; };
   const ageDue = G.totalTerms(g) + 1 >= 4;
   const links = g.opts.spicaEvents === false ? [] : G.assignLinks(t.career, t.assign);
   const linkHTML = links.length ? `<div class="small">${links.map(([k, cond]) => { const T = G.TABLES[k]; return cond
-    ? `<label class="inline"><input type="checkbox" data-wz-link="${G.linkId(t.career, t.assign, k)}"${g.linkOn?.[G.linkId(t.career, t.assign, k)] ? ' checked' : ''}> Also use the SPICA ${esc(T.name)} mishaps and events (${esc(T.src)}): only if ${esc(cond)}</label>`
+    ? `<label class="inline"><input type="checkbox" data-wz-link="${G.linkId(t.career, t.assign, k)}"${g.linkOn?.[G.linkId(t.career, t.assign, k)] ? ' checked' : ''}> Tick if you are ${esc(cond)}: your mishaps and events can then also come from the SPICA ${esc(T.name)} tables (${esc(T.src)}, HR-12)</label>`
     : `<span class="muted">Mishaps and events can also come from the SPICA ${esc(T.name)} tables (${esc(T.src)}).</span>`; }).join('<br>')}</div>` : '';
   return `<h4>Term ${t.n}: ${esc(c.name)}, ${esc(a.name)} <span class="hint">${esc(a.src || c.src || `Core p.${c.page}`)}</span></h4>
     <p class="small muted">Survival ${a.surv[0]} ${a.surv[1]}+ · Advancement ${a.adv[0]} ${a.adv[1]}+${c.commission ? ` · Commission ${c.commission[0]} ${c.commission[1]}+` : ''} · rank ${r.rank}${r.officer ? ' (officer)' : ''}${r.parole ? ` · Parole Threshold ${r.parole}` : ''}${g.dm.adv ? ` · next advancement DM ${sgn(g.dm.adv)}` : ''}${g.dm.surv ? ` · next survival DM ${sgn(g.dm.surv)}` : ''}</p>
@@ -257,7 +261,7 @@ function termScreen(g) {
       ${ageDue ? step('ageing', 'Ageing (Core p.49)', ph === 'ageing' && !t.aged ? btn('data-wz="ageing"', `Roll 2D − ${G.totalTerms(g) + 1}`, 'primary') : ph === 'ageing' ? btn('data-wz="toend"', 'Next', 'primary') : '') : ''}
       ${step('end', 'End of term', ph === 'end' ? endChoices(g) : '')}
     </ol>
-    ${after}`;
+    ${after()}`;
 }
 // Anagathics (Core p.49): offered at the start of a career term
 function anaHTML(g) {
@@ -299,9 +303,12 @@ function beginTerm(g, ...a) {
   if (t.licComm) pushBlock(g, 'Licensed Physician: commissioned, rank 1 officer', { fx: t.licComm === true ? [] : [{ skill: t.licComm }] });
   return t;
 }
+// `at`: the term step the result is shown under (a block's own effects inherit their parent's step)
+let blockAt = null;
 export function pushBlock(g, title, entry, extra = {}) {
   const { host: h, ...rest } = extra; const host = h || g.term || g; host.blocks = host.blocks || [];
-  const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...rest };
+  const at = rest.at || blockAt || (host === g.term ? g.term.phase : undefined);
+  const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...rest, ...(at ? { at } : {}) };
   host.blocks.push(b); return b;
 }
 const allSkillOpts = (noJack = false) => SKILLS.filter(s => !(noJack && s.name === 'Jack-of-All-Trades')).flatMap(s => (s.specs ? s.specs.map(sp => ({ name: s.name, spec: sp })) : [{ name: s.name, spec: '' }]));
@@ -391,7 +398,8 @@ function blockHTML(g, b) {
 }
 function findBlock(g, id) { return (g.term?.blocks || []).find(b => b.id === id) || (g.blocks || []).find(b => b.id === id) || (g.family?.blocks || []).find(b => b.id === id); }
 // Apply effect i of block b. el: the clicked button; root: the page
-function applyFx(g, b, i, el, root) {
+function applyFx(g, b, i, el, root) { const prev = blockAt; blockAt = b.at || null; try { return applyFxInner(g, b, i, el, root); } finally { blockAt = prev; } }
+function applyFxInner(g, b, i, el, root) {
   const f = b.fx[i]; const id = `${b.id}-${i}`; const val = el.dataset.v; const pick = () => +(root.querySelector(`#fx-${id}`)?.value || 0);
   const cid = g.term?.career && g.term.kind === 'career' ? g.term.career : g.cur; const r = cid && G.career(cid) ? G.rec(g, cid) : null; const why = b.title;
   let done = true;
@@ -491,7 +499,9 @@ function muster(g) {
     <table class="small"><tr><th>Career</th><th>Terms</th><th>Rank</th><th>Rolls left</th><th></th></tr>${rows}</table>
     <p class="small muted">${g.opts.spicaAltBenefits ? 'SPICA 2D tables (CB3 p.4–10): 2− nothing, 13+ Roll Twice · ' : ''}Cash rolls used ${g.cashRolls} of 3${g.cashExtra > 0 ? ` (+${g.cashExtra} from Roll Twice)` : ''} · DM+1 on Cash with Gambler 1+ · DM+1 on all rolls from a career where you reached rank 5+.</p>
     ${g.anaCost ? `<p class="small">Anagathics cost ${cr(g.anaCost)}, paid from your Cash benefits; any shortfall is debt (Core p.49).</p>` : ''}
+    ${g.musterRolls?.length ? `<h4>What you rolled</h4><ol class="small">${g.musterRolls.map(l => `<li>${esc(l)}</li>`).join('')}</ol>` : ''}
     ${blocks}
+    ${g.cash || g.shares || g.gear.length ? `<p class="small"><b>Benefits so far:</b> ${[g.cash ? cr(g.cash) + ' cash' : '', g.shares ? `${g.shares} Ship Shares` : '', ...g.gear].filter(Boolean).map(esc).join(', ')}</p>` : ''}
     ${meds ? `<h4>Medical care</h4><p class="small">Cr5,000 a point restored; your old employer pays a share on 2D + rank (Core p.49).</p><ul class="small">${meds}</ul>` : ''}
     <p>Pension: ${G.pension(g) ? cr(G.pension(g)) + ' a year' : 'none'} (Core p.48: five terms or more, not Scout, Rogue, Prisoner or Drifter).</p>
     <div class="row end">${btn('data-wz="back"', 'Back to careers', 'ghost')}${btn('data-wz="next"', 'Next: finish', 'primary')}</div>`;
@@ -512,18 +522,32 @@ function linksHTML(g) {
 }
 // ---------- step 12 ----------
 function finish(g) {
-  const o = campOpts(); const pk = g.pkg || '';
+  const o = campOpts();
   return `<h3>${num(g)}. Finish (Core p.50–52)</h3>
-    <label>Skills package (Core p.50)<select data-wz-k="pkg">${opt('', pk, '(none)')}${Object.keys(K.SKILL_PACKAGES).map(k => opt(k, pk, k[0].toUpperCase() + k.slice(1))).join('')}</select></label>
-    ${pk ? `<p class="small">Tick the package skills this Traveller takes (in a party, each picks in turn until all are taken):</p><div class="chips wrap">${K.SKILL_PACKAGES[pk].map((s, j) => { const o = G.options(s); return `<label class="check"><input type="checkbox" data-wz-pk="${j}" ${(g.pkPicks || []).includes(j) ? 'checked' : ''}> ${o.length > 1 ? `<select data-wz-pks="${j}">${o.map((x, i) => opt(i, (g.pkSpec || {})[j] || 0, x.label)).join('')}</select>` : esc(s)}</label>`; }).join('')}</div>` : ''}
+    <p class="small muted">Skills package (Core p.50): shared out among the whole crew once everyone is created, from the <b>Skills package</b> button on the Crew page (HR-21).</p>
     ${linksHTML(g)}
     <h4>People you know</h4>
     ${g.conns.length ? `<div class="grid2">${g.conns.map((c, j) => `<label>${esc(c.kind === 'rivalOrEnemy' ? 'Rival or Enemy' : c.kind[0].toUpperCase() + c.kind.slice(1))}${c.note ? ` <span class="muted">(${esc(c.note)})</span>` : ''}<div class="name-row"><input id="wz-cn-${j}" data-wz-conn="${j}" value="${esc(c.name)}" placeholder="Name">${nameBtn('npc', `wz-cn-${j}`)}</div></label>`).join('')}</div>` : '<p class="small muted">None.</p>'}
     <label>Why are you travelling? (Core p.52)<input data-wz-k="why" value="${esc(g.why)}"></label>
     ${o.jumpSickness ? '<p class="small muted">The jump sickness number (HR-1) is rolled when you create the character.</p>' : ''}
-    ${o.wlt || o.lck || o.mrl || o.sty ? `<p class="small muted">Companion characteristics are set at the end: ${[o.wlt && 'WLT = SOC + Cash rolls, −1 if injured', o.lck && 'LCK 2D', o.mrl && 'MRL 2D + 1 per military term', o.sty && 'STY 2D'].filter(Boolean).join('; ')} (Companion p.3–8).</p>` : ''}
+    ${extraHTML(g, o)}
     ${g.hooks.length ? `<p class="small"><b>Hooks for the referee:</b> ${g.hooks.map(h => esc(h.text)).join('; ')}</p>` : ''}
     <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="create"', 'Create character', 'primary')}</div>`;
+}
+
+// Companion characteristics (Companion p.3–8): LCK, MRL and STY are rolled here where you can see them; WLT is worked out
+const EXTRA_ROLLS = [['lck', 'LCK', 'Luck 2D'], ['mrl', 'MRL', 'Morale 2D + 1 per military term'], ['sty', 'STY', 'Sanity 2D']];
+const militaryTerms = g => g.terms.filter(t => t.kind === 'career' && G.career(t.career).military).length;
+function rollExtras(g, o = campOpts()) {
+  g.extra = g.extra || {};
+  for (const [k, K2] of EXTRA_ROLLS) if (o[k] && g.extra[K2] == null) { const n = G.rollDie(g, '2D', `${K2} (Companion p.3–8)`); g.extra[K2] = K2 === 'MRL' ? n + militaryTerms(g) : n; if (K2 === 'MRL' && militaryTerms(g)) G.say(g, `MRL ${n} + ${militaryTerms(g)} military terms = ${g.extra.MRL}`, g.extra.MRL); }
+}
+function extraHTML(g, o) {
+  const want = EXTRA_ROLLS.filter(([k]) => o[k]); if (!want.length && !o.wlt) return '';
+  const ex = g.extra || {}; const todo = want.some(([, K2]) => ex[K2] == null);
+  return `<h4>Companion characteristics <span class="hint">Companion p.3–8</span></h4>
+    <p class="small">${[...want.map(([, K2, how]) => `${K2} (${how}): ${ex[K2] != null ? `<b>${ex[K2]}</b>` : 'not rolled yet'}`), o.wlt ? 'WLT: SOC + Cash rolls, −1 if injured, −3 after anagathics (set when you create)' : ''].filter(Boolean).join(' · ')}</p>
+    ${todo ? btn('data-wz="rollextra"', `Roll ${want.filter(([, K2]) => ex[K2] == null).map(([, K2]) => K2).join(', ')}`, 'primary') : ''}`;
 }
 
 // ---------- events ----------
@@ -626,16 +650,17 @@ async function clickInner(b, rec, { save, rerender, root, onDone }) {
   if (a === 'edufinish') { G.eduFinish(g); done(); return true; }
   // the term
   const t = g.term;
+  const n0 = g.log.length; const noted = k => { if (!t) return; t.rolls = t.rolls || {}; t.rolls[k] = [...(t.rolls[k] || []), ...g.log.slice(n0).map(l => l.label)]; };   // the dice rolled at a step, shown under it
   if (a === 'basic') {
     const rows = G.basicList(g); let picks;
     if (t.firstCareer) picks = rows.map((cell, i) => { const o = G.options(cell, { level0: true }); return o[o.length > 1 ? +val(`wz-basic-${i}`) : 0]; });
     else picks = [rows.flatMap(cell => G.options(cell, { level0: true }))[+val('wz-basic-one')]];
     G.basicTraining(g, picks); if (!t.skillRolls) t.phase = 'skills'; done(); return true;
   }
-  if (a === 'precomm' || a === 'noprecomm') { t.preCommDone = true; if (a === 'precomm') { const r = G.commission(g, { pre: true }); report(g); if (r.ok && r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); } done(); return true; }
-  if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.skilltab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.skilltab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }); done(); return true; }
+  if (a === 'precomm' || a === 'noprecomm') { t.preCommDone = true; if (a === 'precomm') { const r = G.commission(g, { pre: true }); noted('basic'); report(g); if (r.ok && r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); } done(); return true; }
+  if (a === 'skillroll') { const r = G.skillRoll(g, b.dataset.skilltab); report(g); pushBlock(g, `${G.tables(g).find(x => x.key === b.dataset.skilltab)?.name || 'Skill'} ${r.n}: ${r.cell}`, { fx: [{ skill: r.cell }] }, { at: 'skills' }); done(); return true; }
   if (a === 'tosurv') { t.phase = 'survival'; done(); return true; }
-  if (a === 'survival') { G.survival(g); report(g); done(); return true; }
+  if (a === 'survival') { G.survival(g); noted('survival'); report(g); done(); return true; }
   if (a === 'mishap') { const x = G.rollMishap(g); t.rolledEM = true; t.mishapN = x.n; t.mishapFrom = x.from; pushBlock(g, x.label, x.e); report(g); done(); return true; }
   if (a === 'event') { const x = G.rollEvent(g); t.rolledEM = true; t.eventN = x.n; t.eventFrom = x.from; pushBlock(g, x.label, x.e); report(g); done(); return true; }
   if (a === 'afterem') {
@@ -647,15 +672,15 @@ async function clickInner(b, rec, { save, rerender, root, onDone }) {
   if (a === 'anastart') { const r = G.startAna(g); report(g); toast(r.prison ? 'Caught: Prisoner this term' : r.ok ? 'Anagathics obtained' : 'No reliable supply this term'); done(); return true; }
   if (a === 'anastop') { const x = G.stopAna(g); pushBlock(g, `Ageing (anagathics stopped): ${x.total}`, { t: x.row.t, fx: x.row.loss.length ? [{ loss: x.row.loss }] : [] }); report(g); done(); return true; }
   if (a === 'licence' || a === 'nolic') {
-    if (a === 'licence') { const r = G.licenseExam(g); report(g); if (r.ok) { t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
+    if (a === 'licence') { const r = G.licenseExam(g); noted('licence'); report(g); if (r.ok) { t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
     t.phase = 'advance'; done(); return true;
   }
   if (a === 'commission' || a === 'nocomm') {
-    if (a === 'commission') { const r = G.commission(g); report(g); if (r.ok) { if (r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
+    if (a === 'commission') { const r = G.commission(g); noted('commission'); report(g); if (r.ok) { if (r.bonus) pushBlock(g, 'Commissioned: rank 1 officer', { fx: [{ skill: r.bonus }] }); t.phase = G.needsAgeingNow(g) ? 'ageing' : 'end'; return done(), true; } }
     t.phase = 'advance'; done(); return true;
   }
   if (a === 'advance') {
-    const r = G.advance(g); report(g);
+    const r = G.advance(g); noted('advance'); report(g);
     const title = K.rankTitle(t.career, t.assign, r.rank, G.rec(g, t.career).officer);
     if (r.ok && r.bonus) pushBlock(g, `Rank ${r.rank}${title ? ' ' + title : ''}: bonus`, { fx: [{ skill: r.bonus }] });
     if (r.lic) pushBlock(g, `Licensed rank ${g.licensed.lrank} ${G.licTitle(g)}: bonus`, { fx: [{ skill: r.lic }] });
@@ -670,18 +695,20 @@ async function clickInner(b, rec, { save, rerender, root, onDone }) {
     if (closed.released) g.forced = null;
     done(); return true;
   }
-  if (a === 'fx') { const blk = findBlock(g, b.dataset.b); if (blk) { applyFx(g, blk, +b.dataset.i, b, root); report(g); done(); } return true; }
+  if (a === 'fx') { const blk = findBlock(g, b.dataset.b); if (blk) { applyFx(g, blk, +b.dataset.i, b, root); report(g); if (g.step === 'muster') (g.musterRolls = g.musterRolls || []).push(...g.log.slice(n0).map(l => l.label)); done(); } return true; }
   // muster
   if (a === 'ben') {
     const cid = b.dataset.c; const r = G.rec(g, cid); const sel = val(`wz-bdm-${cid}`); let dm = 0; if (sel !== undefined && sel !== '') { dm = r.benDMs[+sel]; r.benDMs.splice(+sel, 1); }
     const res = G.rollBenefit(g, cid, b.dataset.k, dm); if (res.refused) { toast(res.refused); return true; } report(g);
     if (res.twice) toast('13+: Roll Twice. Two more rolls on this career (CB3 p.4)');
     if (res.opts) { if (res.opts.length === 1) G.applyBenefit(g, res.opts[0], `${G.career(cid).name} benefit`); else pushBlock(g, `${G.career(cid).name} benefit ${res.row}: ${res.cell}`, { fx: [{ opts: res.opts.map(o => [o.map(x => x.label).join(' and '), [{ benefitApply: o }]]) }] }); }
+    (g.musterRolls = g.musterRolls || []).push(...g.log.slice(n0).map(l => l.label));
     done(); return true;
   }
-  if (a === 'medbill') { const inj = g.injuries[+b.dataset.i]; inj.bill = G.medicalBill(g, inj); report(g); done(); return true; }
+  if (a === 'medbill') { const inj = g.injuries[+b.dataset.i]; inj.bill = G.medicalBill(g, inj); report(g); (g.musterRolls = g.musterRolls || []).push(...g.log.slice(n0).map(l => l.label)); done(); return true; }
   if (a === 'restore') { const inj = g.injuries[+b.dataset.i]; for (const p of inj.picks) G.addChar(g, p.k, -p.d, 'medical care'); g.debt += inj.bill.cost; inj.restored = true; done(); return true; }
   if (a === 'norestore') { g.injuries[+b.dataset.i].declined = true; done(); return true; }
+  if (a === 'rollextra') { rollExtras(g); for (const l of g.log.slice(n0)) logRoll({ label: `${g.ch.name || 'New Traveller'}: ${l.label}`, total: l.total }); done(); return true; }
   if (a === 'create') { const out = finishRecord(g, rec); store.put('chars', out, 0); onDone?.(out.id); rerender(); toast(`${out.name} created`); return true; }
   return false;
 }
@@ -691,7 +718,7 @@ const _apply = applyFx;
 export { _apply as applyFx, finishRecord };
 
 function finishRecord(g, rec, o = campOpts()) {
-  if (g.pkg) for (const j of g.pkPicks || []) { const cell = K.SKILL_PACKAGES[g.pkg][j]; const x = G.options(cell)[(g.pkSpec || {})[j] || 0]; G.applyOption(g, x, 'skills package'); }
+  // the skills package is no longer given per Traveller: the crew shares it out afterwards (skillpkg.js, HR-21)
   g.hooks.push(...LF.familyHooks(g));
   for (const l of Object.values(g.links || {})) { if (!l.other) continue; const other = store.get('chars', l.other); const upd = G.applyLink(g, l, other); if (upd) { store.put('chars', upd, 0); (g.linkNotes = g.linkNotes || []).push(`Connection (Core p.19) with ${other.name}${l.event ? ': ' + l.event : ''}`); } }
   const out = { ...G.toRecord(g), id: rec.id };
@@ -702,9 +729,8 @@ function finishRecord(g, rec, o = campOpts()) {
   if (!o.contacts) out.contacts = out.contactsText;
   else out.contacts = out.contacts.flatMap(c => { G.setRollContext(`${c.kind} ${c.name || ''}: Affinity, Enmity, Power, Influence (Companion p.24-29)`); const r = C.generateContact(c.kind, c.name); return [{ ...r.contact, id: c.id, name: c.name, notes: [c.notes, ...(r.log || [])].filter(Boolean).join(' · ') }, ...r.spawned]; });   // Companion p.24-29
   if (o.wlt) out.chars.WLT = Math.max(0, Math.min(15, (+out.chars.SOC || 0) + g.cashRolls - (g.injured ? 1 : 0) - (g.anaUsed ? 3 : 0)));
-  if (o.lck) out.chars.LCK = G.roll('2D');
-  if (o.mrl) out.chars.MRL = G.roll('2D') + g.terms.filter(t => t.kind === 'career' && G.career(t.career).military).length;
-  if (o.sty) out.chars.STY = G.roll('2D');
+  rollExtras(g, o);   // anything not rolled on the Finish screen is rolled now, and logged
+  for (const [k, K2] of EXTRA_ROLLS) if (o[k]) out.chars[K2] = g.extra[K2];
   if (o.effSoc) out.effSoc = out.chars.SOC;
   if (o.jumpSickness) { const n = G.roll('2D'); const r = C.jumpTN(n, out.chars.END, null, charDM); out.jumpTN = { ...r, at: null }; }
   delete out.wiz;

@@ -85,6 +85,8 @@ export function openPicker({ kind, input = null, ctx = null, switchKind = false 
     if (b.dataset.use != null) {
       const r = rows[+b.dataset.use];
       if (input) {
+        // the page may have redrawn while the picker was open (a database update): use the field on screen now
+        if (!input.isConnected && input.id) input = document.getElementById(input.id) || input;
         input.value = r.text;
         input.dispatchEvent(new Event('input', { bubbles: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));

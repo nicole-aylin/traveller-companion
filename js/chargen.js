@@ -68,10 +68,13 @@ export const say = (g, label, total) => { g.log.push({ label, total, term: g.ter
 // ---------- characteristics (Core p.9) ----------
 export const dmOf = (g, k) => charDM(+g.ch.chars[k] || 0);
 export function rollChars(g, order = g.opts.order) {
-  const r = K.CHAR_KEYS.map(() => rx('2D'));
-  g.rolled = r;
+  // HR-21: optionally roll 2D seven times and drop the lowest roll (the first lowest, if tied)
+  const all = Array.from({ length: g.opts.seven ? 7 : 6 }, () => rx('2D'));
+  const di = g.opts.seven ? all.indexOf(Math.min(...all)) : -1;
+  const r = all.filter((_, i) => i !== di);
+  g.rolled = r; g.rolledAll = g.opts.seven ? { all, dropped: di } : null;
   if (order === 'inOrder') K.CHAR_KEYS.forEach((k, i) => { g.ch.chars[k] = r[i]; });
-  say(g, `Characteristics 2D ×6: ${r.join(', ')}${order === 'inOrder' ? ' (in order)' : ' (to assign)'}`, r.reduce((a, b) => a + b, 0));
+  say(g, `Characteristics 2D ×${all.length}: ${all.map((n, i) => i === di ? `(${n} dropped)` : n).join(', ')}${order === 'inOrder' ? ' (in order)' : ' (to assign)'}`, r.reduce((a, b) => a + b, 0));
   return r;
 }
 export function addChar(g, k, d, why = '') {

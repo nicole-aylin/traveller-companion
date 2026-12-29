@@ -8,6 +8,7 @@ import { opts } from './campaign.js';
 import { hazardToolsDialog } from './hazui.js';
 import { creaturesTab, bindCreatures } from './creatures.js';
 import * as WZ from './chargen-ui.js';
+import { skillPackageDialog } from './skillpkg.js';
 
 let tab = 'chars';
 
@@ -33,6 +34,7 @@ export function render(root) {
       <div class="chips" role="tablist" aria-label="Characters">${chars.map(c => `<button role="tab" class="chip ${c.id === current ? 'on' : ''}" data-pick="${esc(c.id)}" aria-selected="${c.id === current}">${esc(c.name || 'Unnamed')}</button>`).join('')}</div>
       <button class="primary" data-act="new">New character</button>
       <button data-act="wizard">Create with the wizard</button>
+      <button class="ghost" data-act="skillpkg">Skills package</button>
       ${o.lck ? '<button class="ghost" data-act="victim">Random victim</button>' : ''}${o.hazards ? '<button class="ghost" data-act="hazards">Hazard tools</button>' : ''}
     </div>
     ${ch ? (WZ.isDraft(ch) ? WZ.html(ch) : sheet(ch)) : `<div class="empty"><h2>No characters yet</h2><p>Create a Traveller to track characteristics, skills and gear, and roll checks straight from the sheet.</p><div class="row"><button class="primary big" data-act="wizard">Create with the wizard</button><button class="big" data-act="new">Blank sheet</button></div></div>`}
@@ -178,6 +180,7 @@ export function bind(root, rerender) {
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
     if (b.dataset.act === 'victim') { X.randomVictimDialog(); return; }
     if (b.dataset.act === 'hazards') { hazardToolsDialog(c); return; }
+    if (b.dataset.act === 'skillpkg') { skillPackageDialog(rerender); return; }
     if (b.dataset.cx && c) { await X.action(b, c, save, rerender); return; }
     if (b.dataset.reload && c) { const w = c.weapons[+b.dataset.reload]; if (w.spare != null && w.spare !== '' && +w.spare <= 0) { toast('No spare magazines'); return; } if (w.spare != null && w.spare !== '') w.spare = +w.spare - 1; w.empty = false; logRoll({ label: `${c.name}: reloads ${w.name || 'weapon'}`, total: +w.spare || 0 }); save(c, 0); rerender(); return; }
     if (c && WZ.isDraft(c) && b.dataset.wz) { await WZ.click(b, c, { save, rerender, root, onDone: id => { current = id; } }); return; }

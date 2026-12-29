@@ -100,6 +100,7 @@ label.inline, label.check { flex-direction: row; align-items: center; gap: 8px; 
 label.check input { width: 22px; height: 22px; accent-color: var(--red); }
 input, select, textarea { font: 16px var(--body); color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; min-height: 44px; width: 100%; min-width: 0; text-transform: none; letter-spacing: 0; }
 textarea { resize: vertical; line-height: 1.4; }
+input[type=checkbox], input[type=radio] { width: 22px; height: 22px; min-height: 0; flex: none; padding: 0; accent-color: var(--red); }
 input.short, .short input { width: 84px; flex: none; }
 label.short { width: auto; }
 .unit { font-size: .75rem; text-transform: none; }
@@ -448,12 +449,15 @@ button.ghost.on { border-color: var(--ok); color: var(--ok); }
 .wz-main, .wz-side { min-width: 0; }
 .wz-side { border-left: 1px solid var(--line-strong); padding-left: 12px; }
 @media (max-width: 800px) { .wz-side { border-left: 0; border-top: 1px solid var(--line-strong); padding: 8px 0 0; } }
+.wz-roll { margin-top: 2px; }
 .wz-check { padding-left: 20px; } .wz-check li { margin: 6px 0; } .wz-check li.on > b { text-decoration: underline; }
 .wz-blocks { display: grid; gap: 6px; margin-top: 8px; }
 .wz-block { border: 1px solid var(--line-strong); padding: 6px 10px; }
 .wz-block .row { margin-top: 4px; gap: 6px; }
 .wz-log { max-height: 240px; overflow: auto; padding-left: 18px; }
 .wz table input.short { width: 4em; }
+.wz-chars { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 8px 0; }
+.wz-chars input { text-align: center; font-weight: 700; }
 .wz select { width: auto; max-width: 100%; }
 .wz label:not(.inline):not(.check) > select { width: 100%; }
 

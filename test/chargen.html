@@ -230,6 +230,15 @@ try {
     dice({ '2D': 2 }); eq('Disaster from the expanded table stays there', G.rollMishap(g, 'rogue', 'rogueX').from, 'rogueX');
     G.beginTerm(g, 'scholar', 'scientist'); dice({ '2D': 6 }); eq('Scholar mishap 6 keeps you in the career', G.rollMishap(g, 'scholar', 'scholarX').e.fx[0].stay, true);
     G.beginTerm(g, 'army', 'infantry'); dice({ '2D': 7 }); eq('Army: Core only, no 1D', G.rollEvent(g).from, 'core'); }
+  // HR-21: seven rolls, the lowest dropped
+  { const g = draft(); g.opts.seven = true; g.opts.order = 'inOrder'; let q7 = [8, 9, 3, 10, 11, 12, 7]; G.setRoller(() => q7.shift());
+    G.rollChars(g); eq('seven rolls drop the lowest', g.rolled, [8, 9, 10, 11, 12, 7]); eq('in order after the drop', [g.ch.chars.STR, g.ch.chars.END], [8, 10]); eq('dropped index', g.rolledAll.dropped, 2); dice({}); }
+  // results sit under the step they happened at
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); g.step = 'terms'; G.beginTerm(g, 'scholar', 'scientist'); g.term.phase = 'end'; g.term.skillRolls = 1;
+    const box = document.createElement('div'); box.innerHTML = WZ.html({ wiz: g }); const b = box.querySelector('[data-wz="skillroll"]');
+    dice({ '1D': 3 }); await WZ.click(b, { wiz: g }, { save: () => {}, rerender: () => {}, root: box }); box.innerHTML = WZ.html({ wiz: g });
+    const li = [...box.querySelectorAll('.wz-check > li')].find(l => /Skills and training/.test(l.querySelector('b')?.textContent || ''));
+    ok('skill roll result under Skills and training', !!li?.querySelector('.wz-block')); eq('block step', g.term.blocks.at(-1).at, 'skills'); }
   // Skill table buttons must not use data-tab: the Crew page reads data-tab as a page-tab switch and swallowed the click
   { const WZ = await import('../js/chargen-ui.js'); const g = draft(); g.step = 'terms'; G.beginTerm(g, 'scholar', 'scientist'); g.term.phase = 'end'; g.term.skillRolls = 1;
     const box = document.createElement('div'); box.innerHTML = WZ.html({ wiz: g }); const bs = [...box.querySelectorAll('[data-wz="skillroll"]')];
@@ -402,12 +411,11 @@ try {
     dice({ '1D': 2 }); click(root.querySelector('[data-wz="ben"][data-k="benefit"]')); await tick(); eq('INT +1', rec().wiz.ch.chars.INT, 9);
     ok('no rolls left', !root.querySelector('[data-wz="ben"]'));
     click(wz('next')); await tick(); ok('finish', /Why are you travelling/.test(root.textContent));
-    const pk = $('[data-wz-k="pkg"]'); pk.value = 'starship'; pk.dispatchEvent(new Event('change', { bubbles: true })); await tick();
-    const t0 = $('[data-wz-pk="0"]'); t0.checked = true; t0.dispatchEvent(new Event('change', { bubbles: true })); await tick();
+    ok('no per-Traveller skills package (HR-21)', !$('[data-wz-k="pkg"]'));
     click(wz('create')); await tick();
     const done = rec(); ok('created: no longer a draft', done.creation.status === 'done' && !done.wiz);
     eq('the record', [done.name, done.age, done.credits, done.chars.INT, done.careers], ['Kira Vance', 22, 10000, 9, 'Navy (Line/Crew) 1 term']);
-    ok('package Astrogation 1', done.skills.some(s => s.name === 'Astrogation' && s.level === 1));
+    ok('no package skill given by the wizard', !done.skills.some(s => s.name === 'Astrogation'));
     ok('rank title', /Ensign/.test(done.rank)); ok('the sheet shows', !!root.querySelector('#c-name'));
     eq('physical and family on the record', [done.physical.height, done.physical.mass, done.family.structure, done.family.events[0].name], [175, 85, 'Traditional relationship', 'Destitution']);
     ok('appearance and family in the notes', /^Appearance: 175 cm, 85 kg/.test(done.notes) && /\nFamily: Traditional/.test(done.notes)); }
