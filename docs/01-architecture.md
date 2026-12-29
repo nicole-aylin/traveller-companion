@@ -468,7 +468,7 @@ The system map SVG and the world map PNG and SVG are saved with `saveFile(filena
 
 - Mobile first: 44 px minimum touch targets, bottom navigation on phones, top navigation on desktop.
 - Light and dark themes follow the system (CSS `light-dark()`).
-- Every roll shows its dice, modifiers and result, and is added to the roll log (last 60 rolls, kept in `localStorage`).
+- Every roll shows its dice, modifiers and result, and is added to the roll log (last 60 rolls, kept in `localStorage` on each device, not in the database). The Dice dialog's **Clear** button (after a confirmation) empties it on this device (`clearRolls` in `js/ui.js`).
 - Money is shown as `Cr1,234`, with a true minus sign for negatives.
 
 ## Starports rule options

@@ -84,6 +84,12 @@ export function logRoll(entry) {
   document.dispatchEvent(new CustomEvent('rolled'));
 }
 
+export function clearRolls() {
+  rollLog = [];
+  try { localStorage.removeItem(LOG_KEY); } catch {}
+  document.dispatchEvent(new CustomEvent('rolled'));
+}
+
 // 2D task check with Boon / Bane (Core p.59-62)
 export function taskRoll(mod, target, boonBane = 0) {
   let dice = nd(boonBane ? 3 : 2), kept = [...dice];

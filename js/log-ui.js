@@ -72,7 +72,7 @@ export function render(root) {
   <section class="card">
     <h3>Log settings and files</h3>
     <label class="check"><input type="checkbox" id="lg-auto" ${set.auto ? 'checked' : ''}> Record events automatically (jumps, moves, damage, repairs, passengers, cargo, money, fuel, crew, combat)</label>
-    <div class="row wrap"><button class="ghost" data-lg="export">Export as Markdown</button><button class="ghost" data-lg="import">Import Markdown…</button>
+    <div class="row wrap"><button class="ghost" data-lg="export">Export as Markdown</button><button class="ghost" data-lg="import">Import Markdown…</button><button class="ghost danger" data-lg="clearall" ${LG.days().length ? '' : 'disabled'}>Clear the log…</button>
       <span class="small muted">${LG.days().length} day${LG.days().length === 1 ? '' : 's'} logged. The export is for reading, for Claude (put it in campaign/log/), and imports back without loss.</span></div>
   </section>`);
 }
@@ -133,6 +133,11 @@ export function bind(root, rerender, go) {
     if (a === 'export') {
       const md = LG.exportMarkdown({ ship: ship() ? `${ship().name}${ship().cls ? ` (${ship().cls})` : ''}` : '' });
       saveFile(`captains-log-${todayId()}.md`, new Blob([md], { type: 'text/markdown' })); return;
+    }
+    if (a === 'clearall') {
+      const n = LG.days().length, ne = store.all('log').reduce((t, x) => t + (x.entries?.length || 0), 0); if (!n) return;
+      if (!(await confirmBox(`Delete the whole captain's log: ${ne} entr${ne === 1 ? 'y' : 'ies'} over ${n} day${n === 1 ? '' : 's'}, with their titles and summaries? This cannot be undone, so export it as Markdown first if you want to keep it. Missions and the log settings are kept.`, 'Clear the log'))) return;
+      LG.clearAll(); page = null; toast("Captain's log cleared"); rerender(); return;
     }
     if (a === 'import') {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.md,.markdown,.txt,text/markdown,text/plain';

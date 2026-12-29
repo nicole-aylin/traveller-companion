@@ -1,0 +1,78 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="../css/app.css"></head><body><main id="main" style="padding:12px"><pre id=o>running</pre><div id=root></div></main>
+<script>
+// Keep the app's saved data out of the tests: localStorage keys used by the app go to memory here.
+(() => { const mem = new Map(), gi = Storage.prototype.getItem, si = Storage.prototype.setItem, ri = Storage.prototype.removeItem;
+  Storage.prototype.getItem = function (k) { return /^trav/.test(k) ? (mem.has(k) ? mem.get(k) : null) : gi.call(this, k); };
+  Storage.prototype.setItem = function (k, v) { if (/^trav/.test(k)) mem.set(k, String(v)); else si.call(this, k, v); };
+  Storage.prototype.removeItem = function (k) { if (/^trav/.test(k)) mem.delete(k); else ri.call(this, k); }; })();
+</script>
+<script type=module>
+// Tests for deleting a system, clearing the captain's log and clearing the roll log (docs 03, 20 §5.4, 01 UI conventions)
+import * as store from '../js/store.js';
+import * as MAP from '../js/map.js';
+import * as LG from '../js/log.js';
+import * as LU from '../js/log-ui.js';
+import * as UI from '../js/ui.js';
+import { setClock } from '../js/campaign.js';
+const out = []; let pass = 0, fail = 0;
+const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
+const click = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
+const confirmYes = async () => { await tick(); const b = document.querySelector('.modal [data-a="yes"]') || document.querySelector('[data-a="yes"]'); ok('confirm box shown', !!b); b && click(b); await tick(); };
+const confirmNo = async () => { await tick(); const b = document.querySelector('[data-a="no"]'); ok('confirm box shown (cancel)', !!b); b && click(b); await tick(); };
+try {
+  await store.init({ local: true });
+  setClock({ year: 1105, day: 42, hour: 9 });
+  const root = document.getElementById('root');
+
+  // ---- Delete system ----
+  const sys = hex => ({ id: hex, hex, name: 'Test ' + hex, uwp: 'A867977-C', bases: '', zone: '', pbg: '100', stars: 'G2 V', notes: '' });
+  store.put('systems', sys('0101'), 0); store.put('systems', sys('0102'), 0);
+  store.put('markets', { id: '0101', tons: {}, prices: {}, extra: [] }, 0);
+  store.put('drafts', { id: 'dr1', hex: '0101' }, 0); store.put('drafts', { id: 'dr2', hex: '0102' }, 0);
+  store.put('business', { id: '0101', hq: 1, holdings: [], warehouse: [] }, 0);
+  const l = MAP.systemLinks('0101');
+  ok('links: market', !!l.market); ok('links: one draft', l.drafts.length === 1); ok('links: business', !!l.business);
+  // through the panel: select the hex, find the button outside the edit form, cancel, then confirm
+  let n = 0; const rr = () => { n++; MAP.render(root); };
+  MAP.bind(root, rr, () => {}); MAP.render(root);
+  const g = root.querySelector('g[data-hex="0101"]'); ok('hex on map', !!g); click(g); await tick();
+  const btn = root.querySelector('[data-delsys="0101"]');
+  ok('delete button shown', !!btn); ok('delete button not inside the edit form', btn && !btn.closest('details'));
+  click(btn); await confirmNo();
+  ok('cancel keeps the system', !!store.get('systems', '0101'));
+  click(root.querySelector('[data-delsys="0101"]')); await confirmYes();
+  ok('system deleted', !store.get('systems', '0101'));
+  ok('market deleted', !store.get('markets', '0101'));
+  ok('its draft deleted', !store.get('drafts', 'dr1'));
+  ok('other draft kept', !!store.get('drafts', 'dr2'));
+  ok('business deleted', !store.get('business', '0101'));
+  ok('other system kept', !!store.get('systems', '0102'));
+  ok('panel now shows an empty hex', /No system recorded here/.test(root.textContent));
+
+  // ---- Clear the captain's log ----
+  root.innerHTML = '';
+  const lroot = document.createElement('div'); document.body.append(lroot);
+  LG.addNote('Day one note'); LG.addEntry({ text: 'Earlier day', kind: 'note' }, { year: 1105, day: 40, hour: 3 });
+  LG.setSetting('style', 'captain'); LG.setSetting('auto', false);
+  ok('two days logged', LG.days().length === 2);
+  LU.bind(lroot, () => LU.render(lroot), () => {}); LU.render(lroot);
+  const cb = lroot.querySelector('[data-lg="clearall"]'); ok('clear log button shown', !!cb && !cb.disabled);
+  click(cb); await confirmNo(); ok('cancel keeps the log', LG.days().length === 2);
+  click(lroot.querySelector('[data-lg="clearall"]')); await confirmYes();
+  ok('log cleared', LG.days().length === 0 && store.all('log').length === 0);
+  ok('log settings kept', LG.settings().auto === false);
+  ok('clear button disabled when empty', lroot.querySelector('[data-lg="clearall"]')?.disabled === true);
+  lroot.remove();
+
+  // ---- Clear the roll log ----
+  UI.logRoll({ label: 'Test', total: 7 }); UI.logRoll({ label: 'Test 2', total: 4 });
+  ok('two rolls', UI.rolls().length === 2);
+  let fired = 0; document.addEventListener('rolled', () => fired++);
+  UI.clearRolls();
+  ok('rolls cleared', UI.rolls().length === 0);
+  ok('rolls cleared in storage', localStorage.getItem('trav-app:rolls') === null);
+  ok('rolled event fired', fired === 1);
+} catch (e) { fail++; out.push('CRASH ' + (e.stack || e)); }
+document.getElementById('o').textContent = `${pass} passed, ${fail} failed\n` + out.join('\n');
+</script></body></html>

@@ -33,13 +33,14 @@ Selecting a hex opens its panel. The panel shows:
 - **UWP table:** each digit with its Core description (Core p.249-261), the atmosphere gear needed, contraband by government, and law restrictions.
 - **World tags:** the mainworld's two tags ([World tags](#world-tags)), with their lists, Fits line and controls.
 - **Summary:** PBG, stars and allegiance, and whether the system is on an Xboat route. Then its route links and the news tool ([Xboat and other routes](#system-panel)). If the system has WBH detail, a list of every world and moon with its key data.
-- **Edit form:** UWP (changing it recomputes the trade codes), bases, zone, PBG, stars, allegiance, remarks. Also a delete button.
+- **Edit form:** UWP (changing it recomputes the trade codes), bases, zone, PBG, stars, allegiance, remarks.
 - **Notes.**
 - **Buttons:**
   - **System map and travel:** see [05-travel.md](05-travel.md) and [06-system-map.md](06-system-map.md).
   - **Mainworld map:** see [07-world-map.md](07-world-map.md). Refused for a belt or station mainworld.
   - **Set as ship location**, **Trade from here** and **Detail with the WBH wizard**.
 - **Nearby systems:** those within the ship's jump rating (at least 1), nearest first, up to 12.
+- **Delete system** (at the foot of the panel; `deleteSystem` in `js/map.js`). After a confirmation that names what goes, it deletes the system record and the records keyed to its hex: its trade market, any WBH wizard draft for the hex, and a business there. It keeps Xboat routes (a route can end at an empty hex), ships located at the hex (their location shows "no system recorded") and log entries that name it. Trade routes rebuild from the remaining systems. Added 2026-12-29; before that the button sat in the edit form and deleted only the system record.
 
 An empty hex offers: create with the WBH wizard, quick-roll a Core mainworld, or add a blank system.
 

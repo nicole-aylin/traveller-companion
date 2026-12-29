@@ -158,7 +158,6 @@ function panel(hex, s) {
       </div>
       <label>On an Xboat route (port size at least 6, Starports p.59)<select data-xboat="1">${[['auto', `From the routes (${XB.xboatHexes().has(hex) ? 'on a route' : 'not on a route'})`], ['yes', 'Always'], ['no', 'Never']].map(([k, t]) => `<option value="${k}" ${XB.xboatSetting(s) === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Remarks / trade codes<input id="sys-remarks" value="${esc(s.remarks ?? codes.join(' '))}"></label>
-      <button class="danger ghost" data-delsys="${hex}">Delete system</button>
     </details>
     <label>Notes<textarea id="sys-notes" rows="4">${esc(s.notes)}</textarea></label>
     <div class="col">
@@ -168,7 +167,22 @@ function panel(hex, s) {
       <a class="btn" href="#trade" data-tradefrom="${hex}">Trade from here</a>
       <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
     </div>
-    ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}`;
+    ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}
+    <div class="row end"><button class="danger ghost" data-delsys="${hex}">Delete system</button></div>`;
+}
+
+// What deleting a system takes with it: its market, any wizard draft for the hex and a business there.
+// Routes, ships' locations and log entries that name the hex are kept.
+export function systemLinks(hex) {
+  return { market: store.get('markets', hex) || null, drafts: store.all('drafts').filter(d => d.hex === hex), business: store.get('business', hex) || null };
+}
+export function deleteSystem(hex) {
+  const l = systemLinks(hex);
+  if (l.market) store.del('markets', hex);
+  for (const d of l.drafts) store.del('drafts', d.id);
+  if (l.business) store.del('business', hex);
+  store.del('systems', hex);
+  return l;
 }
 
 // The food availability score (HR-10): band, price factor, supply and variety, with its terms on hover
@@ -300,7 +314,13 @@ export function bind(root, rerender, go) {
     if (b.dataset.xrnews) { const q = XU.runNews(root, b.dataset.xrnews); if (q) { news = q; rerender(); } return; }
     if (b.dataset.quick) { sysSave(quickWorld(b.dataset.quick), 0); rerender(); toast('Mainworld rolled with the Core Rulebook method'); }
     if (b.dataset.blank) { sysSave({ id: b.dataset.blank, hex: b.dataset.blank, name: 'New system', uwp: 'X000000-0', bases: '', zone: '', pbg: '000', stars: '', notes: '' }, 0); rerender(); }
-    if (b.dataset.delsys) { if (await confirmBox('Delete this system and everything recorded for it?')) { store.del('systems', b.dataset.delsys); rerender(); } }
+    if (b.dataset.delsys) {
+      const hex = b.dataset.delsys, sy = store.get('systems', hex), l = systemLinks(hex);
+      const also = [l.market && 'its trade market', l.drafts.length && `${l.drafts.length === 1 ? 'its' : l.drafts.length} WBH wizard draft${l.drafts.length === 1 ? '' : 's'}`, l.business && 'your business there (headquarters, holdings and warehouse)'].filter(Boolean);
+      const here = store.all('ships').filter(x => x.location?.hex === hex).map(x => x.name);
+      const msg = `Delete ${sy?.name || 'the system'} (${hex}) and everything recorded for it (UWP, WBH details, world tags, notes)${also.length ? ', and ' + also.join(', ') : ''}? This cannot be undone.${here.length ? ` ${here.join(', ')} stay${here.length === 1 ? 's' : ''} at hex ${hex}.` : ''} Xboat routes and log entries are kept.`;
+      if (await confirmBox(msg)) { deleteSystem(hex); toast(`${sy?.name || hex} deleted`); rerender(); }
+    }
     if (b.dataset.here) { const sh = store.get('ships', currentShipId()); if (!sh) { toast('Add a ship first (Ship tab)'); return; } const to = b.dataset.here; if (sh.location?.hex === to) { toast(`${sh.name} is already here`); return; }
       const due = TF.brokenByLeaving(sh); const warn = [...(due.length ? [TF.dueText(due).replace(/\.$/, '') + ' Moving the ship breaks ' + (due.length > 1 ? 'them' : 'it')] : []), ...MX.arrivalWarnings(to), ...P.arrivalWarnings(to, sh)]; if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;
       TF.breakContracts(sh, LG.chronicle);

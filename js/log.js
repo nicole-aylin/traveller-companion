@@ -84,6 +84,8 @@ export function deleteEntry(id) {
   const f = findEntry(id); if (!f) return false;
   f.d.entries = f.d.entries.filter(x => x.id !== id); save(f.d, 0); return true;
 }
+// Clear the whole captain's log: every day page, its entries and summary. The log settings (meta/log) stay.
+export function clearAll() { const ds = store.all('log'); for (const d of ds) store.del('log', d.id); return ds.length; }
 export function setTitle(id, title) { const d = dayDoc(id); d.title = String(title || ''); save(d, 0); }
 
 // ---------- summary ----------

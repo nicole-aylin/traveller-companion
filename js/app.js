@@ -4,7 +4,7 @@ import * as ship from './ship.js';
 import * as map from './map.js';
 import * as wizard from './wizard.js';
 import * as trade from './trade.js';
-import { $, $$, esc, modal, rolls, quickRoll, diceHTML, openRoll, saveFile } from './ui.js';
+import { $, $$, esc, modal, rolls, clearRolls, confirmBox, quickRoll, diceHTML, openRoll, saveFile } from './ui.js';
 import { opts, setOpt, syncOptions, now, setClock, advance } from './campaign.js';
 import { OPTIONS } from './companion.js';
 import * as P from './ports.js';
@@ -146,8 +146,9 @@ function rollLogDialog() {
     <form id="q-form" class="row"><input id="q-expr" placeholder="e.g. 4D+2" aria-label="Dice expression"><button class="primary">Roll</button><button type="button" id="q-task" class="ghost">Task check…</button></form>
     <div id="q-out" aria-live="polite"></div>
     <h3>Names</h3><div class="row wrap"><button class="ghost" data-names="npc">NPC name</button><button class="ghost" data-names="ship">Ship name</button><button class="ghost" data-names="system">System name</button></div>
-    <h3>Recent rolls</h3><ol class="rolllog" id="q-log"></ol>`);
-  const draw = () => { $('#q-log', m.el).innerHTML = rolls().map(r => `<li><b>${esc(r.total)}</b> ${esc(r.label)}${r.effect != null ? ` <span class="muted">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''} <span class="muted small">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></li>`).join('') || '<li class="muted">No rolls yet.</li>'; };
+    <div class="row between"><h3>Recent rolls</h3><button class="ghost small danger" id="q-clear">Clear</button></div><ol class="rolllog" id="q-log"></ol>
+    <p class="small muted">The last 60 rolls, kept in this browser only.</p>`);
+  const draw = () => { $('#q-clear', m.el).disabled = !rolls().length; $('#q-log', m.el).innerHTML = rolls().map(r => `<li><b>${esc(r.total)}</b> ${esc(r.label)}${r.effect != null ? ` <span class="muted">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''} <span class="muted small">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></li>`).join('') || '<li class="muted">No rolls yet.</li>'; };
   const doRoll = expr => {
     let r;
     if (expr.toUpperCase() === 'D66') { const a = 1 + Math.floor(Math.random() * 6), b = 1 + Math.floor(Math.random() * 6); r = { dice: [a, b], total: a * 10 + b }; import('./ui.js').then(u => u.logRoll({ label: 'D66', total: r.total, dice: r.dice })); }
@@ -155,7 +156,7 @@ function rollLogDialog() {
     $('#q-out', m.el).innerHTML = r ? `<div class="result"><div class="dice">${diceHTML(r.dice)}</div><div><div class="big-num">${r.total}</div><div>${esc(expr.toUpperCase())}</div></div></div>` : `<p>Can't read "${esc(expr)}". Try 2D, 3D+1, D3 or 1DD.</p>`;
     setTimeout(draw, 0);
   };
-  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
+  m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-clear') { confirmBox(`Clear the ${rolls().length} recent roll${rolls().length === 1 ? '' : 's'} saved in this browser? This cannot be undone.`, 'Clear').then(ok => { if (ok) { clearRolls(); draw(); } }); return; } if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
   $('#q-form', m.el).addEventListener('submit', e => { e.preventDefault(); const v = $('#q-expr', m.el).value.trim(); if (v) doRoll(v); });
   draw();
 }

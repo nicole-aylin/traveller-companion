@@ -152,6 +152,10 @@ Claude's entries are shown with the "Claude" mark and count towards the summary 
 - **Export** (§6) writes the log as Markdown, so Claude in a chat or in this folder can read it to recall what happened and summarise a day, a week or a whole trip.
 - For Claude Code in this folder: the exported files go in `campaign/log/` (one file per campaign year, `campaign/log/1105.md`). When the user asks the referee to summarise a day, Claude reads that day's section, writes the summary, and can append it as a `claude` entry in the same format for the user to import (L9).
 
+### 5.4 Clearing the log
+
+**Clear the log…** in Log settings and files (after a confirmation that gives the number of entries and days) deletes every day page, with its entries, title and summary (`clearAll` in `js/log.js`). The log settings (`meta/log`) and the Missions tab are kept. It cannot be undone, so the confirmation suggests exporting first. Added 2026-12-29 for starting a new campaign.
+
 ## 6. Export and import format
 
 **Export** on the Log view saves a Markdown file of a day range (default: the whole log) with `saveFile` ([01 Downloads](01-architecture.md#downloads)). The format is meant for people and for Claude, and imports back without loss:
