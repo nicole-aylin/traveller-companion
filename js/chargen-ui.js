@@ -10,22 +10,27 @@ import { nameBtn } from './names-ui.js';
 import { opts as campOpts } from './campaign.js';
 import * as C from './companion.js';
 import { charDM } from './rules.js';
+import * as LF from './looks-family.js';
 
 export const isDraft = ch => ch?.creation?.status === 'draft';
 export function newDraftRecord() {
   const g = G.newDraft();
   return { name: 'New Traveller (wizard)', species: 'Human', ancestry: '', age: 18, chars: { ...g.ch.chars }, skills: [], creation: { status: 'draft', startedAt: Date.now() }, wiz: g };
 }
-const STEPS = [['identity', 'Identity'], ['chars', 'Characteristics'], ['home', 'Homeworld'], ['terms', 'Careers'], ['muster', 'Mustering out'], ['finish', 'Finish']];
+const ALL_STEPS = [['identity', 'Identity'], ['chars', 'Characteristics'], ['family', 'Family'], ['home', 'Homeworld'], ['looks', 'Appearance'], ['terms', 'Careers'], ['muster', 'Mustering out'], ['finish', 'Finish']];
+// Family (SPICA CB3) comes before the homeworld so its skills count against the background allowance; appearance after it, so the homeworld Size is known
+const steps = g => ALL_STEPS.filter(([k]) => !(k === 'family' && g.opts.spicaFamily === false) && !(k === 'looks' && g.opts.spicaPhysical === false));
+const num = g => steps(g).findIndex(x => x[0] === g.step) + 1;
+const nextName = g => { const st = steps(g); const i = st.findIndex(x => x[0] === g.step); return (st[i + 1]?.[1] || '').toLowerCase(); };
 const opt = (v, cur, l) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`;
 const btn = (attrs, label, cls = '') => `<button class="${cls}" ${attrs}>${label}</button>`;
 const lastLog = (g, n = 1) => g.log.slice(-n).map(l => esc(l.label)).join('<br>');
 
 // ---------- the page ----------
 export function html(rec) {
-  const g = rec.wiz; const i = STEPS.findIndex(s => s[0] === g.step);
+  const g = rec.wiz; const STEPS = steps(g); const i = STEPS.findIndex(s => s[0] === g.step);
   return `<section class="card wz">
-    <div class="row wrap between"><h2>Character creation wizard</h2><span class="small muted">Core Rulebook p.8–57 · draft saved as you go</span></div>
+    <div class="row wrap between"><h2>Character creation wizard</h2><span class="small muted">Core Rulebook p.8–57${g.opts.spicaPhysical !== false || g.opts.spicaFamily !== false ? ', SPICA Career Book 3 p.11–17' : ''} · draft saved as you go</span></div>
     <ol class="wz-steps">${STEPS.map(([k, n], j) => `<li class="${j === i ? 'on' : j < i ? 'done' : ''}">${n}</li>`).join('')}</ol>
     <div class="wz-grid"><div class="wz-main">${screen(g)}</div><aside class="wz-side">${side(g)}</aside></div>
     <div class="row end"><button class="danger ghost" data-wz="discard">Discard draft</button></div>
@@ -40,13 +45,17 @@ function side(g) {
     <p class="small"><b>Connections:</b> ${['ally', 'contact', 'rival', 'enemy', 'rivalOrEnemy'].map(k => [k, g.conns.filter(c => c.kind === k).length]).filter(x => x[1]).map(([k, n]) => `${n} ${k === 'rivalOrEnemy' ? 'rival or enemy' : k}`).join(', ') || '–'}</p>
     ${g.cash || g.shares || g.gear.length ? `<p class="small"><b>Benefits:</b> ${[g.cash ? cr(g.cash) : '', g.shares ? `${g.shares} Ship Shares` : '', ...g.gear].filter(Boolean).map(esc).join(', ')}</p>` : ''}
     ${g.debt ? `<p class="small neg">Debt ${cr(g.debt)}</p>` : ''}
+    ${g.phys?.height ? `<p class="small"><b>Looks:</b> ${esc(LF.looksLine(g.phys))}</p>` : ''}
+    ${g.family?.structure ? `<p class="small"><b>Family:</b> ${esc(LF.familyLine(g))}</p>` : ''}
     <details class="small"><summary>Roll log (${g.log.length})</summary><ol class="wz-log">${g.log.slice(-40).reverse().map(l => `<li>${esc(l.label)}</li>`).join('')}</ol></details>`;
 }
 function screen(g) {
   switch (g.step) {
     case 'identity': return identity(g);
     case 'chars': return charsScreen(g);
+    case 'family': return familyScreen(g);
     case 'home': return home(g);
+    case 'looks': return looksScreen(g);
     case 'terms': return terms(g);
     case 'muster': return muster(g);
     case 'finish': return finish(g);
@@ -57,7 +66,7 @@ function screen(g) {
 // ---------- step 1 ----------
 function identity(g) {
   const ch = g.ch;
-  return `<h3>1. Who is this Traveller?</h3>
+  return `<h3>${num(g)}. Who is this Traveller?</h3>
     <div class="grid2">
       <label>Name<div class="name-row"><input id="wz-name" data-wz-k="ch.name" value="${esc(ch.name)}">${nameBtn('npc', 'wz-name')}</div></label>
       <label>Species<select data-wz-k="ch.species">${opt('Human', ch.species, 'Human')}</select></label>
@@ -66,6 +75,8 @@ function identity(g) {
       <label class="span2">Concept<input data-wz-k="ch.concept" value="${esc(ch.concept)}" placeholder="One line: what you want this Traveller to be"></label>
       <label>Player or NPC<select data-wz-k="ch.npc">${opt('false', String(!!ch.npc), 'Player character')}${opt('true', String(!!ch.npc), 'NPC')}</select></label>
     </div>
+    <div class="row wrap"><label class="check"><input type="checkbox" data-wz-opt="spicaFamily" ${g.opts.spicaFamily !== false ? 'checked' : ''}> Family background (SPICA CB3 p.15–17)</label>
+      <label class="check"><input type="checkbox" data-wz-opt="spicaPhysical" ${g.opts.spicaPhysical !== false ? 'checked' : ''}> Appearance and ageing looks (SPICA CB3 p.11–14)</label></div>
     <p class="small muted">Aliens (Core p.52–54) come in a later stage of the wizard.</p>
     <div class="row end">${btn('data-wz="next"', 'Next: characteristics', 'primary')}</div>`;
 }
@@ -73,7 +84,7 @@ function identity(g) {
 function charsScreen(g) {
   const ch = g.ch; const assign = g.opts.order === 'assign';
   const pool = g.rolled ? [...g.rolled] : null;
-  return `<h3>2. Characteristics (Core p.9)</h3>
+  return `<h3>${num(g)}. Characteristics (Core p.9)</h3>
     <div class="row wrap"><label class="inline">Order <select data-wz-k="opts.order">${opt('inOrder', g.opts.order, 'Roll in order, STR first')}${opt('assign', g.opts.order, 'Roll six, then assign')}</select></label>
       ${btn('data-wz="rollchars"', g.rolled ? 'Roll again' : 'Roll 2D six times', 'primary')}</div>
     ${g.rolled ? `<p class="small">Rolled: <b>${g.rolled.join(', ')}</b>${assign ? ' — assign each to a characteristic below.' : ''}</p>` : ''}
@@ -81,30 +92,85 @@ function charsScreen(g) {
       <tr>${K.CHAR_KEYS.map(k => `<td class="muted">DM ${sgn(charDM(ch.chars[k]))}</td>`).join('')}</tr></table>
     ${assign && pool ? `<p class="small muted">Assign by typing the rolled numbers into the boxes; the wizard checks they match the rolls.</p>` : ''}
     <p class="small muted">${G.socTitle(+ch.chars.SOC) ? `SOC ${ch.chars.SOC}: a possible title is ${G.socTitle(+ch.chars.SOC)} (Core p.11).` : ''} You can type scores by hand if you rolled real dice.</p>
-    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', 'Next: homeworld', 'primary')}</div>`;
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', `Next: ${nextName(g)}`, 'primary')}</div>`;
 }
 // ---------- step 5 (homeworld and background skills) ----------
 function home(g) {
   const ch = g.ch; const systems = store.all('systems').filter(s => s.uwp).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   const hw = ch.homeworld || {}; const u = parseUWP(hw.uwp); const codes = u ? tradeCodes(u) : [];
-  const n = G.bgCount(g);
-  return `<h3>3. Homeworld and background skills (Core p.9–10)</h3>
+  const n = G.bgFree(g); const fs = g.famSkills || []; const over = fs.length > G.bgCount(g);
+  return `<h3>${num(g)}. Homeworld and background skills (Core p.9–10)</h3>
     <div class="grid2">
       <label>From the map<select data-wz="pickworld">${opt('', hw.hex || '', '(type one below)')}${systems.map(s => opt(s.id, hw.hex || '', `${s.name || s.id} ${s.uwp}`)).join('')}</select></label>
       <label>Name<input data-wz-k="ch.homeworld.name" value="${esc(hw.name || '')}"></label>
       <label>UWP<input data-wz-k="ch.homeworld.uwp" value="${esc(hw.uwp || '')}" placeholder="e.g. C544754-8"></label>
       <div class="small muted">${codes.length ? 'Trade codes: ' + codes.join(' ') + '. Pick skills that fit the world (Core p.10).' : ''}</div>
     </div>
-    <p>Background skills at level 0: <b>${n}</b> (3 + EDU DM ${sgn(G.dmOf(g, 'EDU'))}).</p>
-    <div class="chips wrap">${K.BACKGROUND.map(s => `<label class="check"><input type="checkbox" data-wz-bg="${esc(s)}" ${g.bg.includes(s) ? 'checked' : ''}> ${esc(s)}</label>`).join('')}</div>
+    <p>Background skills at level 0: <b>${G.bgCount(g)}</b> (3 + EDU DM ${sgn(G.dmOf(g, 'EDU'))})${fs.length ? `, ${fs.length} already from family events (SPICA CB3 p.17), so <b>${n}</b> to choose` : ''}.</p>
+    ${fs.length ? `<p class="small">From family: ${fs.map((f, i) => `${esc(G.label(f.name, f.spec))} 0${over ? ' ' + btn(`data-wz="famdrop" data-i="${i}"`, 'Drop', 'ghost') : ''}`).join(', ')}${over ? ' <span class="neg">More than the allowance: drop some.</span>' : ''}</p>` : ''}
+    <div class="chips wrap">${K.BACKGROUND.map(s => { const fam = fs.some(f => f.name === s); return `<label class="check"><input type="checkbox" data-wz-bg="${esc(s)}" ${g.bg.includes(s) || fam ? 'checked' : ''} ${fam ? 'disabled' : ''}> ${esc(s)}${fam ? ' (family)' : ''}</label>`; }).join('')}</div>
     <p class="small ${g.bg.length > n ? 'neg' : 'muted'}">${g.bg.length} of ${n} chosen.</p>
-    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', 'Next: careers', 'primary')}</div>`;
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', `Next: ${nextName(g)}`, 'primary')}</div>`;
+}
+
+// ---------- family background (SPICA CB3 p.15-17) ----------
+const fam = g => LF.fam(g);
+function famBlock(g, e) { const d = LF.EVENTS[e.d66]; return pushBlock(g, `${e.d66} ${d.name}`, { t: LF.eventText(e), fx: d.fx || [] }, { host: fam(g), family: true }); }
+function rollFamEvents(g) { const F = fam(g); const n = LF.rollEventCount(g); F.rolledEvents = true; for (let i = 0; i < n; i++) { const e = LF.rollEvent(g); F.events.push(e); e.blockId = famBlock(g, e).id; } }
+function familyScreen(g) {
+  const F = fam(g); const v = LF.view(g);
+  const parents = F.parents.length ? F.parents.map((p, i) => `${p.role}${p.away ? ' (did not raise you)' : ''}${v.parents[i].alive ? '' : ' <span class="muted">(dead by 18)</span>'}`).join(', ') : '';
+  const gp = (F.grandparents || []).map(x => `${esc(F.parents[x.parent]?.role || '?')}'s side: ${v.grandAlive ? esc(LF.GRANDPARENTS[x.n]) : 'dead'}`).join('; ');
+  const ev = F.events.map((e, i) => { const bk = F.blocks.find(x => x.id === e.blockId); const used = bk && Object.keys(bk.used).length; const cf = LF.conflict(g, e.d66, i);
+    return `${bk ? blockHTML(g, bk) : ''}${cf ? `<p class="small neg">${esc(cf)}</p>` : ''}${used ? '' : `<div class="row wrap small">${btn(`data-wz="famreroll" data-i="${i}"`, 'Re-roll', 'ghost')}<select id="wz-famc-${i}">${LF.D66.map(d => opt(d, e.d66, `${d} ${LF.EVENTS[d].name}`)).join('')}</select>${btn(`data-wz="famchoose" data-i="${i}"`, 'Choose this instead', 'ghost')}</div>`}`; }).join('');
+  return `<h3>${num(g)}. Family background (SPICA CB3 p.15–17)</h3>
+    <p class="small muted">The family as it stands when you turn 18. Roll each part in order, or roll it all at once; you can pick the structure by hand.</p>
+    <div class="row wrap">${btn('data-wz="famall"', 'Roll the whole family', 'primary')}</div>
+    <ol class="wz-check">
+      <li><b>Structure</b> (2D) ${btn('data-wz="famstruct"', F.structure ? 'Roll again' : 'Roll')} <select data-wz-fam="structure">${opt('', F.structure || '', '(choose)')}${Object.entries(LF.STRUCTURES).map(([k, n]) => opt(k, F.structure || '', n)).join('')}</select>
+        ${F.structure ? `<div class="small">${esc(LF.STRUCTURES[F.structure])}${F.years ? `, together ${F.years} years` : ''}${F.partners ? `: your ${F.serialParent} has had ${F.partners} partners` : ''}. ${parents ? 'Parents: ' + parents + '.' : F.structure === 'orphan' ? 'You fended for yourself, or went through foster homes.' : ''}${v.step ? ' A step-parent.' : ''}</div>` : ''}</li>
+      <li><b>Grandparents</b> (1D for each parent) ${F.parents.length ? btn('data-wz="famgp"', gp ? 'Roll again' : 'Roll') : '<span class="small muted">no parents to roll for</span>'}${gp ? `<div class="small">${gp}</div>` : ''}</li>
+      <li><b>Siblings</b> (1D, then 1D for your place) ${btn('data-wz="famsib"', F.children ? 'Roll again' : 'Roll')}${F.children ? `<div class="small">${F.children === 1 ? 'An only child' : `${F.children} children; you are number ${F.position} by age`}${v.siblingsDead.length ? `; a ${v.siblingsDead.join(' and a ')} died${F.children === 1 ? ' (in infancy, or hidden from you)' : ''}` : ''}${v.twin ? '; and a twin you do not know about' : ''}.</div>` : ''}</li>
+      <li><b>Extended family</b> (optional: 2D aunts and uncles, 1D cousins each, 1D nieces and nephews per sibling) ${btn('data-wz="famext"', F.aunts != null ? 'Roll again' : 'Roll')}${F.aunts != null ? `<div class="small">${F.aunts} aunts and uncles, ${F.cousins} cousins${F.children > 1 ? `, ${F.nieces} nieces and nephews` : ''}.</div>` : ''}</li>
+      <li><b>Family events</b> (1D events, each d66) ${F.rolledEvents ? '' : btn('data-wz="famevents"', 'Roll')}
+        <div class="small muted">Skills from these count against your background skills. If an event contradicts the family, re-roll it or choose another.</div>
+        <div class="wz-blocks">${ev}</div></li>
+    </ol>
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', `Next: ${nextName(g)}`, 'primary')}</div>`;
+}
+// ---------- appearance (SPICA CB3 p.11-14) ----------
+function looksScreen(g) {
+  const p = g.phys || {}; const size = LF.worldSize(g); const c = g.ch.chars;
+  const inp = (k, v, type = 'text', cls = '') => `<input class="${cls}" type="${type}" data-wz-ph="${k}" value="${esc(v ?? '')}">`;
+  const sel = (k, list, v) => `<select data-wz-ph="${k}">${opt('', v || '', '–')}${list.map(x => opt(x, v || '', x)).join('')}</select>`;
+  const colours = ['Brown', 'Blue', 'Green', 'Hazel', 'Grey', 'Red', 'Violet'];
+  return `<h3>${num(g)}. Appearance (SPICA CB3 p.11–14)</h3>
+    <p class="small muted">As at 18. Roll, then change anything you like: the book allows choosing. Height ${LF.H_BASE(+c.STR)} cm from STR ${c.STR}; mass ${LF.M_BASE(+c.END)} kg from END ${c.END}, ${sgn(LF.M_DEX[Math.max(0, Math.min(15, +c.DEX))])} kg for DEX ${c.DEX}.
+      ${size == null ? 'No homeworld Size known, so no world modifier.' : size <= 1 ? `Homeworld Size ${size}: +0, artificial gravity assumed (the referee may use Size 2's +10 cm for a low-tech world, R-8 Q5).` : `Homeworld Size ${size}: ${sgn(LF.sizeMod(size))} cm.`}</p>
+    <div class="row wrap">${btn('data-wz="rolllooks"', p.height ? 'Roll again' : 'Roll appearance', 'primary')}</div>
+    <div class="grid2">
+      <label>Height (cm)${inp('height', p.height, 'number')}</label>
+      <label>Mass (kg)${inp('mass', p.mass, 'number')}</label>
+      <label>Skin tone${sel('skin', LF.SKIN, p.skin)}</label>
+      <label>Hair${sel('hair', ['Black', 'Brown', 'Blonde', 'White'], p.hair)}</label>
+      <label>Hair shade${inp('hairShade', p.hairShade)}</label>
+      <label>Eye intensity${inp('eyeIntensity', p.eyeIntensity)}</label>
+      <label>Left eye<input list="wz-eyes" data-wz-ph="eyeL" value="${esc(p.eyes?.[0] || '')}"></label>
+      <label>Right eye<input list="wz-eyes" data-wz-ph="eyeR" value="${esc(p.eyes?.[1] || '')}"></label>
+      <label class="span2">Distinguishing marks${inp('distinguishing', p.distinguishing)}</label>
+    </div>
+    <datalist id="wz-eyes">${colours.map(x => `<option value="${x}">`).join('')}</datalist>
+    <div class="row wrap"><label class="check"><input type="checkbox" data-wz-ph="albinism" ${p.albinism ? 'checked' : ''}> Albinism</label>
+      <label class="check"><input type="checkbox" data-wz-ph="genderOffset" ${p.genderOffset ? 'checked' : ''} ${p.height ? '' : 'disabled'}> Female height and mass (−10 cm, −4 kg; optional, CB3 p.12)</label></div>
+    ${p.height ? `<p class="small">${esc(LF.looksLine(p))}.${p.heterochromia ? ' Heterochromia: each eye a different colour.' : ''} Blonde includes red and ginger; pick the shade.</p>` : ''}
+    ${g.opts.spicaPhysical !== false ? '<p class="small muted">Through your careers, height and mass change with age (CB3 p.13–14): −5 cm at the end of terms 6, 8, 10…; +4 kg a term to term 8 (none in an active career to term 5), −4 kg from term 10; each physical skill at 1+ takes 1 kg off.</p>' : ''}
+    <div class="row end">${btn('data-wz="back"', 'Back', 'ghost')}${btn('data-wz="next"', `Next: ${nextName(g)}`, 'primary')}</div>`;
 }
 
 // ---------- step 7-8: terms ----------
 function terms(g) {
   const past = g.terms.map(t => `<li>Term ${t.n} (age ${t.ageAtEnd - 4}–${t.ageAtEnd}): ${t.kind === 'career' ? `${esc(G.career(t.career).name)}, ${esc(G.career(t.career).assign[t.assign]?.name || '')}${t.survived === false ? ' · mishap' : ''}${t.advanced ? ' · promoted' : ''}${t.commissioned ? ' · commissioned' : ''}` : (t.kind === 'uni' ? 'University' : 'Military academy') + (t.graduated ? (t.honours ? ' · graduated with honours' : ' · graduated') : ' · did not graduate')}</li>`).join('');
-  return `<h3>4. Careers (Core p.16–20)</h3>
+  return `<h3>${num(g)}. Careers (Core p.16–20)</h3>
     ${past ? `<ol class="small">${past}</ol>` : ''}
     ${g.term ? termScreen(g) : startScreen(g)}`;
 }
@@ -210,8 +276,8 @@ function eduScreen(g) {
 // ---------- effect blocks ----------
 let bid = 0;
 export function pushBlock(g, title, entry, extra = {}) {
-  const host = g.term || g; host.blocks = host.blocks || [];
-  const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...extra };
+  const { host: h, ...rest } = extra; const host = h || g.term || g; host.blocks = host.blocks || [];
+  const b = { id: 'b' + Date.now().toString(36) + (bid++), title, t: entry?.t || '', fx: entry?.fx || [], used: {}, ...rest };
   host.blocks.push(b); return b;
 }
 const allSkillOpts = (noJack = false) => SKILLS.filter(s => !(noJack && s.name === 'Jack-of-All-Trades')).flatMap(s => (s.specs ? s.specs.map(sp => ({ name: s.name, spec: sp })) : [{ name: s.name, spec: '' }]));
@@ -219,14 +285,14 @@ const haveOpts = ch => ch.skills.filter(s => s.level >= 0).flatMap(s => { const 
 function fxControl(g, b, f, i) {
   const used = b.used[i]; const id = `${b.id}-${i}`; const go = (label, extra = '') => used ? `<span class="tag ok">✓ ${esc(used === true ? label : used)}</span>` : btn(`data-wz="fx" data-b="${b.id}" data-i="${i}" ${extra}`, label);
   const sel = list => `<select id="fx-${id}">${list.map((o, j) => opt(j, 0, o.label || G.label(o.name, o.spec))).join('')}</select>`;
-  if (f.note) return `<span class="small">${esc(f.note)}</span>`;
+  if (f.note && Object.keys(f).every(k => k === 'note')) return `<span class="small">${esc(f.note)}</span>`;   // a note alone; with another effect it labels that effect
   if (f.skill) { const o = G.options(f.skill); return o.length > 1 && !used ? sel(o) + go('Gain') : go(`Gain ${o[0]?.label || f.skill}`); }
   if (f.one) { const o = f.one.flatMap(x => G.options(x)); return used ? go('') : sel(o) + go('Gain'); }
   if (f.anyInc) { const o = f.any ? allSkillOpts() : haveOpts(g.ch); return used ? go('') : sel(o) + go(f.any ? 'Raise any skill +1' : 'Raise a skill you have +1'); }
   if (f.anySkill != null) { const o = allSkillOpts(f.noJack); return used ? go('') : sel(o) + go(f.anySkill === 'inc' ? 'Raise +1' : `Gain at level ${f.anySkill}`); }
   if (f.conn) {
     if (f.conn === 'rivalOrEnemy') return used ? go('') : go('A Rival', 'data-v="rival"') + go('An Enemy', 'data-v="enemy"');
-    return go(`${f.n ? f.n + ' ' : 'A '}${f.conn === 'ally' ? 'Ally' : f.conn[0].toUpperCase() + f.conn.slice(1)}${f.n ? '(s)' : ''}${f.note ? ` (${f.note})` : ''}`);
+    return go(`${f.n ? f.n + ' ' : /^[ae]/.test(f.conn) ? 'An ' : 'A '}${f.conn === 'ally' ? 'Ally' : f.conn[0].toUpperCase() + f.conn.slice(1)}${f.n ? '(s)' : ''}${f.note ? ` (${f.note})` : ''}`);
   }
   if (f.betray) return used ? go('') : go('They become a Rival', 'data-v="rival"') + go('They become an Enemy', 'data-v="enemy"');
   if (f.advDM) return go(`DM${sgn(f.advDM)} to the next advancement roll`);
@@ -235,6 +301,7 @@ function fxControl(g, b, f, i) {
   if (f.survDM) return go(`DM${sgn(f.survDM)} to ${f.career ? 'survival rolls in this career' : 'the next survival roll'}`);
   if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
   if (f.soc10) return go('SOC 10 or +1');
+  if (f.famSoc) return go(+g.ch.chars.SOC >= 11 ? 'SOC +1' : +g.ch.chars.SOC <= 9 ? 'SOC becomes 10' : 'SOC 10: no change');
   if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : 'Lose one Benefit roll');
   if (f.gamble) return used ? go('') : `<label class="inline">Wager <input id="fx-${id}-n" type="number" min="1" class="short" value="1"> Benefit rolls on</label> <select id="fx-${id}">${f.gamble.map((s, j) => opt(j, 0, s + ' 8+')).join('')}</select>` + go('Gamble');
   if (f.check) {
@@ -283,13 +350,15 @@ function lossControl(g, b, f, i) {
 function blockHTML(g, b) {
   return `<div class="wz-block"><b>${esc(b.title)}</b>${b.t ? ` <span>${esc(b.t)}</span>` : ''}${b.fx.length ? `<div class="row wrap">${b.fx.map((f, i) => fxControl(g, b, f, i)).join(' ')}</div>` : ''}</div>`;
 }
-function findBlock(g, id) { return (g.term?.blocks || []).find(b => b.id === id) || (g.blocks || []).find(b => b.id === id); }
+function findBlock(g, id) { return (g.term?.blocks || []).find(b => b.id === id) || (g.blocks || []).find(b => b.id === id) || (g.family?.blocks || []).find(b => b.id === id); }
 // Apply effect i of block b. el: the clicked button; root: the page
 function applyFx(g, b, i, el, root) {
   const f = b.fx[i]; const id = `${b.id}-${i}`; const val = el.dataset.v; const pick = () => +(root.querySelector(`#fx-${id}`)?.value || 0);
   const cid = g.term?.career && g.term.kind === 'career' ? g.term.career : g.cur; const r = cid && G.career(cid) ? G.rec(g, cid) : null; const why = b.title;
   let done = true;
-  if (f.skill) { const o = G.options(f.skill); const x = o[o.length > 1 ? pick() : 0]; G.applyOption(g, x, why); done = x.label; }
+  if (f.skill) { const o = G.options(f.skill); const x = o[o.length > 1 ? pick() : 0]; G.applyOption(g, x, why); done = x.label;
+    if (b.family && x.kind === 'skill') { (g.famSkills = g.famSkills || []).push({ name: x.name, spec: x.spec }); G.setBackground(g, g.bg); } }
+  else if (f.famSoc) { const v = +g.ch.chars.SOC; if (v >= 11) G.addChar(g, 'SOC', 1, why); else if (v <= 9) G.addChar(g, 'SOC', 10 - v, why); done = `SOC ${g.ch.chars.SOC}`; }
   else if (f.one) { const o = f.one.flatMap(x => G.options(x)); const x = o[pick()]; G.applyOption(g, x, why); done = x.label; if (f.one.some(s => /\d$/.test(s))) b.chosen = x; else b.chosen = x; }
   else if (f.anyInc || f.incTerm) { const o = f.any ? allSkillOpts() : haveOpts(g.ch); const x = o[pick()]; if (!x) { toast('No skill to raise'); return; } G.gainSkill(g, x.name, x.spec, null, why); done = `${G.label(x.name, x.spec)} +1`; }
   else if (f.anySkill != null) { const x = allSkillOpts(f.noJack)[pick()]; G.gainSkill(g, x.name, x.spec, f.anySkill === 'inc' ? null : f.anySkill, why); done = G.label(x.name, x.spec); }
@@ -363,7 +432,7 @@ function muster(g) {
   }).join('');
   const meds = g.injuries.map((inj, i) => `<li>${inj.points} point${inj.points > 1 ? 's' : ''} lost (${esc(inj.picks.map(p => p.k + ' ' + p.d).join(', '))}) in ${esc(G.career(inj.career)?.name || '?')}: ${inj.bill ? `employer pays ${Math.round(inj.bill.share * 100)}%; restoring costs you ${cr(inj.bill.cost)} ${inj.restored ? '<span class="tag ok">restored</span>' : inj.declined ? '<span class="tag">left as is</span>' : btn(`data-wz="restore" data-i="${i}"`, 'Restore') + btn(`data-wz="norestore" data-i="${i}"`, 'Leave it', 'ghost')}` : btn(`data-wz="medbill" data-i="${i}"`, 'Roll medical bills')}</li>`).join('');
   const blocks = g.blocks?.length ? `<div class="wz-blocks">${g.blocks.map(b => blockHTML(g, b)).join('')}</div>` : '';
-  return `<h3>5. Mustering out (Core p.46–49)</h3>
+  return `<h3>${num(g)}. Mustering out (Core p.46–49)</h3>
     <table class="small"><tr><th>Career</th><th>Terms</th><th>Rank</th><th>Rolls left</th><th></th></tr>${rows}</table>
     <p class="small muted">Cash rolls used ${g.cashRolls} of 3 · DM+1 on Cash with Gambler 1+ · DM+1 on all rolls from a career where you reached rank 5+.</p>
     ${blocks}
@@ -374,7 +443,7 @@ function muster(g) {
 // ---------- step 12 ----------
 function finish(g) {
   const o = campOpts(); const pk = g.pkg || '';
-  return `<h3>6. Finish (Core p.50–52)</h3>
+  return `<h3>${num(g)}. Finish (Core p.50–52)</h3>
     <label>Skills package (Core p.50)<select data-wz-k="pkg">${opt('', pk, '(none)')}${Object.keys(K.SKILL_PACKAGES).map(k => opt(k, pk, k[0].toUpperCase() + k.slice(1))).join('')}</select></label>
     ${pk ? `<p class="small">Tick the package skills this Traveller takes (in a party, each picks in turn until all are taken):</p><div class="chips wrap">${K.SKILL_PACKAGES[pk].map((s, j) => { const o = G.options(s); return `<label class="check"><input type="checkbox" data-wz-pk="${j}" ${(g.pkPicks || []).includes(j) ? 'checked' : ''}> ${o.length > 1 ? `<select data-wz-pks="${j}">${o.map((x, i) => opt(i, (g.pkSpec || {})[j] || 0, x.label)).join('')}</select>` : esc(s)}</label>`; }).join('')}</div>` : ''}
     <h4>People you know</h4>
@@ -391,8 +460,14 @@ const setPath = (o, path, v) => { const ks = path.split('.'); let x = o; for (co
 export function input(el, rec, save) {
   const g = rec.wiz; if (!g) return false;
   if (el.dataset.wzK) { let v = el.value; if (el.dataset.wzK === 'ch.npc') v = v === 'true'; setPath(g, el.dataset.wzK, v); if (el.dataset.wzK === 'ch.name') rec.name = (v || 'New Traveller') + ' (wizard)'; save(rec, 600); return el.tagName === 'SELECT' ? 'rerender' : true; }
+  if (el.dataset.wzOpt) { g.opts[el.dataset.wzOpt] = el.checked; save(rec, 0); return 'rerender'; }
+  if (el.dataset.wzPh) { const k = el.dataset.wzPh; const p = g.phys = g.phys || {};
+    if (k === 'genderOffset') LF.setGenderOffset(g, el.checked); else if (k === 'albinism') p.albinism = el.checked;
+    else if (k === 'height' || k === 'mass') p[k] = +el.value || 0; else if (k === 'eyeL' || k === 'eyeR') { p.eyes = p.eyes || ['', '']; p.eyes[k === 'eyeL' ? 0 : 1] = el.value; } else p[k] = el.value;
+    save(rec, 600); return el.type === 'checkbox' || el.tagName === 'SELECT' ? 'rerender' : true; }
+  if (el.dataset.wzFam === 'structure') { if (el.value && el.value !== fam(g).structure) { LF.setStructure(g, el.value); fam(g).grandparents = []; } save(rec, 0); return 'rerender'; }
   if (el.dataset.wzChar) { g.ch.chars[el.dataset.wzChar] = Math.max(0, Math.min(15, +el.value || 0)); save(rec, 600); return true; }
-  if (el.dataset.wzBg != null) { const s = el.dataset.wzBg; const bg = new Set(g.bg); if (el.checked) bg.add(s); else bg.delete(s); if (bg.size > G.bgCount(g)) { el.checked = false; toast(`Only ${G.bgCount(g)} background skills`); return true; } G.setBackground(g, [...bg]); save(rec, 0); return 'rerender'; }
+  if (el.dataset.wzBg != null) { const s = el.dataset.wzBg; const bg = new Set(g.bg); if (el.checked) bg.add(s); else bg.delete(s); if (bg.size > G.bgFree(g)) { el.checked = false; toast(`Only ${G.bgFree(g)} background skills to choose`); return true; } G.setBackground(g, [...bg]); save(rec, 0); return 'rerender'; }
   if (el.dataset.wzPk != null) { const j = +el.dataset.wzPk; const s = new Set(g.pkPicks || []); if (el.checked) s.add(j); else s.delete(j); g.pkPicks = [...s]; save(rec, 0); return true; }
   if (el.dataset.wzPks != null) { (g.pkSpec = g.pkSpec || {})[el.dataset.wzPks] = +el.value; save(rec, 0); return true; }
   if (el.dataset.wzConn != null) { g.conns[+el.dataset.wzConn].name = el.value; save(rec, 600); return true; }
@@ -402,17 +477,33 @@ export async function click(b, rec, { save, rerender, root, onDone }) {
   const g = rec.wiz; const a = b.dataset.wz; if (!a || !g) return false;
   const done = () => { rec.chars = { ...g.ch.chars }; save(rec, 0); rerender(); };
   const val = id => root.querySelector('#' + id)?.value;
-  const idx = STEPS.findIndex(s => s[0] === g.step);
+  const STEPS = steps(g); const idx = STEPS.findIndex(s => s[0] === g.step);
   if (a === 'discard') { if (await confirmBox('Discard this wizard draft? This cannot be undone.', 'Discard')) { store.del('chars', rec.id); onDone?.(null); rerender(); } return true; }
   if (a === 'next') {
     if (g.step === 'chars' && g.opts.order === 'assign' && g.rolled) { const have = K.CHAR_KEYS.map(k => +g.ch.chars[k]).sort((x, y) => x - y).join(); if (have !== [...g.rolled].sort((x, y) => x - y).join()) { toast('The scores don\u2019t match the six rolls'); return true; } }
-    if (g.step === 'home' && g.bg.length < G.bgCount(g) && !(await confirmBox(`Only ${g.bg.length} of ${G.bgCount(g)} background skills chosen. Go on anyway?`, 'Go on'))) return true;
+    if (g.step === 'home' && (g.famSkills || []).length > G.bgCount(g)) { toast('Drop family skills down to the background allowance first'); return true; }
+    if (g.step === 'home' && g.bg.length < G.bgFree(g) && !(await confirmBox(`Only ${g.bg.length} of ${G.bgFree(g)} background skills chosen. Go on anyway?`, 'Go on'))) return true;
     if (g.step === 'terms') { g.step = 'muster'; return done(), true; }
     g.step = STEPS[Math.min(STEPS.length - 1, idx + 1)][0]; done(); return true;
   }
   if (a === 'back') { g.step = STEPS[Math.max(0, idx - 1)][0]; done(); return true; }
   if (a === 'rollchars') { G.rollChars(g); logRoll({ label: `${g.ch.name || 'New Traveller'}: ${lastLog(g)}`, total: g.rolled.reduce((x, y) => x + y, 0) }); done(); return true; }
   if (a === 'pickworld') return true;
+  // family (SPICA CB3 p.15-17)
+  const F = fam(g); const famEv = i => { const e = F.events[i]; const bk = F.blocks.find(x => x.id === e.blockId); return { e, bk }; };
+  if (a === 'famall') { if (!F.structure) LF.rollStructure(g); if (!F.grandparents.length) LF.rollGrandparents(g); if (!F.children) LF.rollSiblings(g); if (!F.events.length && !F.rolledEvents) rollFamEvents(g); report(g); done(); return true; }
+  if (a === 'famstruct') { LF.rollStructure(g); report(g); done(); return true; }
+  if (a === 'famgp') { LF.rollGrandparents(g); report(g); done(); return true; }
+  if (a === 'famsib') { LF.rollSiblings(g); report(g); done(); return true; }
+  if (a === 'famext') { LF.rollExtended(g); report(g); done(); return true; }
+  if (a === 'famevents') { rollFamEvents(g); report(g); done(); return true; }
+  if (a === 'famreroll' || a === 'famchoose') {
+    const i = +b.dataset.i; const { bk } = famEv(i); if (bk && Object.keys(bk.used).length) { toast('Its effects are already taken'); return true; }
+    let d66; if (a === 'famchoose') d66 = +val(`wz-famc-${i}`); else { d66 = G.roll('1D') * 10 + G.roll('1D'); g.log.push({ label: `Family event re-rolled: ${d66} ${LF.EVENTS[d66].name}`, total: d66, term: 0 }); }
+    const e = LF.makeEvent(g, d66, i); const nb = famBlock(g, e); e.blockId = nb.id; F.blocks.splice(F.blocks.indexOf(nb), 1); F.blocks.splice(F.blocks.indexOf(bk), 1, nb); F.events[i] = e; report(g); done(); return true;
+  }
+  if (a === 'famdrop') { const i = +b.dataset.i; const f = g.famSkills[i]; const sk = g.ch.skills.find(x => x.name === f.name && x.spec === (f.spec || '') && x.level === 0); if (sk) g.ch.skills.splice(g.ch.skills.indexOf(sk), 1); g.famSkills.splice(i, 1); done(); return true; }
+  if (a === 'rolllooks') { LF.rollLooks(g); report(g); done(); return true; }
   // careers
   if (a === 'qualify') {
     const [cid, aid] = val('wz-career').split(':'); const r = G.qualify(g, cid, aid); report(g);
@@ -503,7 +594,11 @@ export { _apply as applyFx };
 function finishRecord(g, rec) {
   const o = campOpts();
   if (g.pkg) for (const j of g.pkPicks || []) { const cell = K.SKILL_PACKAGES[g.pkg][j]; const x = G.options(cell)[(g.pkSpec || {})[j] || 0]; G.applyOption(g, x, 'skills package'); }
+  g.hooks.push(...LF.familyHooks(g));
   const out = { ...G.toRecord(g), id: rec.id };
+  if (g.phys?.height) out.physical = { ...g.phys };
+  const fr = LF.familyRecord(g); if (fr) out.family = fr;
+  out.notes = [g.phys?.height && `Appearance: ${LF.looksLine(g.phys)}`, fr && `Family: ${LF.familyLine(g)}`, out.notes].filter(Boolean).join('\n');
   if (!o.contacts) out.contacts = out.contactsText;
   if (o.wlt) out.chars.WLT = Math.min(15, (+out.chars.SOC || 0) + g.cashRolls - (g.injured ? 1 : 0));
   if (o.lck) out.chars.LCK = G.roll('2D');

@@ -9,6 +9,7 @@
 import * as store from '../js/store.js';
 import * as G from '../js/chargen.js';
 import * as K from '../js/careers.js';
+import * as LF from '../js/looks-family.js';
 import * as CREW from '../js/crew.js';
 import { setOpt } from '../js/campaign.js';
 const out = []; let pass = 0, fail = 0;
@@ -118,21 +119,73 @@ try {
     const r = G.toRecord(g); eq('record', [r.name, r.careers, r.rank, r.age, r.credits], ['Ana', 'Navy (Line/Crew) 1 term', 'Petty Officer, 3rd class (rank 2)', 22, 5000]);
     ok('history in the notes', /Term 1 \(to 22\): Navy, Line\/Crew/.test(r.notes)); eq('done', r.creation.status, 'done'); }
 
+  // ---------- stage 2: appearance (SPICA CB3 p.12-14) ----------
+  eq('height and mass bases', [LF.H_BASE(7), LF.H_BASE(15), LF.M_BASE(7), LF.M_BASE(1)], [170, 210, 72, 36]);
+  eq('world size', [LF.sizeMod(1), LF.sizeMod(3), LF.sizeMod(9), LF.sizeMod(10), LF.sizeMod(null)], [0, 10, -5, -10, 0]);
+  { const g = draft({ STR: 9, END: 8, DEX: 10 }); g.ch.homeworld = { name: 'X', uwp: 'A867955-C' };
+    dice({ '3D': [12, 12, 10], '1D': 4, '4D': [12, 13] }); const p = LF.rollLooks(g);
+    eq('rolled looks', [p.height, p.mass, p.skin, p.hair, p.eyes], [180, 77, 'Olive', 'Brown', ['Green', 'Green']]);
+    LF.setGenderOffset(g, true); eq('female offset', [p.height, p.mass], [170, 73]); LF.setGenderOffset(g, true); eq('offset once', p.height, 170); LF.setGenderOffset(g, false); eq('offset off', [p.height, p.mass], [180, 77]);
+    g.ch.homeworld.uwp = 'A967955-C'; dice({ '3D': [3, 18], '1D': 1, '4D': [5, 5] }); const q2 = LF.rollLooks(g); eq('Size 9 and extremes', [q2.height, q2.mass, q2.hair, q2.eyes[0]], [180 - 5 - 10, 78 - 2 + 12, 'Black', 'Brown']);
+    dice({ '3D': [12, 12, 18, 18], '1D': 1, '4D': [20, 23] }); const v = LF.rollLooks(g); eq('violet: white hair, albinism', [v.eyes, v.hair, v.albinism], [['Violet', 'Violet'], 'White', true]);
+    dice({ '3D': [12, 12, 17], '1D': 1, '4D': [20, 23] }); eq('grey below 18', LF.rollLooks(g).eyes, ['Grey', 'Grey']);
+    dice({ '3D': [12, 12, 18, 10], '1D': 1, '4D': [12, 23, 5, 16] }); const h = LF.rollLooks(g); eq('heterochromia: a roll for each eye', [h.heterochromia, h.eyes], [true, ['Brown', 'Blue']]);
+    eq('build', [LF.build({ height: 180, mass: 77 }), LF.build({ height: 180, mass: 55 }), LF.build({ height: 160, mass: 90 })], ['average build', 'slight', 'heavy']); }
+  // ---------- ageing looks ----------
+  eq('mass change', [LF.massChange(1, false, 0), LF.massChange(3, true, 0), LF.massChange(6, true, 0), LF.massChange(4, false, 2), LF.massChange(2, false, 6), LF.massChange(9, false, 2), LF.massChange(10, false, 1)], [4, 0, 4, 2, 0, -2, -5]);
+  eq('height change', [6, 7, 8, 14, 16].map(LF.heightChange), [-5, 0, -5, -5, 0]);
+  eq('active careers', [LF.isActive({ kind: 'career', career: 'citizen', assign: 'colonist' }), LF.isActive({ kind: 'career', career: 'citizen', assign: 'corp' }), LF.isActive({ kind: 'academy' }), LF.isActive({ kind: 'uni' }), LF.isActive({ kind: 'career', career: 'navy', assign: 'line' })], [true, false, true, false, true]);
+  { const g = draft({ EDU: 8 }); g.phys = { height: 180, mass: 77 };
+    G.beginTerm(g, 'scholar', 'scientist'); g.term.survived = true; G.closeTerm(g); eq('term 1 sedentary: +4 kg', g.phys.mass, 81);
+    G.beginTerm(g, 'army', 'infantry'); g.term.survived = true; G.gainSkill(g, 'Athletics', 'Dexterity', 1); G.closeTerm(g); eq('term 2 active: no gain', g.phys.mass, 81);
+    G.beginTerm(g, 'scholar', 'scientist'); g.term.survived = true; G.closeTerm(g); eq('term 3: +4 −1 for Athletics', g.phys.mass, 84);
+    g.phys = null; G.beginTerm(g, 'scholar', 'scientist'); g.term.survived = true; G.closeTerm(g); ok('no looks, no change', g.phys === null); }
+  // ---------- family (SPICA CB3 p.15-17) ----------
+  eq('structures', [2, 3, 5, 7, 9, 10, 11, 12].map(LF.structureOf), ['plural', 'polyandrous', 'polygamous', 'traditional', 'serial', 'nonparental', 'samegender', 'orphan']);
+  { const g = draft(); dice({ '2D': 7 }); LF.rollStructure(g); eq('traditional, 26 years', [g.family.structure, g.family.years, g.family.parents.map(p => p.role)], ['traditional', 26, ['mother', 'father']]);
+    dice({ '1D3': 2 }); LF.setStructure(g, 'polyandrous'); eq('polyandrous: a mother and 3 fathers', g.family.parents.map(p => p.role), ['mother', 'father', 'father', 'father']);
+    dice({ '1D': [2, 3] }); LF.setStructure(g, 'serial'); eq('serial: mother, 4 partners', [g.family.serialParent, g.family.partners], ['mother', 4]);
+    LF.setStructure(g, 'traditional'); dice({ '1D': [2, 5] }); LF.rollGrandparents(g); eq('grandparents', g.family.grandparents.map(x => LF.GRANDPARENTS[x.n]), ['Grandmother alive', 'Grandfather alive']);
+    dice({ '1D': [5, 5] }); LF.rollSiblings(g); eq('5 children, 3rd', [g.family.children, g.family.position], [5, 3]);
+    dice({ '1D': [1, 1] }); LF.rollSiblings(g); eq('only child', [g.family.children, g.family.position], [1, 1]);
+    dice({ '2D': 4, '1D': 2 }); LF.rollExtended(g); eq('extended', [g.family.aunts, g.family.cousins], [4, 8]);
+    const f = g.family; f.events = [LF.makeEvent(g, 26)]; eq('no conflict yet', f.events[0].conflict, '');
+    eq('second mother death conflicts', !!LF.conflict(g, 26, 1), true); eq('father death fine', LF.conflict(g, 46, 1), '');
+    f.events.push(LF.makeEvent(g, 46)); eq('both dead', LF.view(g).parents.map(p => p.alive), [false, false]); ok('then 65 conflicts', !!LF.conflict(g, 65, 2)); eq('63 never conflicts', LF.conflict(g, 63, 2), '');
+    LF.setStructure(g, 'orphan'); f.events = []; ok('orphan: parental death conflicts', !!LF.conflict(g, 46, 0));
+    LF.setStructure(g, 'traditional'); dice({ '1D': 3, '4D': 10, '2D': 6 }); f.events = [LF.makeEvent(g, 32), LF.makeEvent(g, 14), LF.makeEvent(g, 12)];
+    eq('inheritance', [f.events[0].amount, f.events[0].inYears], [300000, 10]); eq('vanished years', f.events[1].years, 6);
+    const hk = LF.familyHooks(g); eq('hooks: inheritance and vanished', [hk.length, hk[0].dueAge, hk[0].amount], [2, 28, 300000]);
+    const fr = LF.familyRecord(g); eq('record', [fr.structure, fr.siblingsDead, fr.events.length], ['Traditional relationship', ['sister'], 3]);
+    ok('family line', /Traditional relationship.*only child.*lost a sister/.test(LF.familyLine(g)));
+    dice({ '1D': [1, 1] }); const e11 = LF.rollEvent(g); f.events = [e11]; eq('11 kills everyone', [LF.view(g).all, LF.view(g).grandAlive], [true, false]); }
+  { const g = draft({ EDU: 9 }); eq('allowance', [G.bgCount(g), G.bgFree(g)], [4, 4]); g.famSkills = [{ name: 'Survival', spec: '' }]; G.gainSkill(g, 'Survival', '', 0);
+    eq('one from family', G.bgFree(g), 3); G.setBackground(g, ['Survival', 'Admin', 'Drive', 'Medic', 'Carouse']); eq('family skill not chosen again', g.bg, ['Admin', 'Drive', 'Medic']);
+    G.setBackground(g, ['Admin']); ok('family skill kept', G.levelOf(g.ch, 'Survival') === 0); }
+
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);
     const root = document.getElementById('root'); const rr = () => CREW.render(root); CREW.bind(root, rr); rr();
-    const $ = s => root.querySelector(s); const wz = a => root.querySelector(`[data-wz="${a}"]`);
+    const $ = s => root.querySelector(s); const wz = a => root.querySelector(`[data-wz="${a}"]`); const rec0 = () => store.all('chars')[0];
     click($('[data-act=wizard]')); await tick(); ok('wizard shows', /Character creation wizard/.test(root.textContent));
     const n = $('#wz-name'); n.value = 'Kira Vance'; n.dispatchEvent(new Event('input', { bubbles: true }));
     click(wz('next')); await tick(); ok('characteristics', /Characteristics \(Core p.9\)/.test(root.textContent));
     dice({ '2D': [8, 7, 9, 8, 9, 7] }); click(wz('rollchars')); await tick(); ok('rolled', /Rolled: 8, 7, 9, 8, 9, 7/.test(root.textContent));
-    click(wz('next')); await tick(); ok('homeworld', /Background skills at level 0: 4/.test(root.textContent));
+    click(wz('next')); await tick(); ok('family step', /Family background \(SPICA CB3/.test(root.textContent));
+    dice({ '2D': 7 }); click(wz('famstruct')); await tick(); ok('structure shown', /Traditional relationship, together 26 years/.test(root.textContent));
+    dice({ '1D': [1, 1, 3] }); click(wz('famevents')); await tick(); ok('event 13', /13 Destitution/.test(root.textContent));
+    click(root.querySelector('.wz-blocks [data-wz="fx"]')); await tick(); click(root.querySelector('.wz-blocks [data-wz="fx"]')); await tick();
+    eq('Streetwise 0 from family, SOC 7 − 3', [G.levelOf(rec0().wiz.ch, 'Streetwise'), rec0().wiz.ch.chars.SOC, rec0().wiz.famSkills.length], [0, 4, 1]);
+    ok('no re-roll once taken', !root.querySelector('[data-wz="famreroll"]'));
+    click(wz('next')); await tick(); ok('homeworld', /Background skills at level 0: 4/.test(root.textContent) && /so 3 to choose/.test(root.textContent));
     for (const s of ['Admin', 'Drive', 'Medic', 'Vacc Suit']) { const cb = $(`[data-wz-bg="${s}"]`); cb.checked = true; cb.dispatchEvent(new Event('change', { bubbles: true })); await tick(); }
-    const rec = () => store.all('chars')[0];
-    eq('background in the draft', rec().wiz.bg, ['Admin', 'Drive', 'Medic', 'Vacc Suit']);
+    const rec = rec0;
+    eq('background in the draft: three, the fourth refused', rec().wiz.bg, ['Admin', 'Drive', 'Medic']);
+    click(wz('next')); await tick(); ok('appearance', /Appearance \(SPICA CB3/.test(root.textContent));
+    dice({ '3D': [12, 12, 10], '1D': 4, '4D': [12, 13] }); click(wz('rolllooks')); await tick(); eq('looks rolled', [rec().wiz.phys.height, rec().wiz.phys.mass, rec().wiz.phys.eyes[0]], [175, 85, 'Green']);
     click(wz('next')); await tick(); ok('careers', /Try to qualify/.test(root.textContent));
     $('#wz-career').value = 'navy:line'; dice({ '2D': 8 }); click(wz('qualify')); await tick(); ok('qualified for the Navy', /Term 1: Navy, Line\/Crew/.test(root.textContent));
-    click(wz('basic')); await tick(); eq('basic training', rec().wiz.ch.skills.filter(s => s.level === 0).length, 4 + 6 - 1);   // Vacc Suit was already 0
+    click(wz('basic')); await tick(); eq('basic training', rec().wiz.ch.skills.filter(s => s.level === 0).length, 3 + 1 + 6);
     click(wz('tosurv')); await tick(); dice({ '2D': 9 }); click(wz('survival')); await tick(); ok('survived', /Survived/.test(root.textContent));
     dice({ '2D': 6 }); click(wz('event')); await tick(); ok('event 6 shown', /notable military engagement/.test(root.textContent));
     click(root.querySelector('[data-wz="fx"]')); await tick(); eq('Electronics 1 taken (first of the choices)', G.levelOf(rec().wiz.ch, 'Electronics', 'Comms'), 1);
@@ -152,7 +205,19 @@ try {
     const done = rec(); ok('created: no longer a draft', done.creation.status === 'done' && !done.wiz);
     eq('the record', [done.name, done.age, done.credits, done.chars.INT, done.careers], ['Kira Vance', 22, 10000, 9, 'Navy (Line/Crew) 1 term']);
     ok('package Astrogation 1', done.skills.some(s => s.name === 'Astrogation' && s.level === 1));
-    ok('rank title', /Ensign/.test(done.rank)); ok('the sheet shows', !!root.querySelector('#c-name')); }
+    ok('rank title', /Ensign/.test(done.rank)); ok('the sheet shows', !!root.querySelector('#c-name'));
+    eq('physical and family on the record', [done.physical.height, done.physical.mass, done.family.structure, done.family.events[0].name], [175, 85, 'Traditional relationship', 'Destitution']);
+    ok('appearance and family in the notes', /^Appearance: 175 cm, 85 kg/.test(done.notes) && /\nFamily: Traditional/.test(done.notes)); }
+  // ---------- an effect with a note still gets its button ----------
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); const b = WZ.pushBlock(g, 'test', { fx: [{ conn: 'enemy', note: 'your jailer' }, { note: 'Just words.' }] });
+    const div = document.createElement('div'); div.innerHTML = WZ.html({ wiz: { ...g, step: 'family', family: { structure: 'traditional', parents: [], grandparents: [], events: [{ d66: 23, blockId: b.id }], blocks: [b] } } });
+    ok('connection with a note has a button', /An Enemy \(your jailer\)/.test(div.querySelector('[data-wz="fx"]')?.textContent || '')); ok('plain note is text', /Just words/.test(div.textContent)); }
+  // ---------- options off: the steps go ----------
+  { const root = document.getElementById('root'); click(root.querySelector('[data-act=wizard]')); await tick();
+    const r = store.all('chars').find(c => c.creation?.status === 'draft');
+    for (const k of ['spicaFamily', 'spicaPhysical']) { const cb = root.querySelector(`[data-wz-opt="${k}"]`); cb.checked = false; cb.dispatchEvent(new Event('change', { bubbles: true })); await tick(); }
+    ok('six steps without SPICA', root.querySelectorAll('.wz-steps li').length === 6);
+    click(root.querySelector('[data-wz="next"]')); await tick(); click(root.querySelector('[data-wz="next"]')); await tick(); ok('chars → homeworld', /Homeworld and background skills/.test(root.textContent)); }
 } catch (e) { fail++; out.push('THROW ' + e.message + ' ' + (e.stack || '').split('\n').slice(1, 3).join(' | ')); }
 document.getElementById('o').textContent = `chargen: ${pass} passed, ${fail} failed\n` + out.join('\n');
 window.__done = true;

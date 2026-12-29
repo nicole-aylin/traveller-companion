@@ -12,7 +12,7 @@ export const roll = expr => rx(expr);
 // ---------- the draft ----------
 export function newDraft(opts = {}) {
   return {
-    v: 1, step: 'identity', opts: { order: 'inOrder', firstTermRoll: false, ...opts },
+    v: 1, step: 'identity', opts: { order: 'inOrder', firstTermRoll: false, spicaPhysical: true, spicaFamily: true, ...opts },
     ch: { name: '', species: 'Human', ancestry: '', gender: '', concept: '', npc: false, chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [], homeworld: null },
     rolled: null, bg: [], age: 18, terms: [], careers: {}, cur: null, term: null,
     drafted: false, dm: { adv: 0, qual: 0, surv: 0, autoAdv: false }, forced: null, edu: null,
@@ -110,9 +110,11 @@ export function applyOption(g, o, why) {
 
 // ---------- background skills (Core p.9) ----------
 export const bgCount = g => Math.max(0, 3 + dmOf(g, 'EDU'));
+// Skills from family events count against the allowance (SPICA CB3 p.17)
+export const bgFree = g => Math.max(0, bgCount(g) - (g.famSkills?.length || 0));
 export function setBackground(g, names) {
-  for (const n of g.bg) { const e = g.ch.skills.find(s => s.name === n && !s.spec && s.level === 0); if (e) g.ch.skills.splice(g.ch.skills.indexOf(e), 1); }
-  g.bg = names.slice(0, bgCount(g));
+  for (const n of g.bg) { if (g.famSkills?.some(f => f.name === n)) continue; const e = g.ch.skills.find(s => s.name === n && !s.spec && s.level === 0); if (e) g.ch.skills.splice(g.ch.skills.indexOf(e), 1); }
+  g.bg = names.filter(n => !g.famSkills?.some(f => f.name === n)).slice(0, bgFree(g));
   for (const n of g.bg) gainSkill(g, n, '', 0);
 }
 
@@ -273,8 +275,12 @@ export function closeTerm(g) {
   t.rank = r.rank; t.officer = r.officer; t.ageAtEnd = g.age;
   g.terms.push(t); g.term = null;
   if (t.eject && !t.stay && !t.mustStay) { r.left = true; r.ejected = !t.released && !t.outgrown; }
+  for (const f of endHooks) f(g, t);
   return t;
 }
+// Other modules can act at the end of every term (looks-family.js ages height and mass)
+const endHooks = [];
+export const onTermEnd = f => { if (!endHooks.includes(f)) endHooks.push(f); };
 export const needsAgeing = g => totalTerms(g) >= 4;
 export const needsAgeingNow = g => totalTerms(g) + 1 >= 4;   // during a term: ageing from the end of the fourth term (Core p.48)
 export function ageing(g) {
@@ -339,6 +345,7 @@ export function eduFinish(g) {
     if (e.kind === 'academy' && e.honours) addChar(g, 'SOC', 1, 'graduation with honours');
   }
   g.terms.push(t); g.term = null;
+  for (const f of endHooks) f(g, t);
 }
 
 // ---------- benefits (Core p.46-48) ----------

@@ -1,6 +1,6 @@
 # Character creation wizard
 
-**Stage 1 built 2026-12-29** (the Core rules: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
+**Stages 1 and 2 built 2026-12-29** (the Core rules, SPICA appearance and family: see [Build stages](#build-stages)); the rest is specification. A step-by-step wizard that takes a new Traveller from rolled characteristics to a finished Crew sheet. It runs the Mongoose 2e Core rules (Core p.8–57), adds the Companion characteristics and contact ratings this campaign uses (HR-6), and adds optional SPICA background steps: physical features, family background and family events (SPICA Career Book 3), and alternative life events, injuries and benefits (Career Books 1–3).
 
 **Create with the wizard** on the Crew tab starts a draft character; until it is finished the Crew tab shows the wizard in place of its sheet. The wizard writes the same character record ([01](01-architecture.md#records)), plus the new fields listed under [Record fields](#record-fields).
 
@@ -15,11 +15,11 @@ Book codes in this document: **Core** = Core Rulebook 2022, **Comp** = Traveller
 | Stage | What | Status |
 |---|---|---|
 | 1 | Core rules: identity, characteristics, homeworld and background skills, university and military academy, the 12 Core careers and Prisoner (qualification, the Draft and Drifter, basic training, skill tables, survival, mishaps, events, life and unusual events, commission, advancement, ageing and ageing crises, injuries), mustering out (Cash and Benefits, ship shares, pensions, medical bills), skills packages, people known, Companion characteristics if their options are on, the jump sickness number (HR-1) | **Built 2026-12-29** |
-| 2 | SPICA physical features and family background (steps 3–4) | Not built |
+| 2 | SPICA physical features with ageing looks, and family background (steps 3–4) | **Built 2026-12-29** |
 | 3 | The HR-12 house careers (Agent: Bounty Hunter, Drifter: Wastelander, Clergy, Mariner, Companion), the SPICA mishap and event tables, and SPICA Life Events (HR-12 point 6) | Not built |
 | 4 | The Connections rule (step 9), Companion contact ratings, anagathics, Aslan and Vargr, the Enter and Choose roll modes, and the optional SPICA injury and benefit tables | Not built |
 
-Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
+Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/looks-family.js` (SPICA appearance and family), `js/chargen-ui.js` (screens). Tests: `test/chargen.html`.
 
 ### How stage 1 works
 
@@ -29,6 +29,27 @@ Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/chargen-ui
 - **Events and mishaps** are shown as short paraphrases with a button for each effect: gain a skill (with a choice where the table gives one), a connection, a DM, a characteristic change, a check (characteristic checks add the DM; skill checks add only the skill level, Core p.11), a choice, an injury, a nested mishap, life or unusual event, and so on. The player applies them; anything unusual is noted for the referee.
 - **Mustering out:** Cash and Benefits rolls per career, with the rank and Gambler DMs and any event DMs; choices where a benefit offers one; medical bills for each injury, with the option to restore the points (the cost goes to debt).
 - **Finish:** a skills package (tick the skills this Traveller takes, choosing specialities), names for the people met, and why they travel. **Create character** writes the finished record: skills, characteristics, age, careers and rank, credits, pension, debt, gear, Ship Shares (in the notes), the term history and hooks.
+
+### How stage 2 works
+
+- Two options on the Identity screen, both on: **Family background** and **Appearance and ageing looks**. Turned off, their steps leave the wizard.
+- The steps run Identity, Characteristics, **Family**, Homeworld, **Appearance**, Careers, Mustering out, Finish. Family comes before the homeworld because its skills count against the background allowance; appearance comes after it, so the homeworld's Size is known for height.
+- **Family:** roll each part (structure, grandparents, siblings, the optional extended family, events) or **Roll the whole family**. The structure can be picked by hand. Each event shows a short paraphrase with buttons for its skill, connection or SOC change; until one is taken, it can be re-rolled or swapped for a chosen event. Events that contradict the family (a parent's death when no such parent is alive) are flagged.
+- **Skills from family events** count against the background skills (CB3 p.17): the Homeworld step shows them and how many are left to choose, and asks you to drop some if they exceed the allowance.
+- **Appearance:** one roll fills height, mass, skin, hair and eyes; every field can then be changed. Optional female offset (−10 cm, −4 kg). Red or violet eyes tick Albinism (it can be unticked); violet sets white hair.
+- **Ageing looks:** at the end of every term (education too) height and mass change per CB3 p.13–14, logged.
+- The finished record has `physical` and `family` (see [Record fields](#record-fields)); the notes start with an Appearance line and a Family line. Family hooks (Vanished, Secret, Treasure, Inheritance Due with amount and age, Hidden Twin, Sect or Cult) join the record's hooks.
+
+### Stage 2 interpretations
+
+- **PF1.** Heterochromia: each eye is rolled on the 4D eye colour row. CB3 p.12 says 3D, but the row is a 4D table; 3D would make the last columns impossible.
+- **PF2.** Physical skills can cut a term's mass gain to nothing but not below it, up to term 8; from term 9 they count as loss (CB3 p.14 allows loss from term 9 only). Each speciality at level 1+ counts as one skill. 1e skill names are mapped: Animals (Handling, Training), Science (Biology, Cybernetics, Genetics), Seafarer (any).
+- **PF3.** Physically active careers (CB3 p.14) mapped to Core assignments: Agent, Army, Citizen (Colonist, Worker), Drifter, Entertainer (Performer), Marine, Navy, Noble (Diplomat), Rogue, Scholar (Field Researcher), Scout (Explorer). Military academy terms count as active, university terms do not.
+- **PF4.** The TL12+ rule (height lost only with ageing effects) and anagathics are not built.
+- **FM1.** Family events are applied in order to the family: a death marks that parent dead; Forever Alone and Sole Survivor kill every relative. A parental death with no such parent alive is flagged as a conflict (CB3 p.17), except Wicked Step-parent, which the book allows. Sibling deaths for an only child are noted as died in infancy.
+- **FM2.** 1e skills in family events: Zero-G becomes Athletics 0 (Vacc Suit is already offered with it), Social Science becomes Science 0.
+- **FM3.** A non-parental family still has two birth parents for the grandparent rolls, marked "did not raise you". Same-gender parents are both shown as "parent". An orphan rolls no grandparents.
+- **FM4.** Family members are summarised on the record and in the notes; saving them as NPCs and the sheet's Family tab are not built yet.
 
 ### Stage 1 interpretations
 
@@ -43,6 +64,7 @@ Code: `js/careers.js` (the Core tables), `js/chargen.js` (rules), `js/chargen-ui
 - **CG9.** Until stage 3, Life Events use Core p.46, not the SPICA tables of HR-12 point 6.
 - **CG10.** Psionic results (Pre-career Event 2, Unusual Event 1) have no effect (R-8 Q3).
 - **CG11.** A drafted Traveller picks the assignment; the Draft table's fixed ones (Merchant Marine, Law Enforcement) are preselected.
+- **CG12.** (Fixed with stage 2.) An effect with a note, such as an Enemy who is "your jailer", now shows its button; before, the note hid it.
 
 ## Contents
 
