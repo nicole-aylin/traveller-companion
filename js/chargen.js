@@ -12,11 +12,19 @@ export const TABLES = { ...S.TABLES, ...CORE_TABLES, ...ASSIGN_TABLES };
 // SPICA tables linked to Core assignments (docs/21 "Linked tables"): [table key, condition ('' = always)].
 // A condition is the player's call, ticked on the term screen (g.linkOn). Only tables built so far are listed.
 const PATROL = [['spacePatrol', 'serving in a patrol squadron']];
+const PRISON = [['prisonerX', '']];
 export const ALINKS = {
+  agent: { law: [['portAuth', 'customs or port police']], intel: [['secretPolice', 'serving an authoritarian state'], ['insurgent', 'a double agent for a resistance']] },
   army: { infantry: [['militant', 'serving in a faith\u2019s army']] },
-  citizen: { corp: [['corpCitizen', '']], worker: [['worker', '']], colonist: [['colonist', '']] },
+  citizen: { corp: [['corpCitizen', '']], worker: [['worker', ''], ['cosmonaut', 'on a station or in orbit']], colonist: [['colonist', '']] },
+  drifter: { scavenger: [['cosmonaut', '']] },
+  entertainer: { artist: [['media', '']], performer: [['athlete', 'a sportsperson'], ['media', '']] },
+  noble: { admin: [['politician', '']], diplomat: [['politician', '']] },
+  rogue: { thief: [['chancer', 'a con artist']], enforcer: [['enforcer', '']] },
+  merchant: { broker: [['chancer', 'a shady dealer']] },
+  prisoner: { inmate: PRISON, thug: PRISON, fixer: PRISON },
   marine: { star: [['spacePatrol', 'serving in a patrol force']] },
-  navy: { line: PATROL, eng: PATROL, flight: PATROL },
+  navy: { line: PATROL, eng: PATROL, flight: [...PATROL, ['cosmonaut', '']] },
   scout: { explorer: [['adventurer', '']] },
 };
 export const linkId = (cid, aid, key) => `${cid}:${aid}:${key}`;
@@ -173,6 +181,7 @@ export const totalTerms = g => g.terms.length;
 // Qualification DM and target for a career (Core p.18, each career's page; university bonus p.16)
 export function qualInfo(g, cid, aid = null) {
   const c = career(cid); const q = c.qual;
+  if (g.barred?.includes(cid)) return { impossible: true, why: 'you can never return to this career' };
   if (q.auto) return { auto: true };
   if (q.autoAt && +g.ch.chars.SOC >= q.autoAt) return { auto: true, why: `automatic at SOC ${q.autoAt}+` };
   if (g.crisis) return { impossible: true, why: 'an ageing crisis means every qualification fails (Core p.49)' };
@@ -270,13 +279,13 @@ function pickTable(g, cid, from, what) {
 export function rollMishap(g, cid = g.term.career, from) {
   if (from === 'core' && !career(cid).mishaps) from = undefined;   // a house career has no Core table
   const key = pickTable(g, cid, from, 'Mishap');
-  if (key) { const T = TABLES[key]; const n = rollDie(g, '2D', `${T.name} Mishap`); return { n, e: T.mishaps[n], from: key, label: `${T.name} Mishap ${n} (${T.src})` }; }
+  if (key) { const T = TABLES[key]; const n = rollDie(g, T.mishapDie || '2D', `${T.name} Mishap`); return { n, e: T.mishaps[n], from: key, label: `${T.name} Mishap ${n} (${T.src})` }; }
   const n = rollDie(g, '1D', `${career(cid).name} Mishap`); return { n, e: career(cid).mishaps[n - 1], from: 'core', label: `Mishap ${n}` };
 }
 export function rollEvent(g, cid = g.term.career, from) {
   if (from === 'core' && !career(cid).events) from = undefined;   // a house career has no Core table
   const key = pickTable(g, cid, from, 'Event');
-  if (key) { const T = TABLES[key]; const n = d66(); say(g, `${T.name} Event: D66 = ${n}`, n); return { n, e: T.events[n], from: key, label: `${T.name} Event ${n} (${T.src})` }; }
+  if (key) { const T = TABLES[key]; const n = T.eventDie ? rollDie(g, T.eventDie, `${T.name} Event`) : d66(); if (!T.eventDie) say(g, `${T.name} Event: D66 = ${n}`, n); return { n, e: T.events[n], from: key, label: `${T.name} Event ${n} (${T.src})` }; }
   const n = rollDie(g, '2D', `${career(cid).name} Event`); return { n, e: career(cid).events[n], from: 'core', label: `Event ${n}` };
 }
 // Life Events: SPICA's two D66 tables (HR-12 point 6), or Core p.46 with the option off

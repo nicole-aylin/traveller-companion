@@ -309,8 +309,10 @@ function fxControl(g, b, f, i) {
   if (f.char) { if (Array.isArray(f.char) || f.char === 'phys') { const ks = f.char === 'phys' ? K.PHYS : f.char; return used ? go('') : `<select id="fx-${id}">${ks.map((k, j) => opt(j, 0, k)).join('')}</select>` + go(`${sgn(f.d)}`); } return go(`${f.char} ${sgn(f.d)}`); }
   if (f.soc10) return go('SOC 10 or +1');
   if (f.famSoc) return go(+g.ch.chars.SOC >= 11 ? 'SOC +1' : +g.ch.chars.SOC <= 9 ? 'SOC becomes 10' : 'SOC 10: no change');
-  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : typeof f.benefit === 'string' ? `${f.benefit} extra Benefit rolls` : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
+  if (f.benefit) return go(f.benefit === 'all' ? 'Lose all Benefit rolls from this career' : f.benefit === 'double' ? 'Double your Benefit rolls from this career' : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? `Lose ${f.benefit.slice(1)} Benefit rolls` : `${f.benefit} extra Benefit rolls`) : f.benefit > 0 ? `${f.benefit} extra Benefit roll` : f.benefit === -1 ? 'Lose one Benefit roll' : `Lose ${-f.benefit} Benefit rolls`);
   if (f.rank) return go(`Lose ${-f.rank} rank`);
+  if (f.convert && f.all) return go(`Every ${f.convert[0][0]} becomes an ${f.convert[0][1]}`);
+  if (f.tableEvent) return go(`Roll a ${G.TABLES[f.tableEvent].name} event`);
   if (f.convert) return used ? go('') : f.convert.map(([a, b], j) => go(`A${a === 'ally' ? 'n' : ''} ${a[0].toUpperCase() + a.slice(1)} becomes a${b === 'ally' || b === 'enemy' ? 'n' : ''} ${b[0].toUpperCase() + b.slice(1)}`, `data-v="${j}"`)).join(' ');
   if (f.loseConn) return go('Lose a Contact or Ally');
   if (f.shares) return go(`${f.shares} Ship Share${f.shares === 1 ? '' : 's'}`);
@@ -341,6 +343,7 @@ function fxControl(g, b, f, i) {
   if (f.parole != null) return go(`Parole Threshold ${f.parole === 'reroll' ? 'rerolled' : sgn(f.parole)}`);
   if (f.leave) return go('You leave this career');
   if (f.noReenlist) return go('You may not re-enlist');
+  if (f.noReturn) return go('You leave and can never return to this career');
   if (f.nextCareer) return go(`${G.career(f.nextCareer).name} next term, no qualification roll`);
   if (f.hook) return go('Note it as a hook for the referee');
   if (f.gear) return go(`Gain: ${f.gear}`);
@@ -385,10 +388,10 @@ function applyFx(g, b, i, el, root) {
   else if (f.qualDM) g.dm.qual += f.qualDM;
   else if (f.survDM) { if (f.career && r) r.survDM = (r.survDM || 0) + f.survDM; else g.dm.surv += f.survDM; }
   else if (f.char) { const k = Array.isArray(f.char) ? f.char[pick()] : f.char === 'phys' ? K.PHYS[pick()] : f.char; G.addChar(g, k, f.d, why); done = `${k} ${sgn(f.d)}`; }
-  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else { const n = typeof f.benefit === 'string' ? G.roll(f.benefit) : f.benefit; r.benefit += n; done = `${n > 0 ? '+' : ''}${n} Benefit rolls`; } }
+  else if (f.benefit) { if (!r) { toast('No career yet: no effect'); done = 'no career'; } else if (f.benefit === 'all') r.lostAll = true; else { const n = f.benefit === 'double' ? G.benefitRolls(g, cid) : typeof f.benefit === 'string' ? (f.benefit[0] === '-' ? -G.roll(f.benefit.slice(1)) : G.roll(f.benefit)) : f.benefit; r.benefit += n; done = `${n > 0 ? '+' : ''}${n} Benefit rolls`; } }
   else if (f.gamble) {
     const n = Math.max(1, +root.querySelector(`#fx-${id}-n`).value || 1); const sk = f.gamble[pick()];
-    const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; G.gainSkill(g, sk, '', null, why);
+    const res = G.check(g, sk, 8, 0, 'Gamble Benefit rolls'); r.benefit += res.ok ? Math.ceil(n / 2) : -n; if (!f.plain) G.gainSkill(g, sk, '', null, why);
     done = res.ok ? `won: +${Math.ceil(n / 2)} Benefit rolls` : `lost ${n} Benefit rolls`;
   }
   else if (f.check) {
@@ -410,10 +413,12 @@ function applyFx(g, b, i, el, root) {
   else if (f.life) { const x = G.rollLife(g); pushBlock(g, x.label, x.e); done = x.label; }
   else if (f.unusual) { const x = G.rollUnusual(g, f.unusual === true ? null : f.unusual); pushBlock(g, x.label, x.e); done = x.label; }
   else if (f.rank) { if (!r) { toast('No career: no effect'); return; } r.rank = Math.max(0, r.rank + f.rank); done = `rank ${r.rank}`; }
+  else if (f.convert && f.all) { const [from, to] = f.convert[0]; const cs = g.conns.filter(x => x.kind === from); cs.forEach(c => { c.note = `${c.note ? c.note + '; ' : ''}was an ${from}`; c.kind = to; }); done = `${cs.length} ${from} → ${to}`; }
   else if (f.convert) { const [from, to] = f.convert[+val || 0]; const c = [...g.conns].reverse().find(x => x.kind === from); if (c) { c.note = `${c.note ? c.note + '; ' : ''}was a${from === 'ally' ? 'n' : ''} ${from}`; c.kind = to; done = `${from} → ${to}`; } else if (f.orGain) { G.addConn(g, f.orGain, { source: why }); done = `no ${from}: gained an ${f.orGain}`; } else done = `no ${from} to change`; }
   else if (f.shares) { g.shares += f.shares; G.say(g, `${f.shares} Ship Share${f.shares === 1 ? "" : "s"} (${why})`, f.shares); done = `${f.shares} Ship Shares`; }
   else if (f.bonusTable) { const c = G.career(cid); const n = G.rollDie(g, '1D', 'Personal Development'); const cell = c[f.bonusTable][n - 1]; pushBlock(g, `Personal Development ${n}: ${cell}`, { fx: [{ skill: cell }] }); done = cell; }
   else if (f.otherAssign) { const c = G.career(cid); const aid = root.querySelector(`#fx-${id}`).value; const a = c.assign[aid]; const n = G.rollDie(g, '1D', `${a.name} table`); pushBlock(g, `${a.name} ${n}: ${a.skills[n - 1]}`, { t: `You may take the ${a.name} assignment next term.`, fx: [{ skill: a.skills[n - 1] }] }); done = a.name; }
+  else if (f.tableEvent) { const x = G.rollEvent(g, cid, f.tableEvent); pushBlock(g, x.label, x.e); done = x.label; }
   else if (f.loseConn) { const c = [...g.conns].reverse().find(x => x.kind === 'contact' || x.kind === 'ally'); if (c) { g.conns.splice(g.conns.indexOf(c), 1); done = `lost a${c.kind === 'ally' ? 'n' : ''} ${c.kind}`; } else done = 'none to lose'; }
   else if (f.raise0) { const o = g.ch.skills.filter(x => x.level === 0); const x = o[pick()]; if (!x) { toast('No level-0 skill'); return; } G.gainSkill(g, x.name, x.spec, 1, why); done = `${G.label(x.name, x.spec)} 1`; }
   else if (f.rads) { const n = G.addRads(g, f.rads, why); done = `${f.rads.startsWith('-') ? '−' : '+'}${n} rads`; }
@@ -430,6 +435,7 @@ function applyFx(g, b, i, el, root) {
   else if (f.parole != null) { if (f.parole === 'reroll') r.parole = Math.min(12, G.rollDie(g, '1D', 'Parole Threshold') + 2); else r.parole = Math.max(0, Math.min(12, r.parole + f.parole)); done = `Parole Threshold ${r.parole}`; }
   else if (f.leave) { g.term.released = true; g.term.eject = true; }
   else if (f.noReenlist) g.term.eject = true;
+  else if (f.noReturn) { g.term.eject = true; (g.barred = g.barred || []).push(g.term.career); }
   else if (f.nextCareer) g.forced = { career: f.nextCareer, auto: !!f.auto };
   else if (f.hook) g.hooks.push({ text: f.hook, source: why });
   else if (f.gear) g.gear.push(f.gear);

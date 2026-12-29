@@ -168,17 +168,19 @@ try {
 
   // ---------- stage 3a: SPICA tables (HR-12) ----------
   { const D66 = []; for (let a = 1; a <= 6; a++) for (let b = 1; b <= 6; b++) D66.push(a * 10 + b);
-    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM']);
+    const KNOWN = new Set(['skill', 'one', 'conn', 'n', 'note', 'betray', 'advDM', 'benDM', 'qualDM', 'char', 'd', 'benefit', 'check', 't', 'pass', 'fail', 'two', 'label', 'opts', 'injury', 'mishap', 'from', 'life', 'unusual', 'promote', 'prisoner', 'drifter', 'nextCareer', 'auto', 'hook', 'gear', 'otherEvent', 'bonusRoll', 'anySkill', 'noJack', 'anyInc', 'keepBenefit', 'stay', 'leave', 'noReenlist', 'table', 'rank', 'convert', 'loseConn', 'raise0', 'rads', 'otherMishap', 'gamble', 'shares', 'ifNone', 'orGain', 'otherAssign', 'bonusTable', 'draft', 'any', 'skillRoll', 'survDM', 'noReturn', 'plain', 'all', 'tableEvent', 'parole', 'eject']);
     const bad = []; const names = new Set(SKILLS.map(x => x.name));
     const cell = (c, where) => { if (/^contact/.test(c)) return; const o = G.options(c); if (!o.length || o.some(x => x.kind === 'skill' && !names.has(x.name))) bad.push(`${where}: ${c}`); };
     const walk = (fx, where) => { for (const f of fx || []) { for (const k of Object.keys(f)) if (!KNOWN.has(k)) bad.push(`${where}: unknown effect ${k}`);
       if (f.skill) cell(f.skill, where); if (f.one) f.one.forEach(c => cell(c, where)); if (f.pass) walk(f.pass, where); if (f.fail) walk(f.fail, where); if (f.opts) f.opts.forEach(([, x]) => walk(x, where));
       if (f.check) f.check.forEach(w => { if (!['STR', 'DEX', 'END', 'INT', 'EDU', 'SOC', '1D', '2D'].includes(w) && !names.has(w)) bad.push(`${where}: check ${w}`); });
-      if (f.mishap && f.from && !G.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.bonusTable && !K.CAREERS.agent[f.bonusTable]) bad.push(`${where}: bonusTable`); if ((f.otherEvent || f.otherMishap || []).some(c => !K.CAREERS[c])) bad.push(`${where}: other career`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table] && !CT.CORE_SUB[f.table]) bad.push(`${where}: table`); } };
+      if (f.tableEvent && !G.TABLES[f.tableEvent]) bad.push(`${where}: tableEvent`); if (f.mishap && f.from && !G.TABLES[f.from]) bad.push(`${where}: from ${f.from}`); if (f.bonusRoll && !K.CAREERS[f.bonusRoll]) bad.push(`${where}: bonusRoll`); if (f.bonusTable && !K.CAREERS.agent[f.bonusTable]) bad.push(`${where}: bonusTable`); if ((f.otherEvent || f.otherMishap || []).some(c => !K.CAREERS[c])) bad.push(`${where}: other career`); if (f.table && !S.SUB[f.table] && !K.SUBTABLES[f.table] && !CT.CORE_SUB[f.table]) bad.push(`${where}: table`); } };
     for (const [cid, as] of Object.entries(G.ALINKS)) for (const [aid, ls] of Object.entries(as)) { ok(`${cid}:${aid} exists`, !!K.CAREERS[cid]?.assign[aid]); ls.forEach(([k]) => ok(`${cid}:${aid} → ${k} built`, !!G.TABLES[k])); }
     eq('seven career-wide tables', Object.keys(CT.CORE_TABLES).length, 7); for (const [cid, k] of Object.entries(G.WIDE)) ok(`${cid} links ${k}`, !!K.CAREERS[cid] && !!CT.CORE_TABLES[k]);
     for (const [k, T] of Object.entries(G.TABLES)) {
-      eq(`${k}: 11 mishaps`, Object.keys(T.mishaps).map(Number), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); eq(`${k}: 36 events`, Object.keys(T.events).map(Number).sort((a, b) => a - b), D66);
+      const R = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+      eq(`${k}: mishaps`, Object.keys(T.mishaps).map(Number), T.mishapDie === '1D' ? R(1, 6) : R(2, 12)); eq(`${k}: events`, Object.keys(T.events).map(Number).sort((a, b) => a - b), T.eventDie === '2D' ? R(2, 12) : D66);
+      if (f => 0) { if (T.mishapDie) ok(`${k}: mishap die`, T.mishapDie === '1D'); }
       for (const [n, e] of Object.entries(T.mishaps)) { ok(`${k} mishap ${n} text`, !!e.t); walk(e.fx, `${k} M${n}`); }
       for (const [n, e] of Object.entries(T.events)) { ok(`${k} event ${n} text`, !!e.t); walk(e.fx, `${k} E${n}`); } }
     eq('life tables', [Object.keys(S.LIFE1).map(Number).sort((a, b) => a - b), Object.keys(S.LIFE2).map(Number).sort((a, b) => a - b)], [D66, D66]);
@@ -224,7 +226,7 @@ try {
   { const g = draft(); G.beginTerm(g, 'rogue', 'enforcer');
     dice({ '1D': [4, 6, 6] }); let x = G.rollEvent(g); eq('Rogue 1D 4: career-wide event 66', [x.from, x.n, x.label], ['rogueX', 66, 'Rogue (expanded) Event 66 (SPICA CB1 p.10)']);
     dice({ '1D': 3, '2D': 7 }); x = G.rollEvent(g); eq('1-3: Core Rogue event', x.from, 'core');
-    dice({ '1D': 5, '2D': 8 }); x = G.rollMishap(g); eq('Rogue mishap 8: arrested, the Draft', [x.from, x.e.fx[1].draft], ['rogueX', true]);
+    dice({ '1D': 4, '2D': 8 }); x = G.rollMishap(g); eq('Rogue mishap 8: arrested, the Draft', [x.from, x.e.fx[1].draft], ['rogueX', true]);
     dice({ '2D': 2 }); eq('Disaster from the expanded table stays there', G.rollMishap(g, 'rogue', 'rogueX').from, 'rogueX');
     G.beginTerm(g, 'scholar', 'scientist'); dice({ '2D': 6 }); eq('Scholar mishap 6 keeps you in the career', G.rollMishap(g, 'scholar', 'scholarX').e.fx[0].stay, true);
     G.beginTerm(g, 'army', 'infantry'); dice({ '2D': 7 }); eq('Army: Core only, no 1D', G.rollEvent(g).from, 'core'); }
@@ -255,6 +257,23 @@ try {
     if (saved) G.ALINKS.agent = saved; else delete G.ALINKS.agent; }
   { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'scholar', 'scientist'); g.careers.scholar.benefit = 0; const root = document.createElement('div');
     const b = WZ.pushBlock(g, 't', { fx: [{ benefit: 'D3' }] }); dice({ D3: 2 }); WZ.applyFx(g, b, 0, { dataset: {} }, root); eq('D3 extra Benefit rolls', g.careers.scholar.benefit, 2); }
+
+  // ---------- stage 3b part 2b: CB2 tables ----------
+  { const g = draft(); G.beginTerm(g, 'prisoner', 'inmate');
+    dice({ '1D': [5, 6] }); let x = G.rollMishap(g); eq('Prisoner: 1D mishaps on the SPICA table', [x.from, x.n, x.e.fx[0].check[0]], ['prisonerX', 6, 'Stealth']);
+    dice({ '1D': 4, '2D': 12 }); x = G.rollEvent(g); eq('2D events: 12 released on parole', [x.from, x.n, x.e.fx[0].leave], ['prisonerX', 12, true]);
+    G.beginTerm(g, 'agent', 'intel'); eq('Intelligence: both tables need a tick', G.spicaLink(g, 'agent', 'intel'), { key: 'agentX', only: false });
+    g.linkOn = { [G.linkId('agent', 'intel', 'secretPolice')]: true, [G.linkId('agent', 'intel', 'insurgent')]: true };
+    dice({ '1D': [6, 2], '2D': 7 }); eq('two ticked: even, Insurgent', G.rollMishap(g).from, 'insurgent');
+    G.beginTerm(g, 'entertainer', 'performer'); eq('Performer: Media always, Athlete if ticked', G.activeLinks(g, 'entertainer', 'performer'), ['media']);
+    G.beginTerm(g, 'navy', 'flight'); eq('Flight: Cosmonaut always', G.activeLinks(g, 'navy', 'flight'), ['cosmonaut']); }
+  { const WZ = await import('../js/chargen-ui.js'); const g = draft(); G.beginTerm(g, 'rogue', 'thief'); const root = document.createElement('div'); const el = v => ({ dataset: { v } });
+    g.careers.rogue.benefit = 3; G.addConn(g, 'ally'); G.addConn(g, 'ally'); G.addConn(g, 'contact');
+    const b = WZ.pushBlock(g, 't', { fx: [{ benefit: 'double' }, { benefit: '-D3' }, { convert: [['ally', 'enemy']], all: true }, { skill: 'Melee (blade) 1' }, { tableEvent: 'spacePatrol' }, { noReturn: true }] });
+    const before = G.benefitRolls(g, 'rogue'); WZ.applyFx(g, b, 0, el(), root); const after = g.careers.rogue.benefit; dice({ D3: 2 }); WZ.applyFx(g, b, 1, el(), root); WZ.applyFx(g, b, 2, el(), root); WZ.applyFx(g, b, 3, el(), root);
+    dice({ '1D': [6, 6] }); WZ.applyFx(g, b, 4, el(), root); WZ.applyFx(g, b, 5, el(), root);
+    eq('double, −D3, every Ally an Enemy, Melee (blade) 1, a Space Patrol event, barred', [after, g.careers.rogue.benefit, g.conns.map(c => c.kind), G.levelOf(g.ch, 'Melee', 'Blade'), g.term.blocks.at(-1).title, G.qualInfo(g, 'rogue', 'thief').impossible],
+      [3 + before, after - 2, ['enemy', 'enemy', 'contact'], 1, 'Space Patrol Event 66 (SPICA CB1 p.29)', true]); }
 
   // ---------- UI: a whole Traveller through the wizard ----------
   { for (const x of store.all('chars')) store.del('chars', x.id);

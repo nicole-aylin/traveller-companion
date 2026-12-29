@@ -60,3 +60,12 @@ The old copy's data is in the Claude artifact's own database. Only its owner can
 
 - After you sign in, the indicator at the top right says **Synced** on a wide screen. On a phone, the gear's **Saved data** section says "Saved to the shared campaign database".
 - A Google account that isn't on the list sees a message saying it doesn't have access.
+
+## If Google sign-in says "The requested action is invalid"
+
+The sign-in popup runs on `<project-id>.firebaseapp.com`. If the API key has website restrictions, that address has to be on the list too, or the popup can't read the project's settings. In the Google Cloud console, open **APIs & Services → Credentials**, click the browser key (the one whose value is `apiKey` in `js/firebase-config.js`), and under **Website restrictions** make sure both of these are there:
+
+- `https://<github-username>.github.io/*`
+- `https://<project-id>.firebaseapp.com/*`
+
+Click **Save**. The change can take a few minutes to apply.
