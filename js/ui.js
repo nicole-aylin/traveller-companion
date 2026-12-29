@@ -100,7 +100,8 @@ export const diceHTML = (dice, kept) => {
 
 /* Open the task check dialog.
    opts: { title, ch, skill, spec, charKey, difficulty, extra:[[label, dm]], damage, after(result), ship (a shipboard task),
-           extraDie: { label, rt } (ammunition: one more die, empty if ≤ rt), against (a roll made against the character) } */
+           extraDie: { label, rt } (ammunition: one more die, empty if ≤ rt), against (a roll made against the character),
+           boonBane (−1 Bane, 0, +1 Boon: the choice it opens with) } */
 export const EXTRA_CHARS = ['WLT', 'LCK', 'MRL', 'STY'];
 Object.assign(CHAR_NAMES, { WLT: 'Wealth', LCK: 'Luck', MRL: 'Morale', STY: 'Sanity' });
 export function openRoll(opts = {}) {
@@ -122,7 +123,7 @@ export function openRoll(opts = {}) {
         <label>Difficulty<select id="rf-diff">${DIFFICULTIES.map(([n, t]) => `<option value="${t}" ${t === diff ? 'selected' : ''}>${n} (${t}+)</option>`).join('')}</select></label>
         <label>Other DM<input id="rf-dm" type="number" inputmode="numeric" value="${(opts.extra || []).reduce((s, [, v]) => s + v, 0)}"></label>
         <fieldset class="seg"><legend>Boon / Bane</legend>
-          <label><input type="radio" name="bb" value="-1"> Bane</label><label><input type="radio" name="bb" value="0" checked> None</label><label><input type="radio" name="bb" value="1"> Boon</label></fieldset>
+          <label><input type="radio" name="bb" value="-1" ${opts.boonBane < 0 ? 'checked' : ''}> Bane</label><label><input type="radio" name="bb" value="0" ${!opts.boonBane ? 'checked' : ''}> None</label><label><input type="radio" name="bb" value="1" ${opts.boonBane > 0 ? 'checked' : ''}> Boon</label></fieldset>
       </div>
       ${(opts.extra || []).length ? `<p class="small muted">Other DM includes: ${opts.extra.map(([l, v]) => `${esc(l)} ${sgn(v)}`).join(', ')}</p>` : ''}
       <div id="rf-conds"></div>

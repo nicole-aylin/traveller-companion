@@ -32,6 +32,7 @@ The app supports a Mongoose Traveller 2nd edition campaign. It runs in a browser
 | [22-life-support.md](22-life-support.md) | **Built 2026-12-29.** Life support stores (house rule HR-8): LSU on the Ship sheet, used by the week on the campaign clock, bought at starports by class, crowding, half rations, running out and the air plant, stores in the hold and Cargo hits; interpretations LS1-LS11 |
 | [23-food-and-foraging.md](23-food-and-foraging.md) | **Built 2026-12-29.** The food availability score (HR-10: food band on the system panel, food prices, supply and variety when buying stores, plant stores alone, the Common Consumables DM) and foraging (HR-9: the Forage dialog, kinds of food and testing, water, open air); interpretations FS1-FS2, F1-F6 |
 | [24-ships-locker.md](24-ships-locker.md) | **Built 2026-12-29.** The ship's locker (HR-11, General and Utility only): points set from the ship's price, used on tasks by difficulty, restocked at ports, extra lockers and the hope chest; interpretations LK1-LK6 |
+| [25-missions.md](25-missions.md) | **Built 2026-12-29.** Solo play: the mission tracker on the Log view's Missions tab (HR-17 to HR-19: Mythic's Threads and Characters lists and the Chaos Factor, progress clocks with +1/+2/−1 and resizing, the finishing roll through the task dialog, mission pay) and upkeep (HR-13: Cr10 × SOC² personal incidentals with the month's costs, Nights ashore by lifestyle); interpretations MS1-MS7, UK1-UK2 |
 | [../DECISIONS.md](../DECISIONS.md) | Every place where the WBH rules were interpreted, and why |
 
 ## Conventions
