@@ -470,7 +470,7 @@ Companion p.24-29. Crew view. Option `contacts`.
 
 #### 7.1 Record
 
-New character field: `contacts: [ { id, name, kind: 'ally'|'contact'|'rival'|'enemy', affinity 0-6, enmity 0 to −6, power 0-6, influence 0-6, specials: [ d66 ], notes } ]`. The old text field is kept as `contactsText`.
+New character field: `contacts: [ { id, name, kind: 'ally'|'contact'|'rival'|'enemy', affinity 0-6, enmity 0 to −6, power 0-6, influence 0-6, specials: [ d66 ], notes, lastMet } ]`. The old text field is kept as `contactsText`. `lastMet` is a campaign stamp (HR-15 point 4); a contact without one, such as one from character creation, shows "last met before play".
 
 Each row shows the net value (affinity + enmity) and the band names for all four values (`AFFINITY_NAMES`, `ENMITY_NAMES`, `POWER_NAMES`, `INFLUENCE_NAMES`, paraphrased from p.25 and 27).
 
@@ -495,7 +495,7 @@ Each row shows the net value (affinity + enmity) and the band names for all four
    | 15 | Becomes milder (Enemy → Rival, Ally → Contact); reroll Affinity and Enmity |
    | 16 | Intensifies (Rival → Enemy, Contact → Ally); reroll |
    | 21-26 | ±1 to Power and/or Influence |
-   | 31-36 | Text only: unusual culture, alien, AI, organisation, opposing group, shady figure |
+   | 31-36 | Text only: unusual culture, unusual human culture (32, HR-20), AI or very strange human culture (33, HR-20), organisation, opposing group, shady figure |
    | 41-42 | Reroll Enmity (41) or Affinity (42) on 2D; keep the higher |
    | 43-46 | Power or Influence changes; 44 sets Power to 0 and Enmity +1; 46 also creates a new Enemy |
    | 51-56 | Situation text: missing, away, in trouble, lucky, imprisoned, reported dead |
@@ -509,6 +509,14 @@ Each row shows the net value (affinity + enmity) and the band names for all four
    - Once either reaches ±6 it is locked, and later specials don't change it.
    - New contacts created by 46 or 63 are added as rows marked "from <name>", with their own details rolled.
 
+#### 7.3 Meeting again (HR-15, built 2026-12-29)
+
+House rule HR-15 uses the Special Characteristics table in play (`campaign/HOUSE_RULES.md`).
+
+- **Met again** (each row; `metAgain()`): if 26 weeks or more of campaign time have passed since `lastMet`, or there is no `lastMet`, roll 2D. On 8+ something has changed: one D66 on `CONTACT_SPECIALS`, applied exactly as in §7.2 (the same locks, the same new rows for 46 and 63). Under 26 weeks there is no roll. Either way `lastMet` becomes now, and the roll log says what happened.
+- **Nudge** (− and + beside Affinity and Enmity; `nudgeRelation()`): ±1 by hand after a meeting or an adventure (HR-15 point 2). "+" means more of it, so Enmity + makes the stored value 1 lower. Values stay within 0..6 and −6..0. The ±6 lock of §7.2 applies only to the table, not to the referee's hand.
+- **Adding** a contact on the Crew view sets `lastMet` to now; "Roll details" keeps it.
+
 ---
 
 
@@ -516,7 +524,7 @@ Each row shows the net value (affinity + enmity) and the band names for all four
 
 Companion p.38-39. Crew view. Option `xp`.
 
-New character field: `xp: [ { id, target, kind: 'general'|'dedicated', have, need, source } ]`. Each entry is one skill level or characteristic point being worked towards. Points can't be pooled (p.38).
+New character field: `xp: [ { id, target, kind: 'general'|'dedicated', have, need, study: ''|'casual'|'fulltime'|'taught', weeks } ]`. Each entry is one skill level or characteristic point being worked towards. Points can't be pooled (p.38). House rule HR-14 (built 2026-12-29) changes how points are earned: see below.
 
 **Cost of a skill level** (`xpSkillCost()`): level 0 costs 1, level 1 costs 1, and each level after that costs double the one before: 2, 4, 8, 16, 32. Each level must be bought in turn.
 
@@ -526,13 +534,16 @@ need(level) = level ≤ 1 ? 1 : 2^(level − 1)
 
 **Cost of a characteristic point** (`xpCharCost()`): STR, DEX and END cost the new value; INT and EDU cost twice the new value. SOC can't be trained.
 
-**Earning points:**
+**Earning points (HR-14: study only, counted in study weeks):**
 
-- **Adventure award:** an "Award XP" button gives each selected character 1 General point, +1 for good roleplay. Each point must go to an entry straight away, so the button asks where.
-- **Casual study:** 1 Dedicated point per 6 months.
-- **Full-time study:** 1 Dedicated point per 4 months.
-- **Being taught:** every 4 months, an INT check, Average 8+, with DM − the level being learned. Success gives 1 Dedicated point. The teacher must have the skill at the target level + 1 or higher.
-- **Study timer:** an entry marked "studying" or "being taught" has a `nextAt` campaign date. When the date passes, the Crew view prompts for the award or the roll.
+- **No adventure award.** The Companion's 1 General point per adventure is not used, and the "Award XP" button is gone. New entries are Dedicated; old General entries still show and can be finished.
+- **Part-time study** (`casual`, studying around crew duties): 1 Dedicated point per **26** study weeks.
+- **Full-time study** (`fulltime`, a passenger or a crew member with no duties): 1 Dedicated point per **17** study weeks.
+- **Being taught** (`taught`): every **17** study weeks, an INT check, Average 8+, with DM − the level being learned. Success gives 1 Dedicated point. The teacher must have the skill at the target level + 1 or higher.
+- **Study weeks** (`weeks`, `addStudyWeeks()`): a week the Traveller actually studies. Every week in jump counts; a week in port counts only if the Traveller spent it studying. Each studied entry shows "n/26" or "n/17 study weeks" and a **+1 study week** button for port weeks.
+- **Jumps count themselves:** when a jump ends on the Ship view (Apply in the jump sequence, or the Emergence button), every crew member on that ship gets the jump's study weeks (`jumpStudyWeeks()`: hours ÷ 168, rounded, at least 1) on each entry being studied. The roll log lists them.
+- **When the weeks are reached** the entry offers "Award study point" or "Roll taught check". That uses up one period's weeks; extra weeks carry over.
+- The `xp` option must be on for the jump to count study weeks.
 
 **Finishing:** when `have ≥ need`, the entry offers "Gain". That raises the skill or characteristic, logs it, and removes the entry.
 
@@ -958,3 +969,14 @@ C25. **Exotic creatures** are offered without native life, marked rare or introd
 C26. **Biome to habitat** mapping, and `caves` matching desert and mountain hexes (§12.4).
 C27. **Bestiary habitats** read from the descriptions; `anyLand` where none is given; kasman as `exoticAtm` (§12.5).
 C28. **Random encounter** choice is uniform among the creatures that fit; neither book has an encounter table (§12.6).
+
+### House rules HR-14 and HR-15 (built 2026-12-29)
+
+XP1. **Study weeks replace the timer.** The old `nextAt` date is dropped: an entry that had one starts at 0 study weeks, and the time already passed is not converted (calendar time is not study time). Weeks rise only by the jump hook or the +1 button (§8).
+XP2. **A jump counts as one study week** for a normal jump of 148-170 hours (`jumpStudyWeeks()` rounds hours ÷ 168, minimum 1). The week in jump is a study week for the whole crew whatever their duties; whether it counts as part-time or full-time is the entry's own setting.
+XP3. **Only crew count automatically.** The jump hook ticks characters in a crew station on that ship. A Traveller travelling as a passenger, or a jump made with the plain Engineer jump roll and jumpSickness off (no emergence step), uses the +1 study week button.
+XP4. **Changing the kind of study resets the weeks to 0**, so part-time weeks are never spent at the full-time rate.
+CT1. **6 months is 26 weeks** (182 days), the same as HR-14's part-time period.
+CT2. **A contact with no `lastMet`** (from character creation or older data) is treated as not met for 6 months or more: the first "Met again" rolls.
+CT3. **Met again under 26 weeks** makes no roll but still sets `lastMet`, so the clock starts again from the latest meeting.
+CT4. **CONTACT_SPECIALS 32 and 33** say "an unusual human culture" and "a very strange human culture" in place of an alien species or being (HR-20). The table's numbers and effects are unchanged.

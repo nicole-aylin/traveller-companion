@@ -61,8 +61,8 @@ export const LIFE = {
 };
 export const UNUSUAL = {
   1: { t: 'Psionics: you encounter a psionic institute (psionics are not used here: no effect).', fx: [] },
-  2: { t: 'Aliens: you spend time among an alien species.', fx: [{ skill: 'Science 1' }, { conn: 'contact', note: 'among an alien species' }] },
-  3: { t: 'Alien artefact: a strange device from an alien culture.', fx: [{ gear: 'Alien artefact (Core p.46)' }] },
+  2: { t: 'Unusual culture: you spend time among an isolated human culture (HR-20: no aliens; Core p.46 says an alien species).', fx: [{ skill: 'Science 1' }, { conn: 'contact', note: 'among an unusual human culture (HR-20)' }] },
+  3: { t: 'Alien artefact: a strange device left by a vanished species or a dead human civilisation (HR-20).', fx: [{ gear: 'Alien artefact: a relic of a vanished species or a dead human civilisation (HR-20; Core p.46)' }] },
   4: { t: 'Amnesia: something happened, and you do not know what.', fx: [{ hook: 'Amnesia: a gap in your memory (Core p.46)' }] },
   5: { t: 'Contact with government: you briefly met the highest echelons of the Imperium.', fx: [{ hook: 'Brief contact with the highest echelons of the Imperium (Core p.46)' }] },
   6: { t: 'Ancient technology: something older than the Imperium, or than humanity.', fx: [{ gear: 'Ancient technology (Core p.46)' }] },
@@ -502,9 +502,9 @@ export const CAREERS = {
       5: { t: 'Exemplary service.', fx: [{ benDM: 1 }] },
       6: { t: 'Years jumping from world to world.', fx: [{ one: ['Astrogation 1', 'Electronics 1', 'Navigation 1', 'Pilot (small craft) 1', 'Mechanic 1'] }] },
       7: life,
-      8: { t: 'A chance to gather intelligence on an alien species.', fx: [{ check: ['Electronics', 'Deception'], t: 8, pass: [{ conn: 'ally', note: 'in the Imperium' }, { advDM: 2 }], fail: [{ mishap: true }] }] },
+      8: { t: 'A chance to gather intelligence on an isolated human culture (HR-20).', fx: [{ check: ['Electronics', 'Deception'], t: 8, pass: [{ conn: 'ally', note: 'in the Imperium' }, { advDM: 2 }], fail: [{ mishap: true }] }] },
       9: { t: 'First on the scene of a disaster.', fx: [{ check: ['Medic', 'Engineer'], t: 8, pass: [{ conn: 'contact' }, { advDM: 2 }], fail: [{ conn: 'enemy' }] }] },
-      10: { t: 'Time on the fringes of Charted Space.', fx: [{ check: ['Survival', 'Pilot'], t: 8, pass: [{ conn: 'contact', note: 'in an alien species' }, { anySkill: 'inc' }], fail: [{ mishap: true }] }] },
+      10: { t: 'Time on the fringes of Charted Space.', fx: [{ check: ['Survival', 'Pilot'], t: 8, pass: [{ conn: 'contact', note: 'in an unusual human culture (HR-20) beyond the frontier' }, { anySkill: 'inc' }], fail: [{ mishap: true }] }] },
       11: mentor('Courier for an important Imperial message.', 'Diplomat'),
       12: promo('You discover something of worth to the Imperium.') },
   },

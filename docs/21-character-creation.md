@@ -131,6 +131,16 @@ Code: `js/careers.js` (the Core tables and the house careers), `js/spica-tables.
 - **CG11.** A drafted Traveller picks the assignment; the Draft table's fixed ones (Merchant Marine, Law Enforcement) are preselected.
 - **CG12.** (Fixed with stage 2.) An effect with a note, such as an Enemy who is "your jailer", now shows its button; before, the note hid it.
 
+### HR-20 interpretations (no sentient aliens, built 2026-12-29)
+
+`campaign/HOUSE_RULES.md` HR-20: every sophont is human. The creation tables were edited in place (`careers.js`, `spica-tables.js`, `spica-core-tables.js`, `spica-assign-tables.js`); each changed text says "HR-20".
+
+- **CG13. Aliens are read as an unusual human culture, not rerolled.** HR-20 point 1 rerolls an "Alien" result in play, but at creation a reroll would change the career's odds. So the event stays and keeps its skills, checks and DMs, and the people in it become an isolated or unusual human culture: Core Unusual Event 2 (Core p.46: Science 1 and a Contact), SPICA Life and Unusual Events ("Time among aliens"), "A trade deal with aliens" (the Enemy on a failure), "Aliens try to stop your research", "Alien researchers", the Wastelander's "Something close to intelligent life in the wastes" (a strange, isolated human community), the Scout's intelligence and frontier events, and the rest of the "aliens" entries.
+- **CG14. Connections are human.** Every Contact, Ally, Rival or Enemy those events give carries the note "unusual human culture (HR-20)", where the books said "alien" or gave no note.
+- **CG15. Artefacts stay.** Core Unusual Event 3, the two SPICA alien artefacts and the Journalist's Ancient artefact give the same gear, named "a relic of a vanished species or a dead human civilisation (HR-20)" (HR-20 point 5). Which one it is waits for the oracle or the referee when it matters.
+- **CG16. Non-sentient alien life is unchanged:** surveying an alien world, alien diseases, attacks by alien life, and Ancient technology (gear, not people) keep their text. "Alien physiology" becomes "a minor human race or alien animal life", and "uplifted sea creatures or aquatic aliens" becomes "an aquatic human culture or trained sea creatures".
+- **CG17.** The Companion's Special Characteristics 32 and 33 (used for contact ratings) read "an unusual human culture" and "a very strange human culture" ([02 §7.2](02-crew-ship-dice.md#72-generating-one-roll-details-button), CT4).
+
 ## Contents
 
 1. [Wizard options](#wizard-options)

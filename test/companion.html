@@ -15,7 +15,7 @@ import * as T from '../js/travel.js';
 import { charDM, setExtendedDM, parseUWP } from '../js/rules.js';
 import { rollSickness } from '../js/shipx.js';
 import { rolls } from '../js/ui.js';
-import { setOpt } from '../js/campaign.js';
+import { setOpt, now } from '../js/campaign.js';
 
 const out = []; let pass = 0, fail = 0;
 const ok = (name, cond, extra = '') => { if (cond) pass++; else { fail++; out.push(`FAIL ${name} ${extra}`); } };
@@ -158,6 +158,61 @@ try {
   // 19 old data: a character without new fields gains none by loading
   const old = store.get('chars', 'tc2');
   ok('19 old character unchanged', JSON.stringify(Object.keys(old).filter(k => k !== 'updated').sort()) === JSON.stringify(['chars', 'id', 'name', 'skills']), Object.keys(old).join());
+
+  // 22. HR-14: study weeks
+  eq('22 rates 26/17/17 weeks', ['casual', 'fulltime', 'taught'].map(k => C.XP_STUDY[k].weeks), [26, 17, 17]);
+  { const x = { study: 'casual', weeks: 0 }; let due = false; for (let w = 0; w < 25; w++) due = C.addStudyWeeks(x, 1);
+    ok('22 part-time: not due at 25 weeks', !due && !C.studyDue(x)); ok('22 part-time: due at 26', C.addStudyWeeks(x, 1) && x.weeks === 26);
+    x.weeks = 28; C.spendStudyPeriod(x); eq('22 spare weeks carry over', x.weeks, 2);
+    const f = { study: 'fulltime', weeks: 16 }; ok('22 full-time due at 17', C.addStudyWeeks(f, 1));
+    const n = { study: '', weeks: 0 }; ok('22 not studying: no weeks', !C.addStudyWeeks(n, 3) && n.weeks === 0);
+    const o = { study: 'taught', nextAt: { year: 1105, day: 1, hour: 0 } }; C.addStudyWeeks(o, 1); ok('22 old nextAt entry moves to weeks', o.weeks === 1 && !('nextAt' in o));
+    eq('22 weeks in jump', [148, 160, 170, 340].map(C.jumpStudyWeeks), [1, 1, 1, 2]); }
+  { const X = await import('../js/crewx.js'); const SX = await import('../js/shipx.js');
+    const st = { id: 'tc3', name: 'Student', chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [], jumpTN: { tn: 6, roll: 6, endDM: 0, psiDM: 0 },
+      xp: [{ id: 'a', target: 'Pilot 1', type: 'skill', what: 'Pilot', kind: 'dedicated', have: 0, need: 1, study: 'fulltime', weeks: 16 }, { id: 'b', target: 'EDU 8', type: 'char', what: 'EDU', kind: 'dedicated', have: 0, need: 16, study: '', weeks: 0 }] };
+    await store.putMany('chars', [st]);
+    const html = X.xpHTML(st);
+    ok('22 no adventure XP button', !/Award XP/.test(html) && !/General points/.test(html));
+    ok('22 study week counter and +1 control', /16\/17 study weeks/.test(html) && /data-cx="xpweek"/.test(html));
+    setOpt('xp', true); setOpt('jumpSickness', true);
+    const sh = { id: 'ts2', name: 'Study ship', crew: [{ role: 'Pilot', charId: 'tc3' }], inJump: { id: 'jx', at: now(), dest: '', pair: null, passengers: 0 } };
+    await store.putMany('ships', [sh]);
+    await SX.action({ dataset: { sx: 'emerge' } }, store.get('ships', 'ts2'), (s) => store.put('ships', s, 0), () => {});
+    const after = store.get('chars', 'tc3');
+    ok('22 emergence ticks a week for those studying', after.xp[0].weeks === 17 && after.xp[1].weeks === 0, JSON.stringify(after.xp.map(x => x.weeks)));
+    ok('22 then the point is due', /data-cx="xpdue"/.test(X.xpHTML(after)));
+    await X.action({ dataset: { cx: 'xpdue', i: '0' } }, after, (c) => store.put('chars', c, 0), () => {});
+    ok('22 full-time award: +1 point, weeks spent', after.xp[0].have === 1 && after.xp[0].weeks === 0, JSON.stringify(after.xp[0]));
+    await X.action({ dataset: { cx: 'xpweek', i: '1' } }, after, (c) => store.put('chars', c, 0), () => {});
+    ok('22 +1 study week does nothing on an entry not studied', after.xp[1].weeks === 0); }
+
+  // 23. HR-15: meeting again
+  { const base = () => ({ kind: 'contact', affinity: 2, enmity: -1, power: 1, influence: 1, specials: [] });
+    let c = base(); force([12]); let r = C.metAgain(c, 100 * 24); realRoll();
+    ok('23 under 6 months: no roll', !r.due && r.roll == null && c.specials.length === 0);
+    c = base(); force([7]); r = C.metAgain(c, C.MET_AGAIN_HOURS); realRoll();
+    ok('23 6 months, 2D 7: no change', r.due && r.roll === 7 && !r.changed && c.specials.length === 0);
+    c = base(); force([8, 1, 1]); r = C.metAgain(c, 300 * 24); realRoll();
+    ok('23 2D 8: special 11 applied (Affinity +1)', r.changed && c.specials[0] === 11 && c.affinity === 3, JSON.stringify(c));
+    c = base(); force([9, 1, 4]); r = C.metAgain(c, null); realRoll();
+    ok('23 no date (from before play): rolled; 14 Enmity +1', r.due && c.enmity === -2, JSON.stringify(c));
+    c = base(); force([10, 4, 6, 7, 7, 7], 7); r = C.metAgain(c, 400 * 24); realRoll();
+    ok('23 46 spawns a new Enemy', r.spawned.length >= 1 && r.spawned[0].kind === 'enemy');
+    c = { kind: 'ally', affinity: 6, enmity: 0, specials: [] }; C.nudgeRelation(c, 'affinity', 1); C.nudgeRelation(c, 'enmity', 1);
+    ok('23 nudge capped at 6; Enmity +1 is −1 stored', c.affinity === 6 && c.enmity === -1);
+    c.enmity = -6; C.nudgeRelation(c, 'enmity', 1); C.nudgeRelation(c, 'affinity', -7); ok('23 nudge floors', c.enmity === -6 && c.affinity === 0);
+    ok('23 CONTACT_SPECIALS 32/33 are human (HR-20)', /unusual human culture/.test(C.CONTACT_SPECIALS[32]) && /strange human culture/.test(C.CONTACT_SPECIALS[33]));
+    const X = await import('../js/crewx.js');
+    const who = { id: 'tc4', name: 'Socialite', chars: { STR: 7, DEX: 7, END: 7, INT: 7, EDU: 7, SOC: 7 }, skills: [], contacts: [{ id: 'k1', name: 'Ann', kind: 'contact', affinity: 2, enmity: 0, power: 0, influence: 0, specials: [], notes: '' }] };
+    await store.putMany('chars', [who]);
+    ok('23 row shows last met and Met again', /last met before play/.test(X.contactsHTML(who)) && /data-cx="metagain"/.test(X.contactsHTML(who)) && /data-cx="nudge"/.test(X.contactsHTML(who)));
+    force([3]); await X.action({ dataset: { cx: 'metagain', i: '0' } }, who, (c) => store.put('chars', c, 0), () => {}); realRoll();
+    ok('23 Met again sets lastMet to now', who.contacts[0].lastMet && T.hoursBetween(who.contacts[0].lastMet, now()) === 0, JSON.stringify(who.contacts[0].lastMet));
+    force([12, 1, 1]); await X.action({ dataset: { cx: 'metagain', i: '0' } }, who, (c) => store.put('chars', c, 0), () => {}); realRoll();
+    ok('23 met again at once: no roll', who.contacts[0].specials.length === 0);
+    await X.action({ dataset: { cx: 'nudge', i: '0', k2: 'affinity', d: '1' } }, who, (c) => store.put('chars', c, 0), () => {});
+    ok('23 nudge button', who.contacts[0].affinity === 3); }
 } catch (e) { fail++; out.push('THROW ' + e.stack); }
 document.getElementById('o').textContent = `companion: ${pass} passed, ${fail} failed\n` + out.join('\n');
 window.__result = { pass, fail, out };

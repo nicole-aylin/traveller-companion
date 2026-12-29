@@ -74,6 +74,8 @@ export function conditionsHTML(ch) {
 }
 
 const KINDS = ['ally', 'contact', 'rival', 'enemy'];
+// HR-15 point 2: Affinity and Enmity nudged ±1 by hand after a meeting (capped at 6)
+const nudge = (i, k) => `<span class="row"><button class="icon" data-cx="nudge" data-i="${i}" data-k2="${k}" data-d="-1" aria-label="${k} −1" title="Less ${k}">−</button><button class="icon" data-cx="nudge" data-i="${i}" data-k2="${k}" data-d="1" aria-label="${k} +1" title="More ${k}">+</button></span>`;
 export function contactsHTML(ch) {
   const list = Array.isArray(ch.contacts) ? ch.contacts : [];
   const textKey = Array.isArray(ch.contacts) ? 'contactsText' : 'contacts';
@@ -83,10 +85,11 @@ export function contactsHTML(ch) {
       <select id="ct${i}-kind" data-k="contacts.${i}.kind" aria-label="Kind">${KINDS.map(k => `<option ${k === c.kind ? 'selected' : ''} value="${k}">${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}</select>
       <span class="tag ${c.affinity + c.enmity > 0 ? 'ok' : c.affinity + c.enmity < 0 ? 'red' : ''}">net ${sgn((+c.affinity || 0) + (+c.enmity || 0))}</span>
       ${c.from ? `<span class="small muted">from ${esc(c.from)}</span>` : ''}
+      <span class="small muted">last met ${c.lastMet ? stampStr(c.lastMet) : 'before play'}</span><button data-cx="metagain" data-i="${i}" title="HR-15: after 6+ months apart, 2D 8+ rolls a special characteristic">Met again</button>
       <button class="ghost" data-cx="rollcontact" data-i="${i}">Roll details</button><button class="icon" data-cx="delcontact" data-i="${i}" aria-label="Remove contact">✕</button></div>
     <div class="grid4 small">
-      <label>Affinity<input id="ct${i}-a" data-k="contacts.${i}.affinity" type="number" min="0" max="6" value="${esc(c.affinity)}"><span class="muted">${esc(C.AFFINITY_NAMES[+c.affinity || 0])}</span></label>
-      <label>Enmity<input id="ct${i}-e" data-k="contacts.${i}.enmity" type="number" min="-6" max="0" value="${esc(c.enmity)}"><span class="muted">${esc(C.ENMITY_NAMES[-(+c.enmity || 0)])}</span></label>
+      <label>Affinity<input id="ct${i}-a" data-k="contacts.${i}.affinity" type="number" min="0" max="6" value="${esc(c.affinity)}">${nudge(i, 'affinity')}<span class="muted">${esc(C.AFFINITY_NAMES[+c.affinity || 0])}</span></label>
+      <label>Enmity<input id="ct${i}-e" data-k="contacts.${i}.enmity" type="number" min="-6" max="0" value="${esc(c.enmity)}">${nudge(i, 'enmity')}<span class="muted">${esc(C.ENMITY_NAMES[-(+c.enmity || 0)])}</span></label>
       <label>Power<input id="ct${i}-p" data-k="contacts.${i}.power" type="number" min="0" max="6" value="${esc(c.power)}"><span class="muted">${esc(C.POWER_NAMES[+c.power || 0])}</span></label>
       <label>Influence<input id="ct${i}-f" data-k="contacts.${i}.influence" type="number" min="0" max="6" value="${esc(c.influence)}"><span class="muted">${esc(C.INFLUENCE_NAMES[+c.influence || 0])}</span></label></div>
     ${c.specials?.length ? `<ul class="small">${c.specials.map(v => `<li>${v}: ${esc(C.CONTACT_SPECIALS[v])}</li>`).join('')}</ul>` : ''}
@@ -98,22 +101,23 @@ export function contactsHTML(ch) {
 }
 
 export function xpHTML(ch) {
-  const t = now();
   const list = ch.xp || [];
   const row = (x, i) => {
-    const due = x.study && x.nextAt && hoursBetween(x.nextAt, t) >= 0;
-    return `<li>${esc(x.target)} <span class="muted small">${x.kind}${x.study ? ' · ' + esc(C.XP_STUDY[x.study].label) + (x.nextAt ? ' · next ' + stampStr(x.nextAt) : '') : ''}</span>
+    const due = C.studyDue(x); const per = C.XP_STUDY[x.study]?.weeks;
+    return `<li>${esc(x.target)} <span class="muted small">${x.kind} ${x.have}/${x.need}${per ? ' · ' + esc(C.XP_STUDY[x.study].label) + ` · ${+x.weeks || 0}/${per} study weeks` : ''}</span>
       <b>${x.have}/${x.need}</b>
       <button class="ghost" data-cx="xpplus" data-i="${i}">+1</button>
       <select data-cx-sel="xpstudy" data-i="${i}" aria-label="Study"><option value="">No study</option>${Object.entries(C.XP_STUDY).map(([k, v]) => `<option value="${k}" ${x.study === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      ${per ? `<button class="ghost" data-cx="xpweek" data-i="${i}" title="HR-14: a week spent studying (every week in jump counts; a port week only if spent studying)">+1 study week</button>` : ''}
       ${due ? `<button class="primary" data-cx="xpdue" data-i="${i}">${x.study === 'taught' ? 'Roll taught check' : 'Award study point'}</button>` : ''}
       ${x.have >= x.need ? `<button class="primary" data-cx="xpgain" data-i="${i}">Gain</button>` : ''}
       <button class="icon" data-cx="xpdel" data-i="${i}" aria-label="Remove">✕</button></li>`;
   };
-  return `<section class="card"><h3>Training and experience <span class="hint">Companion p.38-39: points can't be pooled; each level is bought in turn</span></h3>
+  return `<section class="card"><h3>Training and experience <span class="hint">HR-14: Dedicated points from study only, counted in study weeks; Companion p.38-39 costs, each level bought in turn</span></h3>
     <ul class="xp-list">${list.map(row).join('') || '<li class="muted">Nothing being worked towards.</li>'}</ul>
     <div class="row wrap"><select id="xp-what" aria-label="Target">${SKILLS.filter(s => s.char).map(s => `<option value="skill:${esc(s.name)}">${esc(s.name)}</option>`).join('')}${['STR', 'DEX', 'END', 'INT', 'EDU'].map(k => `<option value="char:${k}">${k} +1</option>`).join('')}</select>
-      <select id="xp-kind" aria-label="Points"><option value="general">General points</option><option value="dedicated">Dedicated points</option></select><button data-cx="xpadd">Work towards it</button><button class="ghost" data-cx="xpaward">Award XP (adventure)…</button></div></section>`;
+<button data-cx="xpadd">Work towards it</button></div>
+    <p class="small muted">Jumps on the Ship view add their study weeks to every crew member who is studying.</p></section>`;
 }
 
 export function wantedHTML(ch) {
@@ -164,22 +168,32 @@ export async function action(b, ch, save, rerender) {
   if (a === 'addcontact' || a === 'addcontactroll') {
     if (!Array.isArray(ch.contacts)) { ch.contactsText = ch.contacts || ''; ch.contacts = []; }
     const kind = $('#ct-newkind').value;
-    if (a === 'addcontactroll') { const g = C.generateContact(kind, ''); ch.contacts.push(g.contact, ...g.spawned); logRoll({ label: `${ch.name}: new ${kind}: Affinity ${g.contact.affinity}, Enmity ${g.contact.enmity}, Power ${g.contact.power}, Influence ${g.contact.influence}${g.log.length ? '; ' + g.log.join('; ') : ''}`, total: g.contact.affinity + g.contact.enmity }); }
-    else ch.contacts.push({ id: Math.random().toString(36).slice(2, 9), name: '', kind, affinity: 0, enmity: 0, power: 0, influence: 0, specials: [], notes: '' });
+    if (a === 'addcontactroll') { const g = C.generateContact(kind, ''); for (const x of [g.contact, ...g.spawned]) x.lastMet = now(); ch.contacts.push(g.contact, ...g.spawned); logRoll({ label: `${ch.name}: new ${kind}: Affinity ${g.contact.affinity}, Enmity ${g.contact.enmity}, Power ${g.contact.power}, Influence ${g.contact.influence}${g.log.length ? '; ' + g.log.join('; ') : ''}`, total: g.contact.affinity + g.contact.enmity }); }
+    else ch.contacts.push({ id: Math.random().toString(36).slice(2, 9), name: '', kind, affinity: 0, enmity: 0, power: 0, influence: 0, specials: [], notes: '', lastMet: now() });
     return done();
   }
   if (a === 'rollcontact') { const c = ch.contacts[i]; const g = C.generateContact(c.kind, c.name); Object.assign(c, { ...g.contact, id: c.id, name: c.name, notes: c.notes }); ch.contacts.push(...g.spawned); logRoll({ label: `${ch.name}: ${c.name || c.kind}: Affinity ${c.affinity}, Enmity ${c.enmity}, Power ${c.power}, Influence ${c.influence}${g.log.length ? '; ' + g.log.join('; ') : ''}`, total: c.affinity + c.enmity }); return done(); }
   if (a === 'delcontact') { ch.contacts.splice(i, 1); return done(); }
+  if (a === 'nudge') { C.nudgeRelation(ch.contacts[i], b.dataset.k2, +b.dataset.d); return done(); }
+  if (a === 'metagain') {
+    const c = ch.contacts[i]; const t = now(); const since = c.lastMet ? hoursBetween(c.lastMet, t) : null;
+    const g = C.metAgain(c, since); c.lastMet = t; for (const x of g.spawned) x.lastMet = t; ch.contacts.push(...g.spawned);
+    const who = `${ch.name}: met ${c.name || 'a ' + c.kind} again`;
+    if (!g.due) { logRoll({ label: `${who} (${Math.floor(since / 24)} days since last met: under 6 months, no change roll; HR-15)`, total: 0 }); toast('Under 6 months: no change roll'); }
+    else { logRoll({ label: `${who} after ${since == null ? 'a time before play' : Math.floor(since / 24) + ' days'}: 2D ${g.roll} ${g.changed ? '8+, something has changed: ' + g.log.join('; ') : 'under 8, no change'} (HR-15)`, total: g.roll }); toast(g.changed ? 'Something has changed' : 'No change'); }
+    return done();
+  }
   if (a === 'xpadd') {
-    const [type, what] = $('#xp-what').value.split(':'); const kind = $('#xp-kind').value;
+    const [type, what] = $('#xp-what').value.split(':');
     let need, target;
     if (type === 'skill') { const cur = Math.max(-1, ...(ch.skills || []).filter(s => s.name === what).map(s => +s.level || 0)); const lvl = cur + 1; need = C.xpSkillCost(lvl); target = `${what} ${lvl}`; }
     else { const nv = (+ch.chars[what] || 0) + 1; need = C.xpCharCost(what, nv); target = `${what} ${nv}`; }
-    (ch.xp = ch.xp || []).push({ id: Math.random().toString(36).slice(2, 9), target, type, what, kind, have: 0, need, study: '', nextAt: null });
+    (ch.xp = ch.xp || []).push({ id: Math.random().toString(36).slice(2, 9), target, type, what, kind: 'dedicated', have: 0, need, study: '', weeks: 0 });
     return done();
   }
   if (a === 'xpplus') { ch.xp[i].have++; logRoll({ label: `${ch.name}: +1 XP towards ${ch.xp[i].target}`, total: ch.xp[i].have }); return done(); }
   if (a === 'xpdel') { ch.xp.splice(i, 1); return done(); }
+  if (a === 'xpweek') { const due = C.addStudyWeeks(ch.xp[i], 1); if (due) toast(`${ch.xp[i].target}: study period complete`); return done(); }
   if (a === 'xpgain') {
     const x = ch.xp[i];
     if (x.type === 'skill') { const lvl = +x.target.split(' ').pop(); const ex = (ch.skills = ch.skills || []).find(s => s.name === x.what && !s.spec); if (ex) ex.level = lvl; else ch.skills.push({ name: x.what, spec: '', level: lvl }); }
@@ -188,16 +202,15 @@ export async function action(b, ch, save, rerender) {
     ch.xp.splice(i, 1); return done();
   }
   if (a === 'xpdue') {
-    const x = ch.xp[i]; const months = C.XP_STUDY[x.study].months;
+    const x = ch.xp[i]; if (!C.studyDue(x)) return done();
     if (x.study === 'taught') {
       const lvl = x.type === 'skill' ? +x.target.split(' ').pop() : 0;
       const r = quickCheck(`${ch.name}: taught ${x.target} (INT, Average 8+, DM −${lvl})`, charDM(curOf(ch, 'INT')) - lvl, 8);
       if (r.success) x.have++;
       toast(`${r.outcome}: ${r.success ? '+1 dedicated point' : 'no point this time'}`);
     } else { x.have++; logRoll({ label: `${ch.name}: study point towards ${x.target}`, total: x.have }); }
-    x.nextAt = addHours(x.nextAt, months * 30 * 24); return done();
+    C.spendStudyPeriod(x); return done();
   }
-  if (a === 'xpaward') return awardDialog(done);
   if (a === 'delwanted') { ch.wanted.splice(i, 1); return done(); }
   if (a === 'charge') return chargeDialog(ch, done);
   if (a === 'arrest') return P.arrestDialog(ch, done, curOf);
@@ -221,7 +234,7 @@ export function input(el, ch, save) {
     else ch.survival = { ...(ch.survival || {}), [k]: el.checked };
     save(ch, 0); return true;
   }
-  if (el.dataset.cxSel === 'xpstudy') { const x = ch.xp[+el.dataset.i]; x.study = el.value; x.nextAt = el.value ? addHours(now(), C.XP_STUDY[el.value].months * 30 * 24) : null; save(ch, 0); return true; }
+  if (el.dataset.cxSel === 'xpstudy') { const x = ch.xp[+el.dataset.i]; if (x.study !== el.value) x.weeks = 0; x.study = el.value; delete x.nextAt; save(ch, 0); return true; }
   return false;
 }
 
@@ -269,22 +282,6 @@ function sanityDialog(ch, done) {
     const r = quickCheck(`${ch.name}: STY check`, charDM(curOf(ch, 'STY')), +$('#sy-d', m.el).value);
     $('#sy-out', m.el).innerHTML = resultHTML(r) + (r.success ? '' : '<div class="row"><button data-l="D3">Lose D3 STY</button><button data-l="1D">Lose 1D STY</button></div>');
     m.el.querySelectorAll('[data-l]').forEach(x => x.onclick = () => { const l = rollExpr(x.dataset.l).total; addCondition(ch, { name: 'Sanity loss', source: 'sanity', stat: 'STY', statLoss: l, applies: 'all' }); toast(`−${l} STY`); done(); m.close(); });
-  };
-}
-function awardDialog(done) {
-  const chars = store.all('chars');
-  const m = modal('Award XP for an adventure', `<p>Each selected Traveller gets 1 General point, +1 for good roleplay. Each point must go to an entry straight away.</p>
-    ${chars.map(c => `<div class="row wrap"><label class="check"><input type="checkbox" data-aw="${esc(c.id)}" checked> ${esc(c.name)}</label><label class="check"><input type="checkbox" data-rp="${esc(c.id)}"> good roleplay</label>
-      <select data-to="${esc(c.id)}">${(c.xp || []).filter(x => x.kind === 'general').map(x => `<option value="${esc(x.id)}">${esc(x.target)} (${x.have}/${x.need})</option>`).join('') || '<option value="">No general-point entry: add one first</option>'}</select></div>`).join('')}
-    <button class="primary" id="aw-go">Award</button>`);
-  $('#aw-go', m.el).onclick = () => {
-    for (const c of chars) {
-      if (!m.el.querySelector(`[data-aw="${c.id}"]`)?.checked) continue;
-      const to = m.el.querySelector(`[data-to="${c.id}"]`)?.value; const x = (c.xp || []).find(e => e.id === to); if (!x) continue;
-      const n = 1 + (m.el.querySelector(`[data-rp="${c.id}"]`)?.checked ? 1 : 0); x.have += n;
-      logRoll({ label: `${c.name}: +${n} XP towards ${x.target}`, total: x.have }); store.put('chars', c, 0);
-    }
-    m.close(); done();
   };
 }
 function chargeDialog(ch, done) {
@@ -344,4 +341,16 @@ export function randomVictimDialog() {
     const low = res.reduce((a, x) => (!a || x.r.effect < a.r.effect ? x : a), null);
     $('#rv-out', m.el).innerHTML = `<ul>${res.map(x => `<li>${esc(x.c.name)}: ${x.r.total} (Effect ${sgn(x.r.effect)})</li>`).join('')}</ul>${low ? `<p>Victim: <b>${esc(low.c.name)}</b></p>` : ''}`;
   };
+}
+
+// HR-14: count study weeks for everyone studying (the Ship view calls this when a jump ends). Returns log lines.
+export function tickStudyWeeks(chars, n, why = 'week in jump') {
+  const lines = [];
+  for (const ch of chars) {
+    const xs = (ch.xp || []).filter(x => x.study && C.XP_STUDY[x.study]); if (!xs.length) continue;
+    for (const x of xs) { const due = C.addStudyWeeks(x, n); lines.push(`${ch.name}: +${n} study week${n === 1 ? '' : 's'} on ${x.target} (${x.weeks}/${C.XP_STUDY[x.study].weeks})${due ? ', period complete' : ''}`); }
+    store.put('chars', ch, 0);
+  }
+  if (lines.length) logRoll({ label: `Study (${why}, HR-14): ${lines.join('; ')}`, total: n });
+  return lines;
 }

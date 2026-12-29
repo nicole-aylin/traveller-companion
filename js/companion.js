@@ -460,7 +460,7 @@ export const CONTACT_SPECIALS = {
   15: 'Relationship moderates (Enemy → Rival, Ally → Contact)', 16: 'Relationship intensifies (Rival → Enemy, Contact → Ally)',
   21: 'Gains power: Power +1', 22: 'Loses power: Power −1', 23: 'Gains influence: Influence +1', 24: 'Influence diminished: Influence −1',
   25: 'Gains power and influence', 26: 'Loses power and influence',
-  31: 'Belongs to an unusual cultural or religious group', 32: 'Belongs to an uncommon alien species', 33: 'Very unusual: an AI or very alien being',
+  31: 'Belongs to an unusual cultural or religious group', 32: 'Belongs to an unusual human culture: a minor human race or isolated society (HR-20; the book says an uncommon alien species)', 33: 'Very unusual: an AI, or from a very strange human culture (HR-20; the book says a very alien being)',
   34: 'Actually an organisation such as a movement or business', 35: 'Member of an organisation opposed to the Traveller', 36: 'A questionable figure: criminal, pirate, disgraced noble',
   41: 'A bad falling out: Enmity rerolled, higher kept', 42: 'A reconciliation: Affinity rerolled, higher kept',
   43: 'Fell on hard times: Power −1', 44: 'Ruined by the Traveller: Power 0, Enmity +1', 45: 'Gained influence with the Traveller\'s help: Influence +1, Affinity +1',
@@ -517,13 +517,37 @@ function applySpecials(c, n, spawned, log, depth = 0) {
   }
 }
 
+// HR-15: meeting an associate again after 6+ months (26 weeks) of game time: 2D, on 8+ one special characteristic.
+// hoursSince null = no date recorded (an associate from before play): the roll is made.
+export const MET_AGAIN_HOURS = 26 * 7 * 24;
+export function metAgain(c, hoursSince) {
+  const res = { due: hoursSince == null || hoursSince >= MET_AGAIN_HOURS, roll: null, changed: false, spawned: [], log: [] };
+  if (!Array.isArray(c.specials)) c.specials = [];
+  if (res.due) { res.roll = rx('2D'); if (res.roll >= 8) { res.changed = true; applySpecials(c, 1, res.spawned, res.log); } }
+  return res;
+}
+// Nudge Affinity or Enmity by hand (HR-15 point 2). d > 0 means more of it: Enmity +1 makes the stored value 1 lower.
+export function nudgeRelation(c, key, d) {
+  if (key === 'affinity') c.affinity = clampA((+c.affinity || 0) + d);
+  else c.enmity = clampE((+c.enmity || 0) - d);
+}
+
 // ---------- 8. Experience (p.38-39) ----------
 export const xpSkillCost = level => (level <= 1 ? 1 : 2 ** (level - 1));
 export function xpCharCost(stat, newValue) {
   if (stat === 'SOC') return null;
   return ['INT', 'EDU'].includes(stat) ? 2 * newValue : newValue;
 }
-export const XP_STUDY = { casual: { months: 6, label: 'Casual study' }, fulltime: { months: 4, label: 'Full-time study' }, taught: { months: 4, label: 'Being taught' } };
+// HR-14: study is counted in study weeks, not calendar months (26 weeks part-time, 17 full-time or taught).
+// The key 'casual' is kept for saved entries; it is part-time study.
+export const XP_STUDY = { casual: { weeks: 26, label: 'Part-time study' }, fulltime: { weeks: 17, label: 'Full-time study' }, taught: { weeks: 17, label: 'Being taught' } };
+export const studyDue = x => !!(x?.study && XP_STUDY[x.study] && (+x.weeks || 0) >= XP_STUDY[x.study].weeks);
+// Count n study weeks on an entry that is being studied; returns true when a point (or the taught check) is due.
+export function addStudyWeeks(x, n = 1) { if (!x?.study || !XP_STUDY[x.study]) return false; x.weeks = Math.max(0, (+x.weeks || 0) + n); delete x.nextAt; return studyDue(x); }
+// After the point is given or the taught check rolled, the period's weeks are used up (any extra carry over).
+export function spendStudyPeriod(x) { x.weeks = Math.max(0, (+x.weeks || 0) - (XP_STUDY[x.study]?.weeks || 0)); }
+// Study weeks a jump counts for: every week in jump (HR-14 point 2); a jump of about 7 days is one.
+export const jumpStudyWeeks = hours => Math.max(1, Math.round((+hours || 0) / 168));
 
 // ---------- 9. Ammunition (p.46-47) ----------
 export const RELOAD_TYPES = {

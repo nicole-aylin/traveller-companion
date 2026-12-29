@@ -13,6 +13,7 @@ import * as D from './damage.js';
 import * as SD from './shipdesign.js';
 import * as LG from './log.js';
 import * as TF from './traffic.js';
+import { tickStudyWeeks } from './crewx.js';
 
 const hexDist = (a, b) => { const cube = h => { const [c, r] = C.hexCR(h); const q = c - 1, rr = (r - 1) - (q - (q & 1)) / 2; return [q, rr, -q - rr]; }; const [x1, y1, z1] = cube(a), [x2, y2, z2] = cube(b); return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(z1 - z2)); };
 const crewChars = s => [...new Set((s.crew || []).map(c => c.charId).filter(Boolean))].map(id => store.get('chars', id)).filter(Boolean);
@@ -236,6 +237,8 @@ export async function jumpDialog(ship, { from = null } = {}) {
       LG.chronicle('jump', `Jumped from ${fromName} (${here}) for ${store.get('systems', r.dest)?.name || r.dest} (${r.dest}), Jump-${r.dist}, ${fuel} t of fuel. ${r.lines.find(l => /^Astrogation/.test(l)) || ''}`.trim(), { shipId: ship.id, hex: here, stamp: start, data: { from: here, to: r.dest, j: r.dist, fuel, misjump: r.destHex !== r.dest } });
       LG.chronicle('arrive', r.destHex !== r.dest ? `Misjumped: emerged at ${destName} (${r.destHex}), not ${store.get('systems', r.dest)?.name || r.dest}, after ${r.hours} hours.` : `Emerged at ${destName} (${r.destHex}) after ${r.hours} hours.${r.intrusion ? ` Jumpspace intrusions: ${r.intrusion} Hull lost.` : ''}`, { shipId: ship.id, hex: r.destHex, stamp: end, data: { hex: r.destHex, hours: r.hours, misjump: r.destHex !== r.dest } });
       store.put('ships', ship, 0);
+      const study = o.xp ? tickStudyWeeks(crewChars(ship), C.jumpStudyWeeks(r.hours), `${ship.name} in jump`) : [];
+      log.push(...study);
       logRoll({ label: `${ship.name}: ${C.JUMP_KIND_NAMES[r.kind]} to ${r.destHex}, ${r.hours} h, ${fuel} t fuel`, total: r.hours });
       $('#jq-out', m.el).innerHTML = `<p>Applied. Now ${stampStr(end)} at ${esc(known?.name || r.destHex)}.</p>${log.length ? `<ul class="small">${log.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}`;
       $('#jq-apply', m.el).disabled = true; $('#jq-cancel', m.el).textContent = 'Close';
@@ -321,6 +324,7 @@ export async function action(b, s, save, rerender, wind) {
   if (a === 'emerge') {
     const dest = s.inJump?.dest; const since = s.inJump?.at; const log = emergence(s);
     const hrs = since ? Math.round(T.hoursBetween(since, now())) : null; let moved = false;
+    if (opts().xp) tickStudyWeeks(crewChars(s), C.jumpStudyWeeks(hrs ?? 168), `${s.name} in jump`);
     if (dest && await confirmBox(`Set ${s.name}'s location to ${store.get('systems', dest)?.name || dest}?`, 'Set location')) { s.location = { hex: dest }; const sys = store.get('systems', dest); if (sys) arrive(s, sys); moved = true; }
     LG.chronicle('arrive', `Emerged from jump${moved ? ` at ${store.get('systems', dest)?.name || dest} (${dest})` : ''}${hrs != null ? ` after ${hrs} hours` : ''}.`, { shipId: s.id, hex: moved ? dest : s.location?.hex || null, data: { hex: moved ? dest : null, hours: hrs } });
     toast(log.length ? `${log.length} emergence checks rolled` : 'Emerged'); return done();

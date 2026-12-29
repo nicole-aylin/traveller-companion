@@ -205,7 +205,7 @@ try {
   { const g = draft(); dice({ '1D': [2, 2, 1] }); let x = G.rollLife(g); eq('SPICA Life table 1, 21: Language 1', [x.table, x.n, x.e.fx[0].skill], [1, 21, 'Language 1']);
     dice({ '1D': [5, 6, 6] }); x = G.rollLife(g); eq('table 2, 66: unusual table 2', [x.table, x.e.fx[0].unusual], [2, 2]);
     dice({ '1D': [5, 4] }); eq('unusual from either table', G.rollUnusual(g, 'spica').label, 'Unusual Event 4 (SPICA CB1 p.13)');
-    dice({ '2D': 8 }); eq('unusual table 1', G.rollUnusual(g, 1).e.fx[1].note, 'among an alien species');
+    dice({ '2D': 8 }); eq('unusual table 1', G.rollUnusual(g, 1).e.fx[1].note, 'among an unusual human culture (HR-20)');
     g.opts.spicaLifeEvents = false; dice({ '2D': 9 }); eq('option off: Core Life Events', G.rollLife(g).e.fx[0].qualDM, 2); }
   { const g = draft(); const term = (cid, aid) => ({ kind: 'career', career: cid, assign: aid });
     g.terms = [1, 2, 3, 4].map(() => term('agent', 'law')).concat([term('agent', 'bounty')]); eq('ending as a Bounty Hunter: no pension', G.pension(g), 0);
@@ -410,6 +410,18 @@ try {
   { const WZ = await import('../js/chargen-ui.js'); const g = draft(); const b = WZ.pushBlock(g, 'test', { fx: [{ conn: 'enemy', note: 'your jailer' }, { note: 'Just words.' }] });
     const div = document.createElement('div'); div.innerHTML = WZ.html({ wiz: { ...g, step: 'family', family: { structure: 'traditional', parents: [], grandparents: [], events: [{ d66: 23, blockId: b.id }], blocks: [b] } } });
     ok('connection with a note has a button', /An Enemy \(your jailer\)/.test(div.querySelector('[data-wz="fx"]')?.textContent || '')); ok('plain note is text', /Just words/.test(div.textContent)); }
+  // ---------- HR-20: no sentient aliens at creation ----------
+  { const A = await import('../js/spica-assign-tables.js'); const C = await import('../js/companion.js');
+    const strs = []; const walk = (v, p) => { if (typeof v === 'string') strs.push([p, v]); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, p + '.' + k); };
+    for (const [n, m] of [['careers', K], ['spica', S], ['core', CT], ['assign', A], ['family', LF]]) for (const [k, v] of Object.entries(m)) if (typeof v !== 'function') walk(v, n + '.' + k);
+    const allowed = s => /HR-20/.test(s) || /alien (world|disease|life)/i.test(s);
+    const bad = strs.filter(([, s]) => /alien|intelligent life/i.test(s) && !allowed(s));
+    ok('HR-20: every alien text in the creation tables is read as human or is non-sentient', !bad.length, bad.slice(0, 5).map(b => b.join(': ')).join(' | '));
+    const notes = strs.filter(([p, s]) => /\.note$/.test(p) && /alien/i.test(s));
+    ok('HR-20: no connection note names an alien', !notes.length, notes.map(b => b.join(': ')).join(' | '));
+    ok('HR-20: alien artefacts are relics', [K.UNUSUAL[3].fx[0].gear, ...strs.filter(([p, s]) => /\.gear$/.test(p) && /artefact/i.test(s)).map(x => x[1])].every(s => /vanished species or a dead human civilisation/.test(s)));
+    ok('HR-20: Core Life Event 2 keeps its skill, makes a human Contact', K.UNUSUAL[2].fx[0].skill === 'Science 1' && K.UNUSUAL[2].fx[1].conn === 'contact' && /human/.test(K.UNUSUAL[2].fx[1].note));
+    ok('HR-20: CONTACT_SPECIALS 31-36 have no alien species', [31, 32, 33, 34, 35, 36].every(v => !/alien (species|being)/.test(C.CONTACT_SPECIALS[v].replace(/the book says.*$/, ''))) && /unusual human culture/.test(C.CONTACT_SPECIALS[32])); }
   // ---------- options off: the steps go ----------
   { const root = document.getElementById('root'); click(root.querySelector('[data-act=wizard]')); await tick();
     const r = store.all('chars').find(c => c.creation?.status === 'draft');
