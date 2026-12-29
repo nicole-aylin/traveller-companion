@@ -121,6 +121,9 @@ export function render(root) {
   </div>`);
 }
 
+// Which tab of the world panel is open (kept across hexes)
+let panelTab = 'overview';
+
 function panel(hex, s) {
   const ship = store.get('ships', currentShipId());
   if (!s) return `<h3>Hex ${hex}</h3><p class="muted">No system recorded here.</p>${XU.panelHTML(hex, s, { linking })}
@@ -129,10 +132,11 @@ function panel(hex, s) {
   const codes = s.codes || (u ? tradeCodes(u) : []);
   const near = store.all('systems').filter(x => x.id !== hex && hexDist(x.id, hex) <= Math.max(1, +ship?.jump || 2)).sort((a, b) => hexDist(a.id, hex) - hexDist(b.id, hex));
   const wb = s.wbh;
-  return `
+  const head = `
     <div class="panel-head"><input class="name-input" id="sys-name" value="${esc(s.name)}" aria-label="System name">${nameBtn('system', 'sys-name', { uwp: s.uwp, zone: s.zone })}<span class="hexnum-big">${hex}</span></div>
     <div class="uwp-line"><span class="uwp">${esc(s.uwp)}</span>${s.zone ? `<span class="zonetag ${s.zone === 'R' ? 'red' : 'amber'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</span>` : ''}</div>
-    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}${/W/.test(s.bases || '') ? ' <span class="tag base" title="Base code W, Core p.260">W: Xboat way station</span>' : ''}</p>
+    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}${/W/.test(s.bases || '') ? ' <span class="tag base" title="Base code W, Core p.260">W: Xboat way station</span>' : ''}</p>`;
+  const overview = `
     ${u ? `<table class="uwp-table"><tbody>
       <tr><th>Starport ${esc(u.port)}${P.tradeOpts().portSize ? '-' + (P.portSize(s)?.size ?? '') : ''}</th><td>${esc(PORT_DESC[u.port] || '')}</td></tr>
       <tr><th>Size ${ehex(u.size)}</th><td>${esc(SIZE_DESC[u.size] || 'Large')}</td></tr>
@@ -143,11 +147,37 @@ function panel(hex, s) {
       <tr><th>Law ${ehex(u.law)}</th><td>${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</td></tr>
       <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr>${foodRow(s)}</tbody></table>` : ''}
     <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}${XU.flagNote(s)}</p>
-    ${XU.panelHTML(hex, s, { linking, news, ship })}
-    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${WTU.panelHTML(s)}${EU.panelHTML(s, u)}
-    ${wb ? wbhSummary(wb) : ''}
+    ${WTU.panelHTML(s)}
     ${MX.extraPanelHTML(hex, s, u)}
-    <details><summary>Edit system</summary>
+    <label>Notes<textarea id="sys-notes" rows="4">${esc(s.notes)}</textarea></label>
+    <div class="col">
+      <button class="primary" data-sysmap="${hex}">System map and travel</button>
+      <button data-wmap="${hex}">Mainworld map</button>
+      <button data-here="${hex}">${ship ? `${esc(ship.name)} is here` : 'Set as ship location'}</button>
+    </div>
+    ${editHTML(hex, s, codes)}
+    <div class="row end"><button class="danger ghost" data-delsys="${hex}">Delete system</button></div>`;
+  const port = `${u ? `<p class="small"><b>Class ${esc(u.port)}:</b> ${esc(PORT_DESC[u.port] || '')}</p>` : '<p class="muted">No UWP recorded.</p>'}
+    ${P.portCardHTML(s, u)}${P.relationHTML(s)}${MX.portPanelHTML(s, u)}`;
+  const trade = `${EU.panelHTML(s, u) || '<p class="small muted">The economy options are off (Campaign settings).</p>'}
+    <div class="col"><a class="btn primary" href="#trade" data-tradefrom="${hex}">Trade from here</a></div>`;
+  const system = `${wb ? wbhSummary(wb) : '<p class="small muted">No World Builder\'s Handbook detail for this system yet.</p>'}
+    <div class="col">
+      <button class="primary" data-sysmap="${hex}">System map and travel</button>
+      <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
+    </div>
+    ${XU.panelHTML(hex, s, { linking, news, ship })}
+    ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}`;
+  const tabs = [['overview', 'Overview', overview], ['port', 'Starport', port], ['trade', 'Trade', trade], ['system', 'System', system]];
+  if (linking) panelTab = 'system'; // the Xboat route picker lives on the System tab
+  const cur = tabs.find(t => t[0] === panelTab) || tabs[0];
+  return `${head}
+    <div class="chips tabs" role="tablist" aria-label="World detail">${tabs.map(([k, n]) => `<button role="tab" class="chip ${k === cur[0] ? 'on' : ''}" data-ptab="${k}" aria-selected="${k === cur[0]}">${n}</button>`).join('')}</div>
+    <div class="ptab-body" role="tabpanel">${cur[2]}</div>`;
+}
+
+function editHTML(hex, s, codes) {
+  return `<details><summary>Edit system</summary>
       <div class="grid2">
         <label>UWP<input id="sys-uwp" value="${esc(s.uwp)}"></label>
         <label>Bases<input id="sys-bases" value="${esc(s.bases)}"></label>
@@ -158,17 +188,7 @@ function panel(hex, s) {
       </div>
       <label>On an Xboat route (port size at least 6, Starports p.59)<select data-xboat="1">${[['auto', `From the routes (${XB.xboatHexes().has(hex) ? 'on a route' : 'not on a route'})`], ['yes', 'Always'], ['no', 'Never']].map(([k, t]) => `<option value="${k}" ${XB.xboatSetting(s) === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <label>Remarks / trade codes<input id="sys-remarks" value="${esc(s.remarks ?? codes.join(' '))}"></label>
-    </details>
-    <label>Notes<textarea id="sys-notes" rows="4">${esc(s.notes)}</textarea></label>
-    <div class="col">
-      <button class="primary" data-sysmap="${hex}">System map and travel</button>
-      <button data-wmap="${hex}">Mainworld map</button>
-      <button data-here="${hex}">${ship ? `${esc(ship.name)} is here` : 'Set as ship location'}</button>
-      <a class="btn" href="#trade" data-tradefrom="${hex}">Trade from here</a>
-      <a class="btn ghost" href="#create" data-wizard="${hex}">${wb ? 'Reopen in WBH wizard' : 'Detail with WBH wizard'}</a>
-    </div>
-    ${near.length ? `<h4>Nearby systems</h4><ul class="near">${near.slice(0, 12).map(x => `<li><button class="link" data-goto="${x.id}">${esc(x.name)} <span class="muted">${x.id} · ${hexDist(x.id, hex)} pc · ${esc(x.uwp)}</span></button></li>`).join('')}</ul>` : ''}
-    <div class="row end"><button class="danger ghost" data-delsys="${hex}">Delete system</button></div>`;
+    </details>`;
 }
 
 // What deleting a system takes with it: its market, any wizard draft for the hex and a business there.
@@ -306,6 +326,7 @@ export function bind(root, rerender, go) {
     if (g && linking) { const a = linking, bh = g.dataset.hex; if (bh === a) { toast('Tap a different hex'); return; } linking = null; XU.pickType(a, bh, rerender); rerender(); return; }
     if (g) { if (g.dataset.hex !== selected) news = null; selected = g.dataset.hex; rerender(); if (matchMedia('(max-width: 900px)').matches) $('#sys-panel', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     const b = e.target.closest('button,a'); if (!b) return;
+    if (b.dataset.ptab) { panelTab = b.dataset.ptab; rerender(); return; }
     if (b.dataset.zoom) { zoom = Math.max(0.6, Math.min(3, zoom + (+b.dataset.zoom) * 0.25)); rerender(); }
     if (b.dataset.goto) { if (b.dataset.goto !== selected) news = null; selected = b.dataset.goto; view = subOf(selected); rerender(); }
     if (b.dataset.xradd) { linking = b.dataset.xradd; rerender(); toast('Tap the hex at the other end of the route'); return; }

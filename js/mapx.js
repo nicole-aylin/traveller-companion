@@ -32,7 +32,6 @@ export function extraPanelHTML(hex, s, u) {
     const notes = H.uwpNotes(u, { codes: s.codes || [], zone: s.zone === 'R' ? 'R' : s.zone, temp });
     out.push(`<details class="uwpnotes"><summary>What the UWP means <span class="muted small">(Companion p.112-116)</span></summary><ul class="small">${notes.map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul></details>`);
   }
-  if (o.portDetail && u) out.push(portHTML(s, u));
   if (o.hazards && u) {
     const mb = mainBody(s); const ph = mb ? (mb.m || mb.w).phys : null;
     out.push(hazardsCard({ name: s.name, size: u.size, atm: u.atm, hyd: u.hyd, phys: ph }, { title: 'Hazards (mainworld)' }));
@@ -57,6 +56,8 @@ export function encounterBodies(s) {
   return out;
 }
 
+// Starport detail card (the Map panel's Starport tab); empty when the option is off
+export function portPanelHTML(s, u) { return opts().portDetail && u ? portHTML(s, u) : ''; }
 function portHTML(s, u) {
   const p = s.port;
   if (!p) return `<div class="row"><button class="ghost" data-mx="port">Port detail (Companion p.125-133)</button></div>`;
