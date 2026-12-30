@@ -19,6 +19,7 @@ import * as MU from './manifest-ui.js';
 import * as F from './food.js';
 import * as TF from './traffic.js';
 import * as SU from './shop-ui.js';
+import * as SH from './sheet-ui.js';
 
 // A cargo deal's money is logged once, as a `cargo` entry (L6)
 const ledgerL = (s, d, a) => addLedger(s, d, a, { logged: true });
@@ -38,7 +39,9 @@ let hereHex = null, range = 2, brokerChar = '', localBroker = false, supplierBro
 let showAll = false, special = '', leadWeeks = 0, express = false, forceRoll = false;
 export const setHere = h => { hereHex = h; };
 let tradeTab = 'trade';   // 'trade' or 'shop' (26 §5)
-const tabsHTML = () => `<div class="chips tabs" role="tablist" aria-label="Trade view"><button role="tab" class="chip ${tradeTab === 'trade' ? 'on' : ''}" data-tradetab="trade" aria-selected="${tradeTab === 'trade'}">Trade</button><button role="tab" class="chip ${tradeTab === 'shop' ? 'on' : ''}" data-tradetab="shop" aria-selected="${tradeTab === 'shop'}">Shopping</button></div>`;
+let tradeSub = 'buy';      // Option B on a phone: 'buy', 'freight' or 'sell' (spec 27)
+const ui = { drawer: null };
+const tabsHTML = () => `<div class="b-segwrap">${SH.seg([['trade', 'Trade', 'data-tradetab="trade"'], ['shop', 'Shopping', 'data-tradetab="shop"']], tradeTab)}</div>`;
 
 const D3 = [...distribution(3)];
 const codesOf = s => { if (!s) return []; const u = parseUWP(s.uwp); const c = [...(s.codes?.length ? s.codes : u ? tradeCodes(u) : [])]; if (s.zone === 'A') c.push('Amber'); if (s.zone === 'R') c.push('Red'); return c; };
@@ -128,62 +131,76 @@ export function render(root) {
   const held = o.sogMarket && marketMonth(market) && !forceRoll;
   const fr = o.friction && here ? E.friction(here) : null;
 
-  renderInto(root, `${tabsHTML()}
-  <section class="card trade-head">
-    <div class="grid4">
-      <label>Ship<select id="t-ship">${ships.length ? ships.map(s => `<option value="${esc(s.id)}" ${s.id === ship?.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '<option value="">No ship (add one in Ship)</option>'}</select></label>
-      <label>Current world<select id="t-here">${systems.map(s => `<option value="${esc(s.id)}" ${s.id === hereHex ? 'selected' : ''}>${esc(s.id)} ${esc(s.name)}</option>`).join('')}</select></label>
-      <label>Compare worlds within<select id="t-range">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === range ? 'selected' : ''}>${n} parsec${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
-      <label>Negotiator<select id="t-broker"><option value="">No one (Broker −3)</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === brokerChar ? 'selected' : ''}>${esc(c.name)} (Broker ${sgn(skillLevel(c, 'Broker').level)})</option>`).join('')}</select></label>
-    </div>
-    <div class="row wrap">
-      <label class="check"><input type="checkbox" id="t-local" ${localBroker ? 'checked' : ''}> Hire a local broker (skill 2, DM+2, 10% fee)</label>
-      <label class="inline">Supplier's Broker <input id="t-supp" type="number" class="short" value="${supplierBroker}"></label>
-      <label class="check"><input type="checkbox" id="t-illegal" ${showIllegal ? 'checked' : ''}> Include black market goods</label>
-    </div>
-    ${here ? `<p class="here-line"><b>${esc(here.name)}</b> <span class="uwp">${esc(here.uwp)}</span> ${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')} · ${dests.length} worlds within ${range} pc${ship ? ` · ${esc(ship.name)} has <b>${free}</b> tons free, funds ${cr(ship.finance?.funds)}` : ''}</p>` : ''}
-    ${fr ? `<p class="small">Friction <b>${fr.score}</b> here: DM ${sgn(E.frictionDM(fr.score, o))} on purchase and sale rolls (Suns of Gold p.13; ${fr.terms.map(([k, v]) => `${esc(k)} ${sgn(v)}`).join(', ')})${market?.rerollF && marketMonth(market) ? ` · +${market.rerollF} on the next deal from rerolls` : ''}${here.trade?.schemeCredit === 'waive' ? ' · <b>waived for the next deal</b> (scheme)' : ''}</p>` : ''}
+  const firstName = n => String(n || '').split(' ')[0];
+  const bc = chars.find(c => c.id === brokerChar);
+  const funds = +ship?.finance?.funds || 0;
+  const fundsTile = SH.tile(ship ? 'Ship funds' : 'Funds', ship ? `<span class="${funds < 0 ? 'neg' : ''}">${cr(funds)}</span>` : '—', { attrs: 'data-drawer="options"' });
+  const subLine = here ? `<b>${esc(here.uwp)}</b> · ${codes.map(c => `<span title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')} · ${dests.length} world${dests.length === 1 ? '' : 's'} within ${range} pc` : '';
+  const sortSel = `<select data-sort="1" aria-label="Sort goods" class="b-inline-sel"><option value="profit" ${sortBy === 'profit' ? 'selected' : ''}>Best profit first</option><option value="d66" ${sortBy === 'd66' ? 'selected' : ''}>Table order</option></select>`;
+  const rollBtns = sogOn() ? sogButtons(here, market) : `<button class="primary" data-act="roll" ${held ? 'disabled' : ''}>${market ? 'Re-roll market' : 'Roll market'}</button>${market ? '<button class="ghost" data-act="clear">Estimates</button>' : ''}`;
+  const where = r => r.best ? `${esc(r.best.d.s.name)}, ${r.best.d.pc} pc` : `none within ${range} pc`;
+  const profit = r => r.best ? `<b class="${r.best.profit > 0 ? 'pos' : 'neg'}">${r.best.profit > 0 ? '+' : r.best.profit < 0 ? '−' : ''}${cr(Math.abs(r.best.profit))}</b>` : '<span class="b-sub">—</span>';
+  const tons = r => r.tons != null ? `${r.tons} t` : `~${Math.round(tonsAvg(r.g.tons))} t`;
+  const goodTag = r => `${legality(r.g, here).cls === 'ok' ? '' : legalTag(r.g, here)}${+special === r.g.d && sogOn() ? ' <span class="tag">special order</span>' : ''}`;
+  const buyBtn = r => ship ? `<button class="${r.best && r.best.profit > 0 ? 'primary' : ''}" data-buy="${r.g.d}">Buy</button>` : '';
+  const goodsList = rows.map(r => `<div class="b-trow"><div class="b-tl"><b>${esc(r.g.name)}</b> ${goodTag(r)}<div class="b-sub">${cr(r.g.price)} base · ${tons(r)}</div></div>
+    <div class="b-tr"><div class="b-tp">${cr(r.buy)}/t<br>${profit(r)} <span class="b-sub">${r.best ? esc(r.best.d.s.name) : 'none in range'}</span></div><button class="ghost b-where" data-detail="${r.g.d}" aria-label="Where to sell ${esc(r.g.name)}">›</button>${buyBtn(r)}</div></div>`).join('');
+  const goodsTable = `<div class="scroll"><table class="b-tb"><thead><tr><th scope="col">Goods</th><th scope="col" class="n">Base</th><th scope="col" class="n">Tons</th><th scope="col" class="n">${market ? 'Price /t' : 'Buy /t'}</th><th scope="col">Best sale</th><th scope="col" class="n">Profit /t</th><th scope="col" class="n"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td><b>${esc(r.g.name)}</b> ${goodTag(r)}</td><td class="n">${cr(r.g.price)}</td><td class="n">${tons(r)}</td><td class="n">${cr(r.buy)}</td><td>${where(r)}</td><td class="n">${profit(r)}</td><td class="n"><span class="b-acts"><button data-detail="${r.g.d}">Where</button>${buyBtn(r)}</span></td></tr>`).join('')}</tbody></table></div>`;
+  const empty = sogOn() ? '<p class="muted">Roll this month\'s best deals to see what\'s on offer.</p>' : '';
+  const goodsBlk = here ? `<section class="b-blk b-tsec" data-sec="buy">
+    <div class="b-bh"><h3 class="b-lbl"><span class="b-dk">${sogOn() ? `Best deals this month on ${esc(here.name)}` : `Goods for sale on ${esc(here.name)}`} · ${market ? 'market rolled' : 'expected prices'}</span><span class="b-ph">${sogOn() ? 'Best deals this month' : market ? 'Market prices · rolled' : 'Expected prices · market not rolled'}</span></h3><span class="b-bh-r">${rollBtns}</span></div>
+    <div class="b-bh b-ph"><span class="b-sub">Buy price · best profit per ton</span>${sortSel}</div>
+    ${portEffectsHTML(here)}${noSaleHTML(here, market)}
+    ${market ? `<p class="small muted" style="margin:0">Rolled ${market.t ? esc(stampStr(market.t)) : esc(new Date(market.at).toLocaleString())}${market.extra?.length && !sogOn() ? ` · random extra goods: ${market.extra.map(d => esc(GOODS.find(g => g.d === d)?.name || d)).join(', ')}` : ''}</p>` : ''}
+    <div class="b-ph b-tlist">${goodsList || empty}</div>
+    <div class="b-dk">${rows.length ? goodsTable : empty}<div class="b-bh" style="margin-top:6px"><span class="b-sub">Options holds the local broker, the supplier's Broker, black market goods${o.friction ? ', Friction' : ''}${o.sogMarket ? ' and the referee view' : ''}. Buy price = 3D roll + Broker + trade code DMs (Core p.243).</span>${sortSel}</div></div>
+  </section>` : '';
+  const freight = here ? `<section class="b-blk b-tsec" data-sec="freight"><div class="b-bh"><h3 class="b-lbl">Freight and passengers from ${esc(here.name)}</h3></div>
+    ${o.traffic === 'core' ? coreTrafficHTML(here, dests) : ftTrafficHTML(here, ship, market)}${o.portOps && ship ? advertLine(ship, here) : ''}</section>` : '';
+  const sell = here && ship ? `<section class="b-blk b-tsec" data-sec="sell"><div class="b-bh"><h3 class="b-lbl">Sell cargo on ${esc(here.name)}</h3></div>
+    ${(ship.cargo?.lots || []).map((l, i) => { const g = GOODS.find(x => x.name === l.good); const exp = g ? expSell(g, codes, here) : null; return `<div class="b-trow"><div class="b-tl"><b>${esc(l.good)}</b>${l.type === 'ft' ? ` <span class="tag">FT ${esc(l.risk)} risk</span>` : ''}${l.freight ? ' <span class="tag">freight</span>' : ''}
+      <div class="b-sub">${esc(l.tons)} t · ${l.freight ? `to ${esc(store.get('systems', l.dest)?.name || l.dest || '?')}, fee ${cr(l.fee || 0)}${TF.isWaiting(l) ? ` · booked: loads ${esc(stampStr(l.departs))}` : ''}` : `paid ${cr(l.paid)}/t${l.fromName ? ' at ' + esc(l.fromName) : ''}`}</div></div>
+      <div class="b-tr"><div class="b-tp">${exp != null ? `${cr(exp)}/t<br><b class="${exp - l.paid >= 0 ? 'pos' : 'neg'}">${cr((exp - l.paid) * l.tons)}</b> <span class="b-sub">expected</span>` : l.type === 'ft' ? `${cr(l.origin)} × reaction` : '<span class="b-sub">deliver for the fee</span>'}</div>
+      ${g || l.type === 'ft' ? `<button class="primary" data-sell="${i}">Find buyer</button>` : `<button data-deliver="${i}">Delivered</button>`}</div></div>`; }).join('') || '<p class="b-sub" style="font-size:14px;margin:0">The hold is empty.</p>'}
+    ${rf ? warehouseSellHTML(here) : ''}</section>` : '';
+  const spec = here && o.ftSpec ? `<div class="b-tsec" data-sec="buy">${specLotsHTML(here, market, ship)}</div>` : '';
+  const phoneHead = `<div class="b-ph b-sheet" style="margin-bottom:8px">
+    ${SH.switcher(here ? here.name : 'Choose a world', { tools: '<button class="b-sq" data-drawer="options">Options</button>' })}
+    <div class="b-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${here ? `${esc(here.id)} · ` : ''}${subLine}</div>
+    <div class="b-tiles" style="--n:4">${SH.tile('Range', `${range} pc ▾`, { attrs: 'data-drawer="menu:range"' })}${SH.tile('Negotiator', `${bc ? esc(firstName(bc.name)) : 'No one'} ${sgn(negotiationDM())}`, { attrs: 'data-drawer="menu:broker"' })}${SH.tile('Free hold', ship ? `${free} t` : '—', { attrs: 'data-drawer="menu:ship"' })}${fundsTile}</div>
+    ${here ? SH.seg([['buy', 'Buy', 'data-tsub="buy"'], ['freight', 'Freight, passengers', 'data-tsub="freight"'], ...(ship ? [['sell', 'Sell', 'data-tsub="sell"']] : [])], tradeSub) : ''}</div>`;
+  const deskHead = `<div class="b-dk b-desk-sheet" style="margin-bottom:10px">
+    <div class="b-head" style="align-items:center"><div class="b-row-l">${SH.seg([['trade', 'Trade', 'data-tradetab="trade"'], ['shop', 'Shopping', 'data-tradetab="shop"']], tradeTab)}<span class="b-sub" style="font-size:14px">${subLine}</span></div>${SH.pen('options', 'Options', true)}</div>
+    <div class="b-tiles" style="--n:6;grid-template-columns:1fr 1.3fr 1fr 1.5fr .8fr 1fr">${SH.tile('Ship', ship ? `${esc(ship.name)} ▾` : 'None ▾', { attrs: 'data-drawer="menu:ship"' })}${SH.tile('Trading at', here ? `${esc(here.id)} ${esc(here.name)} ▾` : '▾', { attrs: 'data-drawer="menu:world"' })}${SH.tile('Compare within', `${range} parsec${range > 1 ? 's' : ''} ▾`, { attrs: 'data-drawer="menu:range"' })}${SH.tile('Negotiator', `${bc ? esc(bc.name) : 'No one'} · Broker ${sgn(negotiationDM())} ▾`, { attrs: 'data-drawer="menu:broker"' })}${SH.tile('Free hold', ship ? `${free} t` : '—')}${fundsTile}</div></div>`;
+  const notes = [fr ? `<span>Friction <b>${fr.score}</b>: DM ${sgn(E.frictionDM(fr.score, o))}</span>` : '', rf ? `<span>Trading remotely through ${esc(rf.name)}</span>` : ''].filter(Boolean).join(' · ');
+  renderInto(root, `<div class="b-ph">${tabsHTML()}</div>${phoneHead}${deskHead}
+    ${notes ? `<div class="b-sub" style="margin:-2px 0 8px">${notes} · <button class="b-pen word" data-drawer="options">details</button></div>` : ''}
+    <div class="b-trade" data-sub="${tradeSub}"><div class="b-col">${goodsBlk}${spec}</div><div class="b-col">${freight}${sell}</div></div>
+    ${overlay(ships, systems, chars, ship, here, market, o, fr, rf)}`);
+}
+
+function overlay(ships, systems, chars, ship, here, market, o, fr, rf) {
+  const d = ui.drawer; if (!d) return '';
+  const pick = (k, v, on) => [`data-tset="${k}"`, `data-v="${esc(v)}"`].join(' ');
+  if (d === 'menu:switch' || d === 'menu:world') return SH.menu('Trading at', systems.filter(x => parseUWP(x.uwp)).map(x => [`${esc(x.id)} ${esc(x.name)}`, esc([x.uwp, codesOf(x).join(' '), ship?.location?.hex === x.id ? `${ship.name} is here` : ''].filter(Boolean).join(' · ')), pick('here', x.id), { on: x.id === hereHex }]), 'Prices and goods are worked out for this world.');
+  if (d === 'menu:range') return SH.menu('Compare worlds within', [1, 2, 3, 4, 5, 6].map(n => [`${n} parsec${n > 1 ? 's' : ''}`, '', pick('range', n), { on: n === range }]));
+  if (d === 'menu:broker') return SH.menu('Negotiator', [['No one', 'Broker −3', pick('broker', ''), { on: !brokerChar }], ...chars.map(c => [esc(c.name), `Broker ${sgn(skillLevel(c, 'Broker').level)}`, pick('broker', c.id), { on: c.id === brokerChar }])]);
+  if (d === 'menu:ship') return SH.menu('Ship', ships.length ? ships.map(x => [esc(x.name), `${Math.max(0, (+x.cargo?.cap || 0) - cargoUsed(x))} t free · ${cr(x.finance?.funds)}`, pick('ship', x.id), { on: x.id === ship?.id }]) : [['No ship yet', 'Add one in Ship', 'data-tset="none"']]);
+  if (d === 'options') return SH.drawer('Trade options', `
+    <label>Ship<select id="t-ship">${ships.length ? ships.map(s => `<option value="${esc(s.id)}" ${s.id === ship?.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('') : '<option value="">No ship (add one in Ship)</option>'}</select></label>
+    <label>Trading at<select id="t-here">${systems.map(s => `<option value="${esc(s.id)}" ${s.id === hereHex ? 'selected' : ''}>${esc(s.id)} ${esc(s.name)}</option>`).join('')}</select></label>
+    <label>Compare worlds within<select id="t-range">${[1, 2, 3, 4, 5, 6].map(n => `<option value="${n}" ${n === range ? 'selected' : ''}>${n} parsec${n > 1 ? 's' : ''}</option>`).join('')}</select></label>
+    <label>Negotiator<select id="t-broker"><option value="">No one (Broker −3)</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === brokerChar ? 'selected' : ''}>${esc(c.name)} (Broker ${sgn(skillLevel(c, 'Broker').level)})</option>`).join('')}</select></label>
+    <label class="check"><input type="checkbox" id="t-local" ${localBroker ? 'checked' : ''}> Hire a local broker (skill 2, DM+2, 10% fee)</label>
+    <label class="inline">Supplier's Broker <input id="t-supp" type="number" class="short" value="${supplierBroker}"></label>
+    <label class="check"><input type="checkbox" id="t-illegal" ${showIllegal ? 'checked' : ''}> Include black market goods</label>
+    ${o.sogMarket ? `<label class="check"><input type="checkbox" id="t-all" ${showAll ? 'checked' : ''}> Show all goods (referee view)</label>${o.sogMarket && marketMonth(market) ? `<label class="check"><input type="checkbox" id="t-force" ${forceRoll ? 'checked' : ''}> Force a re-roll this month (referee)</label>` : ''}<p class="small muted">Prices hold for a month (Suns of Gold p.18).</p>` : ''}
+    ${fr ? `<p class="small">Friction <b>${fr.score}</b> here: DM ${sgn(E.frictionDM(fr.score, o))} on purchase and sale rolls (Suns of Gold p.13; ${fr.terms.map(([k, v]) => `${esc(k)} ${sgn(v)}`).join(', ')})${market?.rerollF && marketMonth(market) ? ` · +${market.rerollF} on the next deal from rerolls` : ''}${here?.trade?.schemeCredit === 'waive' ? ' · <b>waived for the next deal</b> (scheme)' : ''}</p>` : ''}
     ${rf ? `<p class="small">${esc(ship.name)} isn't here: trading remotely through your factor ${esc(rf.name)} (Broker ${rf.broker}). Purchases go to the warehouse; trouble can't be argued down (Suns of Gold p.30).</p>` : ''}
     ${B.inPortHTML(ship, here, ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+ship?.finance?.[k] || 0), 0))}
-    <p class="small muted">Prices are expectations over the 3D price roll (Core p.243): purchase DM = Broker + best Purchase DM − best Sale DM − supplier's Broker${o.friction ? ' + Friction DM' : ''}. Roll the market to fix this world's real prices and tonnage.</p>
-  </section>
-
-  ${here ? `<section class="card">
-    <div class="row between wrap"><h3>${sogOn() ? `This month's best deals on ${esc(here.name)}` : `Goods for sale on ${esc(here.name)}`}</h3>
-      <div class="row tight">${sogOn() ? sogButtons(here, market) : `<button class="primary" data-act="roll" ${held ? 'disabled' : ''}>${market ? 'Re-roll market' : 'Roll market'}</button>${market ? '<button class="ghost" data-act="clear">Back to estimates</button>' : ''}`}
-      <select id="t-sort" aria-label="Sort goods"><option value="profit" ${sortBy === 'profit' ? 'selected' : ''}>Best profit first</option><option value="d66" ${sortBy === 'd66' ? 'selected' : ''}>Table order</option></select></div></div>
-    ${o.sogMarket ? `<div class="row wrap small"><label class="check"><input type="checkbox" id="t-all" ${showAll ? 'checked' : ''}> Show all goods (referee view)</label>${held ? `<label class="check"><input type="checkbox" id="t-force" ${forceRoll ? 'checked' : ''}> Force a re-roll this month (referee)</label>` : ''}<span class="muted">Prices hold for a month (Suns of Gold p.18); a world sells at most ${E.supplyCap(here, B.marketMult(here.id)).toLocaleString()} tons of any one good a month (1 per 5,000 people${B.marketMult(here.id) > 1 ? `, market access ×${B.marketMult(here.id)}` : ''}).</span></div>` : ''}
-    ${portEffectsHTML(here)}
-    ${noSaleHTML(here, market)}
-    ${market ? `<p class="small">Market rolled ${market.t ? esc(stampStr(market.t)) : esc(new Date(market.at).toLocaleString())}${market.extra?.length && !sogOn() ? ` · random extra goods: ${market.extra.map(d => esc(GOODS.find(g => g.d === d)?.name || d)).join(', ')}` : ''}</p>` : ''}
-    <div class="goods">${rows.map(r => `
-      <div class="good ${r.best && r.best.profit > 0 ? 'up' : 'down'}">
-        <div class="good-main">
-          <div class="good-name">${esc(r.g.name)} ${legalTag(r.g, here)}${+special === r.g.d && sogOn() ? ' <span class="tag">special order +4 Friction</span>' : ''}</div>
-          <div class="small muted">Base ${cr(r.g.price)} · tons ${r.tons != null ? `<b>${r.tons}</b> available` : `${esc(r.g.tons)} (~${Math.round(tonsAvg(r.g.tons))})`}</div>
-        </div>
-        <div class="good-buy"><div class="small muted">${r.rolled ? 'Price offered' : 'Expected buy'}</div><b>${cr(r.buy)}</b>/t</div>
-        <div class="good-best">${r.best ? `<div class="small muted">Best sale: ${esc(r.best.d.s.name)} (${r.best.d.pc} pc)</div><b class="${r.best.profit > 0 ? 'pos' : 'neg'}">${r.best.profit > 0 ? '+' : ''}${cr(r.best.profit)}</b>/t` : '<span class="muted small">No destinations in range</span>'}</div>
-        <div class="row tight"><button data-detail="${r.g.d}" class="ghost">Destinations</button>${ship ? `<button class="primary" data-buy="${r.g.d}">Buy</button>` : ''}</div>
-      </div>`).join('') || (sogOn() ? '<p class="muted">Roll this month\'s best deals to see what\'s on offer.</p>' : '')}</div>
-  </section>
-  ${o.ftSpec ? specLotsHTML(here, market, ship) : ''}
-
-  <section class="card">
-    <h3>Freight and passengers from ${esc(here.name)}</h3>
-    ${o.traffic === 'core' ? coreTrafficHTML(here, dests) : ftTrafficHTML(here, ship, market)}
-    ${o.portOps && ship ? advertLine(ship, here) : ''}
-  </section>
-
-  ${ship ? `<section class="card">
-    <h3>Sell cargo on ${esc(here.name)}</h3>
-    ${(ship.cargo?.lots || []).map((l, i) => { const g = GOODS.find(x => x.name === l.good); const exp = g ? expSell(g, codes, here) : null; return `<div class="good">
-      <div class="good-main"><div class="good-name">${esc(l.good)}${l.type === 'ft' ? ` <span class="tag">FT ${esc(l.risk)} risk</span>` : ''}${l.freight ? ' <span class="tag">freight</span>' : ''}</div><div class="small muted">${esc(l.tons)} tons · ${l.freight ? `to ${esc(store.get('systems', l.dest)?.name || l.dest || '?')}, fee ${cr(l.fee || 0)}${TF.isWaiting(l) ? ` · <b>booked: loads ${esc(stampStr(l.departs))}</b>` : ''}` : `paid ${cr(l.paid)}/t at ${esc(l.fromName || l.from || '?')}`}</div></div>
-      <div class="good-buy"><div class="small muted">Expected sale</div><b>${exp != null ? cr(exp) : l.type === 'ft' ? cr(l.origin) + ' × reaction' : '—'}</b>/t</div>
-      <div class="good-best">${exp != null ? `<div class="small muted">Expected result</div><b class="${exp - l.paid >= 0 ? 'pos' : 'neg'}">${cr((exp - l.paid) * l.tons)}</b>` : '<span class="small muted">Freight: deliver for the agreed fee</span>'}</div>
-      <div class="row tight">${g || l.type === 'ft' ? `<button class="primary" data-sell="${i}">Find buyer</button>` : `<button data-deliver="${i}">Delivered</button>`}</div></div>`; }).join('') || '<p class="muted">The hold is empty.</p>'}
-    ${rf ? warehouseSellHTML(here) : ''}
-  </section>` : ''}` : ''}`);
+    <p class="small muted">Prices are expectations over the 3D price roll (Core p.243): purchase DM = Broker + best Purchase DM − best Sale DM − supplier's Broker${o.friction ? ' + Friction DM' : ''}. Roll the market to fix this world's real prices and tonnage.</p>`);
+  ui.drawer = null; return '';
 }
 
 // Alert when nothing can be bought here: the Suns of Gold supply cap (SoG p.14) or a market whose tonnage all rolled 0
@@ -345,7 +362,7 @@ export function bind(root, rerender) {
     if (id === 't-local') localBroker = e.target.checked;
     if (id === 't-supp') supplierBroker = +e.target.value || 0;
     if (id === 't-illegal') showIllegal = e.target.checked;
-    if (id === 't-sort') sortBy = e.target.value;
+    if (id === 't-sort' || e.target.dataset.sort) sortBy = e.target.value;
     if (id === 't-all') showAll = e.target.checked;
     if (id === 't-force') forceRoll = e.target.checked;
     if (id === 't-special') special = e.target.value;
@@ -355,8 +372,14 @@ export function bind(root, rerender) {
   });
   root.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.tradetab) { tradeTab = b.dataset.tradetab; rerender(); return; }
+    if (b.dataset.tradetab) { tradeTab = b.dataset.tradetab; ui.drawer = null; rerender(); return; }
     if (tradeTab === 'shop') { SU.click(e, rerender); return; }
+    if (SH.drawerClick(e, ui, rerender)) return;
+    if (b.dataset.tsub) { tradeSub = b.dataset.tsub; rerender(); return; }
+    if (b.dataset.tset) { const k = b.dataset.tset, v = b.dataset.v; ui.drawer = null;
+      if (k === 'here') hereHex = v; if (k === 'range') range = +v; if (k === 'broker') brokerChar = v;
+      if (k === 'ship') { setCurrentShip(v); const sh = store.get('ships', v); if (sh?.location?.hex) hereHex = sh.location.hex; }
+      rerender(); return; }
     const here = store.get('systems', hereHex); const ship = store.get('ships', currentShipId());
     const act = b.dataset.act;
     if (act === 'roll' && here) { rollMarket(here); rerender(); toast('Market rolled: real prices and tonnage for this visit'); }

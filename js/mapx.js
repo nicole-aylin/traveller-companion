@@ -25,23 +25,28 @@ export function lawLine(s, u) {
   return bits.join('');
 }
 
-export function extraPanelHTML(hex, s, u) {
-  const o = opts(); const out = [];
+// The map panel's extras as parts (Option B puts each in its own drawer): uwp, hazards, animals; '' when off
+export function extraParts(hex, s, u) {
+  const o = opts(); const out = { uwp: '', hazards: '', animals: '' };
   if (o.uwpFlavour && u) {
     const mb = mainBody(s); const temp = mb ? (mb.m || mb.w).phys?.temp : null;
     const notes = H.uwpNotes(u, { codes: s.codes || [], zone: s.zone === 'R' ? 'R' : s.zone, temp });
-    out.push(`<details class="uwpnotes"><summary>What the UWP means <span class="muted small">(Companion p.112-116)</span></summary><ul class="small">${notes.map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul></details>`);
+    out.uwp = `<ul class="small uwpnotes">${notes.map(([k, v]) => `<li><b>${esc(k)}:</b> ${esc(v)}</li>`).join('')}</ul><p class="small muted">Companion p.112-116</p>`;
   }
   if (o.hazards && u) {
     const mb = mainBody(s); const ph = mb ? (mb.m || mb.w).phys : null;
-    out.push(hazardsCard({ name: s.name, size: u.size, atm: u.atm, hyd: u.hyd, phys: ph }, { title: 'Hazards (mainworld)' }));
+    out.hazards = hazardsCard({ name: s.name, size: u.size, atm: u.atm, hyd: u.hyd, phys: ph }, { title: 'Hazards (mainworld)' }).replace('<details class="hazards">', '<details class="hazards" open>');
   }
   if (o.animals && u) {
     const bodies = encounterBodies(s);
     const withC = bodies.map(b => ({ b, n: creaturesFor(b).length })).filter(x => x.n);
-    if (withC.length) out.push(`<div class="row wrap small"><b>Animal encounter:</b> ${withC.map((x, i) => `<button class="ghost" data-mx="encounter" data-i="${bodies.indexOf(x.b)}">${esc(x.b.name)} (${x.n})</button>`).join('')}</div>`);
+    if (withC.length) out.animals = `<div class="row wrap small"><b>Animal encounter:</b> ${withC.map(x => `<button class="ghost" data-mx="encounter" data-i="${bodies.indexOf(x.b)}">${esc(x.b.name)} (${x.n})</button>`).join('')}</div>`;
   }
-  return out.join('');
+  return out;
+}
+export function extraPanelHTML(hex, s, u) {
+  const p = extraParts(hex, s, u);
+  return (p.uwp ? `<details class="uwpnotes"><summary>What the UWP means <span class="muted small">(Companion p.112-116)</span></summary>${p.uwp}</details>` : '') + p.hazards.replace(' open>', '>') + p.animals;
 }
 // bodies of a system for encounters: the mainworld from the UWP, plus WBH bodies when detailed
 export function encounterBodies(s) {

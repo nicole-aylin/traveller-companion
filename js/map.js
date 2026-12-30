@@ -21,10 +21,13 @@ import * as XU from './xboat-ui.js';
 import * as F from './food.js';
 import * as WT from './worldtags.js';
 import * as WTU from './worldtags-ui.js';
+import * as SU from './sheet-ui.js';
 
 const COLS = 32, ROWS = 40, SUB = 'ABCDEFGHIJKLMNOP';
 let view = 'A';          // subsector letter or 'all'
 let selected = null;     // hex string
+const ui = { drawer: null, legend: false };   // Option B: the open drawer or menu, and the legend box (spec 27)
+const isPhone = () => matchMedia('(max-width: 860px)').matches;
 let zoom = 1;
 let linking = null;       // hex at the first end of a hand-made route
 let news = null;          // news tool state { hex, from, to, res }; its path is highlighted
@@ -100,25 +103,73 @@ export function render(root) {
   const meta = sectorMeta();
   const count = store.all('systems').length;
   const s = selected ? store.get('systems', selected) : null;
+  const ship = store.get('ships', currentShipId());
+  const phone = isPhone();
+  const subSel = `<select id="map-view" class="b-mapsel" aria-label="Subsector">${[...SUB].map(l => `<option value="${l}" ${view === l ? 'selected' : ''}>${esc(meta.name || 'Sector')} · ${phone ? l : 'Subsector ' + l}${meta.subsectors?.[l] ? ': ' + esc(meta.subsectors[l]) : ''}</option>`).join('')}<option value="all" ${view === 'all' ? 'selected' : ''}>${esc(meta.name || 'Sector')} · whole sector</option></select>`;
+  const seg = `<div class="b-mapseg"><a href="#map" data-view="map" class="on">Sector map</a><a href="#create" data-view="create">Create system</a></div>`;
+  const zoomBtns = `<button class="b-mapbtn" data-zoom="1" aria-label="Zoom in">+</button><button class="b-mapbtn" data-zoom="-1" aria-label="Zoom out">−</button>`;
+  const shipBtn = ship?.location?.hex ? `<button class="b-mapbtn ship" data-goto="${esc(ship.location.hex)}" aria-label="Go to ${esc(ship.name)}">SHIP</button>` : '';
+  const top = phone ? `<div class="b-maptop">${seg}<div class="b-maprow">${subSel}<button class="b-mapbtn wide" data-drawer="menu:tools">Tools ▾</button></div></div><div class="b-mapside">${zoomBtns}${shipBtn}</div>`
+    : `<div class="b-maptop"><div class="b-maprow">${seg}${subSel}<button class="b-mapbtn" data-zoom="-1" aria-label="Zoom out">−</button><button class="b-mapbtn" data-zoom="1" aria-label="Zoom in">+</button>${shipBtn}<button class="b-mapbtn wide ${ui.legend ? 'on' : ''}" data-legend="1" aria-pressed="${ui.legend}">Legend</button><button class="b-mapbtn wide" data-drawer="menu:tools">Tools ▾</button></div></div>`;
+  const card = selected ? (phone ? phoneCard(selected, s) : panel(selected, s)) : `<div class="b-mapcard-in"><h2 class="b-title" style="font-size:20px">Select a hex</h2><p class="b-sub">${count} systems in the sector. Tap a hex to see its system. Shaded hexes are within your ship's jump range.</p></div>`;
   renderInto(root, `
-  <div class="map-layout">
-    <div class="map-main">
-      <div class="toolbar">
-        <input id="sec-name" class="sector-name" value="${esc(meta.name)}" aria-label="Sector name">
-        <select id="map-view" aria-label="Subsector">${[...SUB].map(l => `<option value="${l}" ${view === l ? 'selected' : ''}>Subsector ${l}${meta.subsectors?.[l] ? ': ' + esc(meta.subsectors[l]) : ''}</option>`).join('')}<option value="all" ${view === 'all' ? 'selected' : ''}>Whole sector</option></select>
-        <div class="row tight"><button class="icon" data-zoom="-1" aria-label="Zoom out">−</button><button class="icon" data-zoom="1" aria-label="Zoom in">+</button></div>
-        <button data-act="import">Import sector data</button>
-        <button class="ghost" data-act="populate">Fill empty hexes</button>
-        <button class="ghost" data-act="xgen">Generate Xboat routes</button>
-      </div>
-      ${proposal ? XU.proposalHTML(proposal) : ''}
-      ${view !== 'all' ? `<label class="inline small">Subsector name <input id="sub-name" value="${esc(meta.subsectors?.[view] || '')}"></label>` : ''}
+  <div class="b-map">
+    <div class="b-mapstage">
       <div class="map-scroll">${svgMap()}</div>
-      ${XU.legendHTML()}
-      <p class="small muted">${count} systems in the sector. Tap a hex to see its system. Shaded hexes are within your ship's jump range.</p>
+      ${top}
+      ${ui.legend || (phone && ui.drawer === 'legend') ? `<div class="b-legend">${XU.legendHTML()}</div>` : ''}
+      ${proposal ? `<div class="b-mapnote">${XU.proposalHTML(proposal)}</div>` : ''}
+      ${phone ? `<div class="b-mapcard" id="sys-panel">${card}</div>` : ''}
     </div>
-    <aside class="map-side card" id="sys-panel">${selected ? panel(selected, s) : '<h3>Select a hex</h3><p class="muted">Tap any hex. Empty hexes can be filled with the World Builder\'s Handbook wizard or a quick Core roll.</p>'}</aside>
-  </div>`);
+    ${phone ? '' : `<aside class="b-mapcard side" id="sys-panel">${card}</aside>`}
+  </div>${overlay(meta, s)}`);
+}
+
+function overlay(meta, s) {
+  const d = ui.drawer; if (!d || d === 'legend') return '';
+  if (d === 'menu:tools') return SU.menu('Map tools', [
+    'Sector', ['Import sector data', 'Paste from travellermap.com or a SEC file', 'data-act="import"'], ['Fill empty hexes', `Roll for systems in ${view === 'all' ? 'the whole sector' : 'subsector ' + view}`, 'data-act="populate"'],
+    ['Generate Xboat routes', 'Propose links, then keep or drop them', 'data-act="xgen"'], ['Sector and subsector names', esc(meta.name || ''), 'data-drawer="names"'],
+    ...(isPhone() ? [['Legend', 'What the colours and marks mean', 'data-legend="1"', { on: ui.legend }]] : [])]);
+  if (d === 'names') return SU.drawer('Sector and subsector names', `<label>Sector name<input id="sec-name" value="${esc(meta.name)}"></label>
+    ${view !== 'all' ? `<label>Subsector ${view} name<input id="sub-name" value="${esc(meta.subsectors?.[view] || '')}"></label>` : '<p class="small muted">Pick a subsector on the map to name it.</p>'}`);
+  if (!selected) { ui.drawer = null; return ''; }
+  if (d === 'edit') return SU.drawer(s ? `Edit ${s.name || 'system'}` : `Hex ${selected}`, s ? `<div class="name-row"><label style="flex:1">System name<input id="sys-name" value="${esc(s.name)}"></label>${nameBtn('system', 'sys-name', { uwp: s.uwp, zone: s.zone })}</div>
+    ${editHTML(selected, s, s.codes || (parseUWP(s.uwp) ? tradeCodes(parseUWP(s.uwp)) : [])).replace('<details>', '<details open>')}
+    <div class="row end"><button class="danger ghost" data-delsys="${selected}">Delete system</button></div>` : '<p class="muted">No system recorded here.</p>');
+  if (s && d === 'tags') return SU.drawer('World tags', WTU.panelHTML(s).replace('<details class="wtags" ', '<details class="wtags" open '), { wide: true });
+  if (s && (d === 'uwp' || d === 'hazards')) { const u = parseUWP(s.uwp); const p = MX.extraParts(selected, s, u); return SU.drawer(d === 'uwp' ? 'What the UWP means here' : 'Hazards and animal encounter', d === 'uwp' ? p.uwp : p.hazards + p.animals); }
+  if (s && d === 'notes') return SU.drawer(`Notes · ${s.name}`, `<label>Notes<textarea id="sys-notes" rows="10">${esc(s.notes)}</textarea></label>`);
+  if (d === 'details' && !isPhone()) { ui.drawer = null; return ''; }   // the desktop shows the card beside the map
+  if (d === 'details') return SU.drawer(s ? s.name || selected : `Hex ${selected}`, panel(selected, s), { wide: true });
+  ui.drawer = null; return '';
+}
+
+const quickLine = (s, u, codes) => u ? [`Starport ${u.port}`, ATM_DESC[u.atm] ? `${String(ATM_DESC[u.atm]).split(/[ (,]/)[0]} atmosphere` : '', `Pop ${ehex(u.pop)}`, `Law ${ehex(u.law)}`, `TL${u.tl}`, codes.join(' ')].filter(Boolean).join(' · ') : 'No UWP recorded';
+function phoneCard(hex, s) {
+  if (!s) return `<div class="b-mapcard-in"><div class="b-maphead"><h2 class="b-title" style="font-size:22px">Hex ${hex}</h2><span class="b-sub">No system recorded</span></div>
+    <div class="b-grid" style="--n:3"><a class="btn primary" href="#create" data-wizard="${hex}">WBH wizard</a><button data-quick="${hex}">Quick roll</button><button data-blank="${hex}">By hand</button></div></div>`;
+  const u = parseUWP(s.uwp); const codes = s.codes || (u ? tradeCodes(u) : []);
+  return `<div class="b-mapcard-in"><div class="b-maphead"><h2 class="b-title" style="font-size:22px">${esc(s.name)}</h2><b class="b-hexno">${hex}</b><span class="b-mapuwp" style="margin-left:auto;font-size:16px">${esc(s.uwp)}</span></div>
+    <div style="font-size:13px">${esc(quickLine(s, u, codes))}${s.zone ? ` · <b style="color:${s.zone === 'R' ? 'var(--bad)' : 'var(--amber)'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</b>` : ''}</div>
+    <div class="b-maprow-btns"><button class="primary" style="flex:1" data-sysmap="${hex}">System</button><button style="flex:1" data-drawer="details">Details</button><a class="btn" href="#trade" data-tradefrom="${hex}">Trade here</a><button data-here="${hex}">Ship here</button></div></div>`;
+}
+
+// Option B overview: world tags as chips, and rows that open the UWP meaning, hazards and notes drawers
+function tagsBlock(s) {
+  const f = WT.systemFacts(s); if (!f) return '';
+  const tags = s.worldTags || [];
+  const bad = WT.clashes(tags, f).length;
+  const missing = ['A', 'B'].some(tb => !tags.some(x => x.key[0] === tb) && WT.allowed(tb, f).length);
+  return `<div><span class="b-lbl">World tags${bad ? ' · <b style="color:var(--bad)">clash</b>' : ''}</span><div class="b-chips" style="padding-top:4px">
+    ${tags.map(x => WT.TAG[x.key]).filter(Boolean).map(t => `<button class="b-chip" data-drawer="tags">${esc(t.name)} ›</button>`).join('')}
+    ${missing ? `<button class="b-chip dash" data-drawer="tags">${tags.length ? '+ Roll a tag' : 'None · roll tags'}</button>` : ''}</div></div>`;
+}
+function extraRows(hex, s, u) {
+  const p = MX.extraParts(hex, s, u);
+  const haz = [p.hazards && 'Hazards', p.animals && 'animal encounter'].filter(Boolean).join(' and ');
+  const note = String(s.notes || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
+  return `<div class="b-rows">${p.uwp ? SU.row('What the UWP means here', '', 'data-drawer="uwp"') : ''}${haz ? SU.row(haz.replace(/^./, c => c.toUpperCase()), '', 'data-drawer="hazards"') : ''}${SU.row('Notes', note ? esc(note.slice(0, 26)) + (note.length > 26 ? '…' : '') : 'none', 'data-drawer="notes"')}</div>`;
 }
 
 // Which tab of the world panel is open (kept across hexes)
@@ -126,37 +177,29 @@ let panelTab = 'overview';
 
 function panel(hex, s) {
   const ship = store.get('ships', currentShipId());
-  if (!s) return `<h3>Hex ${hex}</h3><p class="muted">No system recorded here.</p>${XU.panelHTML(hex, s, { linking })}
-    <div class="col"><a class="btn primary" href="#create" data-wizard="${hex}">Create with the WBH wizard</a><button data-quick="${hex}">Quick roll mainworld (Core)</button><button class="ghost" data-blank="${hex}">Add system by hand</button></div>`;
+  if (!s) return `<div class="b-mapcard-in"><h2 class="b-title">Hex ${hex}</h2><p class="muted">No system recorded here.</p>${XU.panelHTML(hex, s, { linking })}
+    <div class="col"><a class="btn primary" href="#create" data-wizard="${hex}">Create with the WBH wizard</a><button data-quick="${hex}">Quick roll mainworld (Core)</button><button class="ghost" data-blank="${hex}">Add system by hand</button></div></div>`;
   const u = parseUWP(s.uwp);
   const codes = s.codes || (u ? tradeCodes(u) : []);
   const near = store.all('systems').filter(x => x.id !== hex && hexDist(x.id, hex) <= Math.max(1, +ship?.jump || 2)).sort((a, b) => hexDist(a.id, hex) - hexDist(b.id, hex));
   const wb = s.wbh;
-  const head = `
-    <div class="panel-head"><input class="name-input" id="sys-name" value="${esc(s.name)}" aria-label="System name">${nameBtn('system', 'sys-name', { uwp: s.uwp, zone: s.zone })}<span class="hexnum-big">${hex}</span></div>
-    <div class="uwp-line"><span class="uwp">${esc(s.uwp)}</span>${s.zone ? `<span class="zonetag ${s.zone === 'R' ? 'red' : 'amber'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</span>` : ''}</div>
-    <p>${codes.map(c => `<span class="tag" title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' ')}${s.bases ? ` <span class="tag base">Bases ${esc(s.bases)}</span>` : ''}${/W/.test(s.bases || '') ? ' <span class="tag base" title="Base code W, Core p.260">W: Xboat way station</span>' : ''}</p>`;
+  const head = `<div class="b-maphead"><h2 class="b-title">${esc(s.name)}</h2><b class="b-hexno">${hex}</b>${SU.pen('edit', 'Edit system', true).replace('class="b-pen word"', 'class="b-pen word" style="margin-left:auto"')}</div>
+    <div class="b-maphead"><span class="b-mapuwp">${esc(s.uwp)}</span><span class="b-sub">${[codes.map(c => `<span title="${esc(TRADE_CODE_NAMES[c] || '')}">${esc(c)}</span>`).join(' '), s.allegiance && esc(s.allegiance), s.zone ? `<b style="color:${s.zone === 'R' ? 'var(--bad)' : 'var(--amber)'}">${s.zone === 'R' ? 'Red' : 'Amber'} zone</b>` : 'Green zone', s.bases && `Bases ${esc(s.bases)}`, s.pbg && `PBG ${esc(s.pbg)}`].filter(Boolean).join(' · ')}</span></div>
+    <div class="b-maprow-btns"><button class="primary" style="flex:1" data-sysmap="${hex}">System map</button><a class="btn" href="#trade" data-tradefrom="${hex}">Trade here</a><button data-here="${hex}">${ship?.location?.hex === hex ? 'Ship is here' : 'Ship here'}</button></div>`;
   const overview = `
-    ${u ? `<table class="uwp-table"><tbody>
-      <tr><th>Starport ${esc(u.port)}${P.tradeOpts().portSize ? '-' + (P.portSize(s)?.size ?? '') : ''}</th><td>${esc(PORT_DESC[u.port] || '')}</td></tr>
-      <tr><th>Size ${ehex(u.size)}</th><td>${esc(SIZE_DESC[u.size] || 'Large')}</td></tr>
-      <tr><th>Atmosphere ${ehex(u.atm)}</th><td>${esc(ATM_DESC[u.atm] || '')}${ATM_GEAR[u.atm] ? ' · needs ' + esc(ATM_GEAR[u.atm]) : ''}</td></tr>
-      <tr><th>Hydrographics ${ehex(u.hyd)}</th><td>${esc(HYD_DESC[u.hyd] || '')}</td></tr>
-      <tr><th>Population ${ehex(u.pop)}</th><td>${esc(POP_DESC[u.pop] || '')}</td></tr>
-      <tr><th>Government ${ehex(u.gov)}</th><td>${esc(GOV_DESC[u.gov] || '')}${GOV_CONTRABAND[u.gov] && u.pop ? ' · contraband: ' + esc(GOV_CONTRABAND[u.gov]) : ''}</td></tr>
-      <tr><th>Law ${ehex(u.law)}</th><td>${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</td></tr>
-      <tr><th>Tech ${ehex(u.tl)}</th><td>TL${u.tl}</td></tr>${foodRow(s)}</tbody></table>` : ''}
+    ${u ? `<div class="b-kv" style="font-size:13px">
+      <span>Starport ${esc(u.port)}${P.tradeOpts().portSize ? '-' + (P.portSize(s)?.size ?? '') : ''}</span><b style="font-weight:600">${esc(PORT_DESC[u.port] || '')}</b>
+      <span>Size ${ehex(u.size)}</span><b style="font-weight:600">${esc(SIZE_DESC[u.size] || 'Large')}</b>
+      <span>Atmosphere ${ehex(u.atm)}</span><b style="font-weight:600">${esc(ATM_DESC[u.atm] || '')}${ATM_GEAR[u.atm] ? ' · needs ' + esc(ATM_GEAR[u.atm]) : ''}</b>
+      <span>Hydrographics ${ehex(u.hyd)}</span><b style="font-weight:600">${esc(HYD_DESC[u.hyd] || '')}</b>
+      <span>Population ${ehex(u.pop)}</span><b style="font-weight:600">${esc(POP_DESC[u.pop] || '')}</b>
+      <span>Government ${ehex(u.gov)}</span><b style="font-weight:600">${esc(GOV_DESC[u.gov] || '')}${GOV_CONTRABAND[u.gov] && u.pop ? ' · contraband: ' + esc(GOV_CONTRABAND[u.gov]) : ''}</b>
+      <span>Law ${ehex(u.law)}</span><b style="font-weight:600">${u.law >= 9 ? 'All weapons banned' : u.law >= 1 ? 'Restrictions apply (Core p.255)' : 'No law'}${MX.lawLine(s, u)}</b>
+      <span>Tech ${ehex(u.tl)}</span><b style="font-weight:600">TL${u.tl}</b>${foodRow(s)}</div>` : ''}
     <p class="small">PBG ${esc(s.pbg || '–')} · ${esc(s.stars || 'stars unknown')}${s.allegiance ? ' · ' + esc(s.allegiance) : ''}${XU.flagNote(s)}</p>
-    ${WTU.panelHTML(s)}
-    ${MX.extraPanelHTML(hex, s, u)}
-    <label>Notes<textarea id="sys-notes" rows="4">${esc(s.notes)}</textarea></label>
-    <div class="col">
-      <button class="primary" data-sysmap="${hex}">System map and travel</button>
-      <button data-wmap="${hex}">Mainworld map</button>
-      <button data-here="${hex}">${ship ? `${esc(ship.name)} is here` : 'Set as ship location'}</button>
-    </div>
-    ${editHTML(hex, s, codes)}
-    <div class="row end"><button class="danger ghost" data-delsys="${hex}">Delete system</button></div>`;
+    ${tagsBlock(s)}
+    ${extraRows(hex, s, u)}
+    <div class="b-grid" style="--n:2"><button data-wmap="${hex}">Mainworld map</button><button data-drawer="edit">Edit system</button></div>`;
   const port = `${u ? `<p class="small"><b>Class ${esc(u.port)}:</b> ${esc(PORT_DESC[u.port] || '')}</p>` : '<p class="muted">No UWP recorded.</p>'}
     ${MX.lawPanelHTML(hex, s, u)}${P.portCardHTML(s, u)}${P.relationHTML(s)}${MX.portPanelHTML(s, u)}`;
   const trade = `${EU.panelHTML(s, u) || '<p class="small muted">The economy options are off (Campaign settings).</p>'}
@@ -172,9 +215,9 @@ function panel(hex, s) {
   const tabs = [['overview', 'Overview', overview], ['port', 'Starport', port], ['trade', 'Trade', trade], ['system', 'System', system]];
   if (linking) panelTab = 'system'; // the Xboat route picker lives on the System tab
   const cur = tabs.find(t => t[0] === panelTab) || tabs[0];
-  return `${head}
-    <div class="chips tabs" role="tablist" aria-label="World detail">${tabs.map(([k, n]) => `<button role="tab" class="chip ${k === cur[0] ? 'on' : ''}" data-ptab="${k}" aria-selected="${k === cur[0]}">${n}</button>`).join('')}</div>
-    <div class="ptab-body" role="tabpanel">${cur[2]}</div>`;
+  return `<div class="b-mapcard-in">${head}</div>
+    <div style="padding:0 14px">${SU.seg(tabs.map(([k, n]) => [k, n, `data-ptab="${k}"`]), cur[0])}</div>
+    <div class="ptab-body b-mapbody" role="tabpanel">${cur[2]}</div>`;
 }
 
 function editHTML(hex, s, codes) {
@@ -210,7 +253,7 @@ export function deleteSystem(hex) {
 function foodRow(s) {
   if (!opts().foodScore) return '';
   const f = F.score(s); if (!f) return '';
-  return `<tr><th>Food</th><td title="${esc(f.terms.map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${v}`).join(', '))}"><b>${esc(f.band.name)}</b> (score ${f.score}): prices ×${f.band.factor}, supply ${esc(f.band.supply.toLowerCase())}, variety ${esc(f.variety)}${f.lawDrop ? ' (Law 9+)' : ''}${f.band.buy ? ` · Common Consumables DM ${f.band.buy > 0 ? '+' : ''}${f.band.buy} to buy, ${f.band.sell > 0 ? '+' : ''}${f.band.sell} to sell` : ''} (HR-10)</td></tr>`;
+  return `<span>Food</span><b style="font-weight:600" title="${esc(f.terms.map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${v}`).join(', '))}"><b>${esc(f.band.name)}</b> (score ${f.score}): prices ×${f.band.factor}, supply ${esc(f.band.supply.toLowerCase())}, variety ${esc(f.variety)}${f.lawDrop ? ' (Law 9+)' : ''}${f.band.buy ? ` · Common Consumables DM ${f.band.buy > 0 ? '+' : ''}${f.band.buy} to buy, ${f.band.sell > 0 ? '+' : ''}${f.band.sell} to sell` : ''} (HR-10)</b>`;
 }
 
 function wbhSummary(wb) {
@@ -321,12 +364,16 @@ export function parseSector(text) {
 }
 
 export function bind(root, rerender, go) {
+  matchMedia('(max-width: 860px)').addEventListener('change', () => { if (!root.hidden) rerender(); });
   const sysSave = (s, d = 600) => store.put('systems', s, d);
   root.addEventListener('click', async e => {
     const g = e.target.closest('g[data-hex]');
     if (g && linking) { const a = linking, bh = g.dataset.hex; if (bh === a) { toast('Tap a different hex'); return; } linking = null; XU.pickType(a, bh, rerender); rerender(); return; }
-    if (g) { if (g.dataset.hex !== selected) news = null; selected = g.dataset.hex; rerender(); if (matchMedia('(max-width: 900px)').matches) $('#sys-panel', root)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+    if (g) { if (g.dataset.hex !== selected) news = null; selected = g.dataset.hex; rerender(); return; }
     const b = e.target.closest('button,a'); if (!b) return;
+    if (b.matches('button') && SU.drawerClick(e, ui, rerender)) return;
+    if (b.closest('.b-menu')) { ui.drawer = null; rerender(); }
+    if (b.dataset.legend) { ui.legend = !ui.legend; rerender(); return; }
     if (b.dataset.ptab) { panelTab = b.dataset.ptab; rerender(); return; }
     if (b.dataset.zoom) { zoom = Math.max(0.6, Math.min(3, zoom + (+b.dataset.zoom) * 0.25)); rerender(); }
     if (b.dataset.goto) { if (b.dataset.goto !== selected) news = null; selected = b.dataset.goto; view = subOf(selected); rerender(); }
@@ -341,7 +388,7 @@ export function bind(root, rerender, go) {
       const also = [l.market && 'its trade market', l.drafts.length && `${l.drafts.length === 1 ? 'its' : l.drafts.length} WBH wizard draft${l.drafts.length === 1 ? '' : 's'}`, l.business && 'your business there (headquarters, holdings and warehouse)'].filter(Boolean);
       const here = store.all('ships').filter(x => x.location?.hex === hex).map(x => x.name);
       const msg = `Delete ${sy?.name || 'the system'} (${hex}) and everything recorded for it (UWP, WBH details, world tags, notes)${also.length ? ', and ' + also.join(', ') : ''}? This cannot be undone.${here.length ? ` ${here.join(', ')} stay${here.length === 1 ? 's' : ''} at hex ${hex}.` : ''} Xboat routes and log entries are kept.`;
-      if (await confirmBox(msg)) { deleteSystem(hex); toast(`${sy?.name || hex} deleted`); rerender(); }
+      if (await confirmBox(msg)) { deleteSystem(hex); ui.drawer = null; toast(`${sy?.name || hex} deleted`); rerender(); }
     }
     if (b.dataset.here) { const sh = store.get('ships', currentShipId()); if (!sh) { toast('Add a ship first (Ship tab)'); return; } const to = b.dataset.here; if (sh.location?.hex === to) { toast(`${sh.name} is already here`); return; }
       const due = TF.brokenByLeaving(sh); const warn = [...(due.length ? [TF.dueText(due).replace(/\.$/, '') + ' Moving the ship breaks ' + (due.length > 1 ? 'them' : 'it')] : []), ...MX.arrivalWarnings(to), ...P.arrivalWarnings(to, sh)]; if (warn.length && !(await confirmBox(warn.join('. ') + '. Move the ship here anyway?', 'Move'))) return;

@@ -27,12 +27,15 @@ import { stampStr } from './travel.js';
 import * as KU from './locker-ui.js';
 import * as UK from './upkeep.js';
 import * as CPU from './crewpay-ui.js';
+import * as SU from './sheet-ui.js';
+import * as K from './locker.js';
 
 let wind = 'none';
 let view = 'sheet'; // 'sheet', 'combat' (the space combat tracker) or 'vehicles'
 
 let current = null;
 let rangeIdx = 3;
+const ui = { drawer: null };   // the open drawer or menu (Option B layout, spec 27)
 export const currentShipId = () => current || store.all('ships')[0]?.id;
 export const setCurrentShip = id => { current = id; };
 
@@ -51,20 +54,139 @@ export const cargoUsed = s => Math.round(((s.cargo?.lots || []).reduce((t, l) =>
 const crewFor = (s, role) => { const c = (s.crew || []).find(x => x.role === role && x.charId); return c ? store.get('chars', c.charId) : null; };
 const monthly = f => ['mortgage', 'maintenance', 'crewPay', 'life', 'other'].reduce((t, k) => t + (+f?.[k] || 0), 0);
 
+const VIEWS = [['sheet', 'Ship sheet'], ['combat', 'Space combat'], ['vehicles', 'Vehicles'], ['crew', 'Crew & morale']];
 export function render(root) {
   const ships = store.all('ships').sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   if (!current || !store.get('ships', current)) current = ships[0]?.id || null;
   const s = current && store.get('ships', current);
-  renderInto(root, `
-    <div class="toolbar">
-      <div class="chips" role="tablist" aria-label="Ships">${ships.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('')}</div>
-      <button class="primary" data-act="new">New ship</button>
-    </div>
-    <div class="chips tabs" role="tablist" aria-label="Ship view"><button role="tab" class="chip ${view === 'sheet' ? 'on' : ''}" data-shiptab="sheet" aria-selected="${view === 'sheet'}">Ship sheet</button><button role="tab" class="chip ${view === 'combat' ? 'on' : ''}" data-shiptab="combat" aria-selected="${view === 'combat'}">Space combat${CU.hasActive() ? ' <span class="tag warn">in progress</span>' : ''}</button><button role="tab" class="chip ${view === 'vehicles' ? 'on' : ''}" data-shiptab="vehicles" aria-selected="${view === 'vehicles'}">Vehicles${store.all('vehicles').length ? ` <span class="small">${store.all('vehicles').length}</span>` : ''}</button><button role="tab" class="chip ${view === 'crew' ? 'on' : ''}" data-shiptab="crew" aria-selected="${view === 'crew'}">Crew &amp; morale${s?.morale?.mor != null ? ` <span class="small">MOR ${s.morale.mor}</span>` : ''}</button></div>
-    ${view === 'combat' ? CU.html(s?.id) : view === 'vehicles' ? VU.html() : view === 'crew' ? CPU.html(s) : s ? sheet(s) : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`}`);
+  const body = view === 'combat' ? CU.html(s?.id) : view === 'vehicles' ? VU.html() : view === 'crew' ? CPU.html(s) : s ? playSheet(s)
+    : `<div class="empty"><h2>No ship yet</h2><p>Add your ship to track hull, fuel, cargo and finances, and roll jumps, sensors and gunnery with your crew's skills.</p><button class="primary big" data-act="new">Add a ship</button></div>`;
+  renderInto(root, `${viewHead(ships, s)}${body}${overlay(s, ships)}`);
 }
 
-function sheet(s) {
+// ---------- Option B: switcher, views, menus and drawers ----------
+function viewHead(ships, s) {
+  const segs = SU.seg(VIEWS.map(([k, n]) => [k, n, `data-shiptab="${k}"`]), view);
+  const chips = view === 'sheet' ? ships.map(x => `<button class="b-chip ${x.id === current ? 'on' : ''}" data-pick="${esc(x.id)}" aria-pressed="${x.id === current}">${esc(x.name || 'Unnamed')}</button>`).join('') + '<button class="b-chip dash" data-act="new">+ New ship</button>' : '';
+  const phone = view !== 'sheet' ? SU.backRow('data-shiptab="sheet"', 'Ship', VIEWS.find(v => v[0] === view)?.[1] || '')
+    : s ? SU.switcher(s.name || 'Unnamed', { newAttrs: 'data-act="new"', newLabel: 'New ship' }) : '';
+  return `<div class="b-ph" style="margin-bottom:8px">${phone}</div><div class="b-dk b-people" style="margin-bottom:12px">${chips}${segs}<button class="b-sq" data-drawer="menu:tools" aria-haspopup="dialog">Tools ▾</button></div>`;
+}
+const DRAWERS = {
+  details: ['Edit ship details', c => c.hero],
+  status: ['Hull, fuel and drives', c => c.status],
+  stores: ['Stores and locker', c => c.ls + c.locker || '<p class="muted">Life support stores and the ship’s locker are off in Campaign settings.</p>'],
+  damage: ['Damage and repair', c => c.damage],
+  weapons: ['Edit weapons', c => c.weapons, true],
+  crew: ['Crew stations', c => c.crew],
+  build: ['Build', c => c.systems + c.accommodation + c.fittings, true],
+  cargo: ['Cargo', c => c.cargo + c.business, true],
+  money: ['Money', c => c.finances + c.balances, true],
+  papers: ['Papers', c => (c.cert ? `<section class="card"><h3>Certificate</h3>${c.cert}</section>` : '') + c.transponder || '<p class="muted">No certificate or transponder rules in use.</p>'],
+  notes: ['Notes', c => c.notes],
+};
+function overlay(s, ships) {
+  const d = ui.drawer; if (!d) return '';
+  if (d === 'menu:switch') return SU.menu('Switch ship', [
+    ...ships.map(x => [esc(x.name || 'Unnamed'), esc([x.cls, x.type && `Type ${x.type}`, x.tons && `${x.tons} t`].filter(Boolean).join(' · ')), `data-pick="${esc(x.id)}"`, { on: x.id === current }]),
+    'Add', ['New ship', 'A blank Free Trader to edit', 'data-act="new"']], 'Tap a name to swap ships.');
+  if (d === 'menu:tools') return SU.menu('Ship tools', [
+    ...(s && view === 'sheet' ? ['This ship', ['Edit ship details', 'Name, class, type, tons, TL, location', 'data-drawer="details"'], ['Hull, fuel and drives', 'Hull, armour, power, thrust, jump, fuel, maintenance', 'data-drawer="status"'],
+      ['Build', 'Systems, staterooms, components and craft', 'data-drawer="build"'], ['Papers', 'Certificate and transponder', 'data-drawer="papers"']] : []),
+    'Ship views', ...VIEWS.map(([k, n]) => [n, k === 'combat' ? 'Round-by-round tracker' : k === 'vehicles' ? 'Ground and air vehicles' : k === 'crew' ? 'Hired crew, pay and morale' : 'Play sheet', `data-shiptab="${k}"`, { on: view === k }]),
+    ...(s && view === 'sheet' ? ['Ship', ['Nights ashore…', 'Personal costs in port', 'data-act="nights"'], ['Delete ship', esc(s.name), 'data-act="delete"', { danger: true }]] : [])]);
+  const dr = DRAWERS[d]; if (!dr || !s || view !== 'sheet') { ui.drawer = null; return ''; }
+  return SU.drawer(dr[0], dr[1](cards(s)), { wide: !!dr[2] });
+}
+
+// ---------- Option B: the read view ----------
+const pct = (a, b) => (b ? Math.max(0, Math.min(100, a / b * 100)) : 0);
+function readParts(s) {
+  const o = opts();
+  const loc = s.location?.hex ? store.get('systems', s.location.hex) : null;
+  const where = loc ? `${esc(loc.name)} (${esc(loc.hex)})${s.location?.body ? ' · ' + esc(s.location.body) : ''}` : s.location?.hex ? esc(s.location.hex) : '<a href="#map">set location</a>';
+  const used = cargoUsed(s), cap = +s.cargo?.cap || 0;
+  const funds = +s.finance?.funds || 0;
+  const ls = LSU.enabled() && LS.has(s) ? { have: LS.stores(s), cap: LS.capacity(s) } : null;
+  const hits = D.hits(s).filter(h => D.active(h));
+  const hurt = (+s.hull?.cur || 0) < (+s.hull?.max || 0);
+  const jumpFuel = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1));
+  const windSel = (ph) => { const w = SX.windSelect(wind); return ph ? w.replace('id="s-wind"', 'data-wind="1" aria-label="Wind"') : w; };
+  const actions = ph => `<div class="b-grid" style="--n:3">
+    ${o.jumpVariance ? '<button data-sxjump="1">Jump</button>' : '<button data-roll="plot">Plot jump</button><button data-roll="jump">Jump</button>'}
+    <button data-roll="pilot">Manoeuvre</button><button data-roll="sensors">Sensors</button><button data-roll="init">Initiative</button>
+    <button data-roll="repair">Repair</button><button data-roll="scoop">Skim</button>
+    ${SX.landingButtons(s).replace(/<small>.*?<\/small>/g, '').replace('Find landing site', 'Find site').replace('Wilderness landing', 'Wild landing')}
+    ${o.hazards ? '<button data-act="hazards">Hazards</button>' : ''}<button data-act="refuel" title="Refuel to full (${jumpFuel} t a jump)">Refuel</button>
+    <button class="primary" data-shiptab="combat" data-startcombat="1">Combat</button></div>`;
+  const rangeSel = `<select data-range="1" aria-label="Range to target" style="min-height:34px;width:auto">${SHIP_RANGES.map(([r, dm], i) => `<option value="${i}" ${i === rangeIdx ? 'selected' : ''} ${outOfSensors(s, i) ? 'disabled' : ''}>${r} (${sgn(dm)})</option>`).join('')}</select>`;
+  const weapons = (s.weapons || []).length ? `${s.weapons.map((w, i) => { const ws = D.weaponState(s, i); const g = w.gunner && store.get('chars', w.gunner);
+      return `<div class="b-weapon"><div><b>${esc(w.name)}${+w.count > 1 ? ` ×${w.count}` : ''}</b> <span class="b-sub">${esc(D.MOUNT_NAMES[String(w.mount || '').toLowerCase()] || w.mount || '')} · ${esc(w.damage)}${g ? ' · ' + esc(g.name) : ''}${ws ? ` · <b style="color:var(--bad)">${ws === 'dm' ? 'DM−1' : esc(ws)}</b>` : ''}</span></div>
+      <button class="primary b-btn" data-fire="${i}" ${['disabled', 'destroyed'].includes(ws) ? 'disabled' : ''}>Fire</button></div>`; }).join('')}` : '<div class="b-sub" style="font-size:14px">No weapons fitted.</div>';
+  const lots = (s.cargo?.lots || []);
+  const cargo = `<span class="b-meter"><span style="width:${pct(used, cap)}%;background:var(--ink)"></span></span>
+    ${lots.length ? `<div style="font-size:14px">${lots.slice(0, 6).map(l => `${esc(l.good)} <span class="b-sub">${esc(l.tons)} t${l.fromName ? ' · ' + esc(l.fromName) : ''}</span>`).join('<br>')}${lots.length > 6 ? `<br><span class="b-sub">+${lots.length - 6} more</span>` : ''}</div>` : '<div class="b-sub" style="font-size:14px">Hold is empty. Buy cargo in Trade.</div>'}`;
+  const damage = hits.length || hurt ? `<div style="font-size:14px">${hurt ? `Hull ${esc(s.hull.cur)} / ${esc(s.hull.max)}` : ''}${hurt && hits.length ? '<br>' : ''}${hits.map(h => `<b>${esc(h.loc)}</b> Severity ${h.sev}`).join(', ')}</div>` : '<div class="b-sub" style="font-size:14px">No damage, no critical hits.</div>';
+  const stations = (s.crew || []);
+  const assigned = stations.filter(c => c.charId && store.get('chars', c.charId)).length;
+  const lockerTxt = LSU.enabled() || KU.enabled() ? [ls && `${ls.have} / ${ls.cap} LSU`, KU.enabled() && K.has(s) && `locker General ${+s.locker.general || 0}/${K.cap(s).general} · Utility ${+s.locker.utility || 0}/${K.cap(s).utility}`].filter(Boolean).join(' · ') || 'not set up' : '';
+  return { o, windSel, rangeSel: (s.weapons || []).length ? rangeSel : '', where, used, cap, funds, ls, hits, hurt, actions, weapons, cargo, damage, stations, assigned, lockerTxt,
+    vehicles: V.carried(s.id).length, lotsN: lots.length };
+}
+const tileFunds = (p) => SU.tile('Ship funds', `<span class="${p.funds < 0 ? 'neg' : ''}">Cr ${p.funds.toLocaleString()}</span>`, { attrs: 'data-drawer="money"', extra: p.funds < 0 ? '<span class="b-sub" style="font-size:11px;color:var(--bad)">overdrawn</span>' : '' });
+function playSheet(s) {
+  const p = readParts(s);
+  const jump = SX.jumpStateHTML(s);
+  const cert = P.certHTML(s);
+  const certWarn = cert && /tag (red|warn)/.test(cert) ? `<button class="b-chip" style="border-color:var(--amber);align-self:flex-start" data-drawer="papers">${/expired/.test(cert) ? 'Certificate expired' : /No certificate/.test(cert) ? 'No certificate' : 'Certificate due soon'} ›</button>` : '';
+  const banner = jump || certWarn ? `<div class="b-blk" style="border-left:4px solid var(--amber)">${jump}${certWarn}</div>` : '';
+  const logN = LG.getDay(LG.dayId(now()))?.entries.length || 0;
+  const mon = cr(monthly(s.finance));
+  const t = { hull: SU.tile('Hull', `${esc(s.hull?.cur)}/${esc(s.hull?.max)}`, { attrs: 'data-drawer="status"', extra: SU.bar(pct(+s.hull?.cur, +s.hull?.max), p.hurt && pct(+s.hull?.cur, +s.hull?.max) < 34 ? 'var(--bad)' : '#137a3a') }),
+    fuel: SU.tile('Fuel', `${esc(s.fuel?.cur)}/${esc(s.fuel?.max)}`, { attrs: 'data-drawer="status"', extra: SU.bar(pct(+s.fuel?.cur, +s.fuel?.max), '#2a6fdb') }),
+    stores: p.ls ? SU.tile('Stores', `${p.ls.have} LSU`, { attrs: 'data-drawer="stores"', extra: SU.bar(pct(p.ls.have, p.ls.cap), '#b86e00') }) : '',
+    cargo: SU.tile('Cargo', `${p.used}/${p.cap} t`, { attrs: 'data-drawer="cargo"', extra: SU.bar(pct(p.used, p.cap), 'var(--ink)') }) };
+  const big = x => x.replace('class="b-tile', 'class="b-tile b-big');
+  const links = [['Stations', p.stations.length ? `${p.assigned} of ${p.stations.length}` : 'none', 'data-drawer="crew"', 'ph'],
+    ...(p.lockerTxt ? [['Stores, locker', '', 'data-drawer="stores"', 'ph']] : []),
+    ['Damage', p.hits.length ? `${p.hits.length} hit${p.hits.length > 1 ? 's' : ''}` : p.hurt ? 'hull' : 'none', 'data-drawer="damage"', 'ph'],
+    ['Money', 'ledger', 'data-drawer="money"', 'ph'], ['Build', 'components', 'data-drawer="build"'], ['Papers', cert ? 'certificate' : '', 'data-drawer="papers"'],
+    ['Vehicles', String(p.vehicles), 'data-shiptab="vehicles"'], ['Morale', 'crew', 'data-shiptab="crew"'], ['Notes', String(s.notes || '').trim() ? '' : 'none', 'data-drawer="notes"']];
+  const lk = (only) => links.filter(l => !only || !l[3]).map(([n, i, a]) => SU.link(n, i, a)).join('');
+  const sub = `${esc(s.cls)} ${esc(s.type)} · ${esc(s.tons)} t · Thrust ${esc(s.thrust)} · Jump ${esc(s.jump)} · ${p.where}`;
+  const phone = `<div class="b-sheet">
+    <div class="b-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${sub}</div>
+    ${banner}
+    <div class="b-tiles" style="--n:${p.ls ? 4 : 3}">${t.hull}${t.fuel}${t.stores}${tileFunds(p)}</div>
+    ${SU.blk(p.windSel(true) ? 'Ship actions' : 'Ship actions · rolls use the crew stations', p.actions(true), { right: p.windSel(true) })}
+    ${SU.blk('Weapons', p.weapons, { right: `<span class="b-bh-r">${p.rangeSel}${SU.pen('weapons', 'Edit ship weapons')}</span>` })}
+    ${SU.blk(`Cargo · ${p.used} / ${p.cap} t`, p.cargo, { right: SU.pen('cargo', 'Edit cargo') })}
+    <div class="b-tiles" style="--n:3">${lk()}</div></div>`;
+  const desk = `<div class="b-desk-sheet">
+    <div class="b-head"><div><h1 class="b-h1">${esc(s.name || 'Unnamed')}</h1><div class="b-sub" style="font-size:14px">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} t · TL${esc(s.tl)} · Thrust ${esc(s.thrust)} · Jump ${esc(s.jump)} · Power ${esc(s.power)} · Armour ${esc(s.armour)} · ${p.where.includes('<a') ? 'location <a href="#map">not set</a>' : p.where} · <a href="#log">today’s log (${logN})</a></div></div>${SU.pen('details', 'Edit ship details', true)}</div>
+    ${banner}
+    <div class="b-tiles b-big" style="--n:${p.ls ? 5 : 4}">${big(t.hull)}${big(t.fuel)}${p.ls ? big(SU.tile('Life support', `${p.ls.have} / ${p.ls.cap} LSU`, { attrs: 'data-drawer="stores"', extra: SU.bar(pct(p.ls.have, p.ls.cap), '#b86e00') })) : ''}${big(t.cargo)}${big(tileFunds(p))}</div>
+    <div class="b-cols3" style="grid-template-columns:1.1fr 1.1fr 1fr">
+    <div class="b-col">
+      ${SU.blk(p.windSel(false) ? 'Ship actions · rolls use the crew' : 'Ship actions · rolls use the crew stations', p.actions(false), { right: p.windSel(false) })}
+      ${SU.blk('Crew stations', `<div class="b-kv">${p.stations.map(c => { const ch = c.charId && store.get('chars', c.charId); return `<span>${esc(c.role)}</span><b>${ch ? esc(ch.name) : 'Unassigned'}</b>`; }).join('') || '<span>None</span><b></b>'}</div>`, { right: SU.pen('crew', 'Edit', true) })}
+    </div>
+    <div class="b-col">
+      ${SU.blk('Weapons', p.weapons, { right: `<span class="b-bh-r">${p.rangeSel.replace('data-range="1"', 'id="s-range" data-range="1"')}${SU.pen('weapons', 'Edit', true)}</span>` })}
+      ${SU.blk('Damage and repair', p.damage, { right: SU.pen('damage', 'Edit', true) })}
+      ${SU.blk(`Cargo hold · ${p.used} / ${p.cap} t`, p.cargo, { right: SU.pen('cargo', 'Edit', true) })}
+    </div>
+    <div class="b-col">
+      ${SU.blk('Money', `<div class="b-kv"><span>Ship funds</span><b class="${p.funds < 0 ? 'neg' : ''}" style="${p.funds < 0 ? 'color:var(--bad)' : ''}">Cr ${p.funds.toLocaleString()}</b><span>Monthly costs</span><b>${mon}</b></div>
+        <div class="b-grid" style="--n:2"><button data-act="paymonth">Pay one month</button><button data-drawer="money">Ledger entry</button></div>`, { right: SU.pen('money', 'Edit', true) })}
+      ${p.lockerTxt ? SU.blk('Stores and locker', `<div style="font-size:14px">${esc(p.lockerTxt)}</div>`, { right: SU.pen('stores', 'Edit', true) }) : ''}
+      <div class="b-tiles" style="--n:2">${lk(true)}</div>
+    </div></div></div>`;
+  return `<div class="b-ph">${phone}</div><div class="b-dk">${desk}</div>`;
+}
+
+// The cards of the old sheet, now the drawers' contents: every input keeps its id and data-k
+function cards(s) {
   const o = opts();
   const chars = store.all('chars');
   const loc = s.location?.hex ? store.get('systems', s.location.hex) : null;
@@ -74,19 +196,15 @@ function sheet(s) {
   const hullPct = s.hull?.max ? Math.max(0, Math.min(100, (s.hull.cur / s.hull.max) * 100)) : 0;
   const fuelPct = s.fuel?.max ? Math.max(0, Math.min(100, (s.fuel.cur / s.fuel.max) * 100)) : 0;
   const jumpFuel = Math.ceil((s.tons || 0) * 0.1 * (s.jump || 1));
-  return `
-  <article class="sheet">
-    <section class="card hero">
+  return {
+    hero: `<section class="card hero">
       <div class="hero-main"><div class="name-row"><input class="name-input" id="s-name" data-k="name" value="${esc(s.name)}" aria-label="Ship name">${nameBtn('ship', 's-name')}</div>
         <div class="upp">${esc(s.cls)} · Type ${esc(s.type)} · ${esc(s.tons)} tons · TL${esc(s.tl)}</div>
         <a href="#log" class="small">Today's log (${LG.getDay(LG.dayId(now()))?.entries.length || 0} entr${LG.getDay(LG.dayId(now()))?.entries.length === 1 ? 'y' : 'ies'})</a></div>
       <div class="grid4">${t('cls', 'Class')}${t('type', 'Type')}${n('tons', 'Tons')}${n('tl', 'TL')}</div>
       <p class="small">Location: <b>${loc ? esc(loc.name) + ' (' + esc(loc.hex) + ')' : s.location?.hex ? esc(s.location.hex) + ' (no system recorded' + (s.location.hex.includes(',') ? ', outside the mapped sector' : '') + ')' : 'not set'}${s.location?.body ? ' · at ' + esc(s.location.body) : ''}</b> <a href="#map">set on the map</a></p>
-      ${SX.jumpStateHTML(s)}
-      ${P.certHTML(s)}
-    </section>
-
-    <section class="card">
+    </section>`,
+    status: `<section class="card">
       <h3>Status</h3>
       <div class="bars">
         <div><div class="barlabel">Hull ${esc(s.hull?.cur)} / ${esc(s.hull?.max)}</div><div class="bar"><span style="width:${hullPct}%" class="${hullPct < 34 ? 'low' : ''}"></span></div></div>
@@ -102,30 +220,10 @@ function sheet(s) {
         <button data-act="burnjump">Jump: burn ${jumpFuel} tons</button>
         <button class="ghost" data-act="refuel">Refuel to full</button>
       </div>
-    </section>
-    ${LSU.cardHTML(s)}
-    ${KU.cardHTML(s)}
-    ${DU.cardHTML(s)}
-
-    <section class="card">
-      <h3>Ship actions <span class="hint">Rolls use the skills of whoever holds each crew station</span></h3>
-      ${SX.windSelect(wind)}
-      <div class="actions">
-        <button data-shiptab="combat" data-startcombat="1">Space combat<small>Round-by-round tracker</small></button>
-        <button data-roll="init">Initiative<small>2D + Pilot + Thrust</small></button>
-        ${o.jumpVariance ? '<button data-sxjump="1">Jump<small>Plot, jump, variance and misjump (Companion p.140)</small></button>' : `<button data-roll="plot">Plot jump<small>Astrogation, Easy, −distance</small></button>
-        <button data-roll="jump">Jump<small>Engineer (J-drive), Easy</small></button>`}
-        <button data-roll="pilot">Manoeuvre<small>Pilot (Spacecraft)</small></button>
-        <button data-roll="sensors">Sensor scan<small>Electronics (Sensors)</small></button>
-        <button data-roll="repair">Repair<small>Mechanic / Engineer</small></button>
-        <button data-roll="scoop">Skim gas giant<small>Pilot, Difficult</small></button>
-        ${SX.landingButtons(s)}${o.hazards ? '<button data-act="hazards">Hazard tools<small>Decompression, vacuum…</small></button>' : ''}
-      </div>
-    </section>
-
-    <section class="card">
+    </section>`,
+    ls: LSU.cardHTML(s), locker: KU.cardHTML(s), damage: DU.cardHTML(s),
+    weapons: `<section class="card">
       <h3>Weapons</h3>
-      <label class="inline">Range to target <select id="s-range">${SHIP_RANGES.map(([r, dm], i) => `<option value="${i}" ${i === rangeIdx ? 'selected' : ''} ${outOfSensors(s, i) ? 'disabled' : ''}>${r} (${sgn(dm)})${outOfSensors(s, i) ? ' · beyond the sensors' : ''}</option>`).join('')}</select></label>
       ${(s.weapons || []).map((w, i) => `<div class="item-row sweapon">
         <select id="s-w${i}-mount" data-k="weapons.${i}.mount" aria-label="Mount" class="short">${mountOpts(w.mount)}</select>
         <select id="s-w${i}-name" data-k="weapons.${i}.name" aria-label="Weapon">${SHIP_WEAPONS.map(x => `<option ${x.name === w.name ? 'selected' : ''}>${x.name}</option>`).join('')}<option ${!SHIP_WEAPONS.some(x => x.name === w.name) ? 'selected' : ''}>Other</option></select>
@@ -137,27 +235,22 @@ function sheet(s) {
         <div class="row tight"><button class="primary" data-fire="${i}" ${['disabled', 'destroyed'].includes(D.weaponState(s, i)) ? 'disabled' : ''}>Fire</button><button class="icon" data-del="weapons.${i}" aria-label="Remove weapon">✕</button></div>
       </div>`).join('') || '<p class="muted">No weapons fitted.</p>'}
       <button data-act="addweapon">Add weapon</button>
-    </section>
-
-    <div class="cols2">
-      <section class="card">
+    </section>`,
+    crew: `<section class="card">
         <h3>Crew stations</h3>
         ${(s.crew || []).map((c, i) => `<div class="item-row crew">
           <select id="s-c${i}-role" data-k="crew.${i}.role" aria-label="Role">${CREW_ROLES.map(r => `<option ${r === c.role ? 'selected' : ''}>${r}</option>`).join('')}</select>
           <select id="s-c${i}-char" data-k="crew.${i}.charId" aria-label="Crew member"><option value="">Unassigned</option>${chars.map(x => `<option value="${esc(x.id)}" ${x.id === c.charId ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
           <button class="icon" data-del="crew.${i}" aria-label="Remove station">✕</button></div>`).join('')}
         <button data-act="addcrew">Add station</button>
-      </section>
-      <section class="card">
+      </section>`,
+    systems: `<section class="card">
         <h3>Systems <span class="hint">Core p.181-182; High Guard p.19-21</span></h3>
         ${SD.systemsHTML(s, t, n)}
         ${SX.automationHTML(s)}
-      </section>
-    </div>
-    ${SD.accommodationHTML(s)}
-    ${SD.fittingsHTML(s)}
-
-    <section class="card">
+      </section>`,
+    accommodation: SD.accommodationHTML(s), fittings: SD.fittingsHTML(s),
+    cargo: `<section class="card">
       <h3>Cargo <span class="hint">${used} / ${esc(s.cargo?.cap || 0)} tons used${+s.spares ? ` (${+s.spares} t of spare parts)` : ''}${V.cargoTons(s.id) ? ` (${V.cargoTons(s.id)} t of vehicles)` : ''} · ${Math.max(0, Math.round(((s.cargo?.cap || 0) - used) * 10) / 10)} free</span></h3>
       <div class="bar cargo"><span style="width:${s.cargo?.cap ? Math.min(100, used / s.cargo.cap * 100) : 0}%"></span></div>
       ${n('cargo.cap', 'Cargo capacity (tons)')}
@@ -169,9 +262,9 @@ function sheet(s) {
       </tbody></table>
       <button data-act="addlot">Add cargo lot</button>
       ${V.carried(s.id).length ? `<h4>Vehicles carried</h4><table class="stack"><thead><tr><th>Vehicle</th><th>Shipping</th><th>Where</th><th>Maintenance</th></tr></thead><tbody>${V.carried(s.id).map(x => `<tr><td><button class="link" data-openveh="${esc(x.id)}">${esc(x.name)}</button>${V.wrecked(x) ? ' <span class="tag red">wrecked</span>' : V.hits(x).length ? ' <span class="tag warn">damaged</span>' : ''}</td><td>${V.shipTons(x)} t</td><td>${x.inBay ? 'Hangar or bay' : 'Cargo hold'}</td><td>${cr(V.maintMonthly(x))} / month</td></tr>`).join('')}</tbody></table>` : ''}
-    </section>
-
-    <section class="card">
+    </section>`,
+    business: B.shipCardHTML(s),
+    finances: `<section class="card">
       <h3>Finances <span class="hint">Monthly costs ${cr(monthly(s.finance))}${SX.piracyMarkup(s) ? ` · maintenance here +${SX.piracyMarkup(s)}% (piracy): ${cr((+s.finance?.maintenance || 0) * (1 + SX.piracyMarkup(s) / 100))}` : ''}${o.transponder && s.finance?.mortgage ? ' · the mortgage goes into escrow' : ''}${UK.monthly(s) ? ` · personal incidentals ${cr(UK.monthly(s))} (HR-13)` : ''}</span></h3>
       <div class="grid3">${n('finance.funds', 'Ship funds (Cr)')}${n('finance.mortgage', 'Mortgage / month')}${n('finance.maintenance', 'Maintenance / month')}<button class="ghost" data-dm="setmaint" title="Purchase price ÷ 12,000 (0.1% a year, Core p.154)">Set from cost${+s.cost > 0 ? ` (${cr(D.maintFromCost(s.cost))})` : ''}</button>${n('finance.crewPay', 'Crew salaries / month')}${n('finance.life', 'Life support / month')}${n('finance.other', 'Other / month')}</div>
       <div class="row wrap"><label class="check"><input type="checkbox" id="s-skipmaint"> Skip maintenance this month</label>${UK.monthly(s) ? '<label class="check"><input type="checkbox" id="s-skipupkeep"> Skip personal incidentals this month</label>' : ''}<button data-act="paymonth">Pay one month (${cr(monthly(s.finance) + B.loansMonthly(s) + V.carriedMaint(s.id) + UK.monthly(s))}${[B.loansMonthly(s) ? 'loans' : '', V.carriedMaint(s.id) ? 'vehicles' : '', UK.monthly(s) ? 'incidentals' : ''].filter(Boolean).join(', ')}${B.loansMonthly(s) || V.carriedMaint(s.id) || UK.monthly(s) ? ' included' : ''})</button>${UK.enabled() ? '<button class="ghost" data-act="nights">Nights ashore…</button>' : ''}
@@ -179,12 +272,11 @@ function sheet(s) {
       <table class="stack"><thead><tr><th>When</th><th>Entry</th><th>Amount</th></tr></thead><tbody>
       ${(s.ledger || []).slice(-12).reverse().map(l => `<tr><td>${esc(new Date(l.at).toLocaleDateString())}</td><td>${esc(l.desc)}</td><td class="${l.amount < 0 ? 'neg' : 'pos'}">${cr(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No entries yet.</td></tr>'}
       </tbody></table>
-    </section>
-    ${SX.transponderHTML(s)}
-    ${B.shipCardHTML(s)}
-    <section class="card"><h3>Notes</h3><textarea id="s-notes" data-k="notes" rows="4" aria-label="Ship notes">${esc(s.notes)}</textarea></section>
-    <div class="row end"><button class="danger ghost" data-act="delete">Delete ship</button></div>
-  </article>`;
+    </section>`,
+    balances: '',
+    cert: P.certHTML(s), transponder: SX.transponderHTML(s),
+    notes: `<section class="card"><h3>Notes</h3><textarea id="s-notes" data-k="notes" rows="4" aria-label="Ship notes">${esc(s.notes)}</textarea></section>`,
+  };
 }
 // Range bands beyond a Sensors critical hit's limit (Core p.170)
 const outOfSensors = (s, i) => { const mx = D.effects(s).sensorsMax; return !!mx && i > D.RANGE_ORDER.indexOf(mx); };
@@ -213,8 +305,8 @@ export function bind(root, rerender) {
     if (e.target.dataset.ck) { if (CU.change(e.target)) rerender(); return; }
     if (view === 'vehicles') { if (VU.change(e.target)) rerender(); return; }
     if (view === 'crew') { const s1 = sh() && store.thaw(sh()); if (!s1) return; const r = CPU.change(e, s1); if (r === 'save') { save(s1, 0); rerender(); } else if (r) rerender(); return; }
-    if (e.target.id === 's-range') { rangeIdx = +e.target.value; return; }
-    if (e.target.id === 's-wind') { wind = e.target.value; return; }
+    if (e.target.id === 's-range' || e.target.dataset.range) { rangeIdx = +e.target.value; rerender(); return; }
+    if (e.target.id === 's-wind' || e.target.dataset.wind) { wind = e.target.value; rerender(); return; }
     const s = sh();
     if (s && LSU.change(e.target, s)) { save(s, 0); rerender(); return; }
     if (s && KU.change(e.target, s)) { save(s, 0); rerender(); return; }
@@ -234,8 +326,10 @@ export function bind(root, rerender) {
   });
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
+    if (SU.drawerClick(e, ui, rerender)) return;
+    if (b.closest('.b-menu')) { ui.drawer = null; rerender(); }
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
-    if (b.dataset.shiptab) { view = b.dataset.shiptab; if (b.dataset.startcombat && !CU.hasActive() && sh()) CU.startWith(sh().id); rerender(); window.scrollTo({ top: 0 }); return; }
+    if (b.dataset.shiptab) { ui.drawer = null; view = b.dataset.shiptab; if (b.dataset.startcombat && !CU.hasActive() && sh()) CU.startWith(sh().id); rerender(); window.scrollTo({ top: 0 }); return; }
     if (b.dataset.cb) { await CU.click(b, { rerender, shipId: () => sh()?.id, addLedger, jump: x => SX.jumpDialog(x) }); return; }
     if (b.dataset.va) { await VU.click(b, { rerender, addLedger }); return; }
     if (b.dataset.cp) { const s1 = sh() && store.thaw(sh()); if (s1) await CPU.click(b, s1, { rerender, addLedger, root }); return; }
@@ -253,7 +347,7 @@ export function bind(root, rerender) {
     if (b.dataset.sd) { if (SD.action(b, s)) { save(s, 0); rerender(); } return; }
     if (b.dataset.sxjump) { SX.jumpDialog(s); return; }
     if (act === 'hazards') { hazardToolsDialog(null); return; }
-    if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; rerender(); } return; }
+    if (act === 'delete') { if (await confirmBox(`Delete ${s.name}? This cannot be undone.`)) { store.del('ships', s.id); current = null; ui.drawer = null; rerender(); } return; }
     if (act === 'addweapon') { (s.weapons = s.weapons || []).push({ mount: 'turret', name: 'Pulse Laser', count: 1, damage: '2D', dm: 2, range: 'Long', gunner: '' }); save(s, 0); rerender(); }
     if (act === 'addcrew') { (s.crew = s.crew || []).push({ role: 'Gunner', charId: '' }); save(s, 0); rerender(); }
     if (act === 'addlot') { s.cargo = s.cargo || { cap: 0, lots: [] }; s.cargo.lots.push({ good: 'Freight', tons: 10, paid: 0, from: s.location?.hex || '' }); save(s, 0); rerender(); }

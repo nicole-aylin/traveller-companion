@@ -11,8 +11,11 @@ import * as INU from './initiative-ui.js';
 import * as WZ from './chargen-ui.js';
 import { skillPackageDialog } from './skillpkg.js';
 import * as GEAR from './gear.js';
+import * as SU from './sheet-ui.js';
+import { now, conditionExpired } from './campaign.js';
 
 let tab = 'chars';
+const ui = { drawer: null };   // the open drawer or menu (Option B layout, spec 27)
 
 let current = null;
 const BLANK = () => ({
@@ -29,19 +32,127 @@ export function render(root) {
   if (!current || !store.get('chars', current)) current = chars[0]?.id || null;
   const ch = current && store.get('chars', current);
   const o = opts();
-  if (o.animals && tab === 'creatures') { renderInto(root, `${tabsHTML(o)}${creaturesTab()}`); return; }
-  if (tab === 'initiative') { renderInto(root, `${tabsHTML(o)}${INU.html()}`); return; }
-  renderInto(root, `
-    ${tabsHTML(o)}
-    <div class="toolbar">
-      <div class="chips" role="tablist" aria-label="Characters">${chars.map(c => `<button role="tab" class="chip ${c.id === current ? 'on' : ''}" data-pick="${esc(c.id)}" aria-selected="${c.id === current}">${esc(c.name || 'Unnamed')}</button>`).join('')}</div>
-      <button class="primary" data-act="new">New character</button>
-      <button data-act="wizard">Create with the wizard</button>
-      <button class="ghost" data-act="skillpkg">Skills package</button>
-      ${o.lck ? '<button class="ghost" data-act="victim">Random victim</button>' : ''}${o.hazards ? '<button class="ghost" data-act="hazards">Hazard tools</button>' : ''}
-    </div>
-    ${ch ? (WZ.isDraft(ch) ? WZ.html(ch) : sheet(ch)) : `<div class="empty"><h2>No characters yet</h2><p>Create a Traveller to track characteristics, skills and gear, and roll checks straight from the sheet.</p><div class="row"><button class="primary big" data-act="wizard">Create with the wizard</button><button class="big" data-act="new">Blank sheet</button></div></div>`}
-  `);
+  if (tab === 'creatures' && !o.animals) tab = 'chars';
+  const sub = tab === 'creatures' ? creaturesTab() : tab === 'initiative' ? INU.html() : null;
+  if (sub != null) { renderInto(root, `${viewHead(o, chars, ch)}${sub}${overlay(ch, o, chars)}`); return; }
+  const body = ch ? (WZ.isDraft(ch) ? WZ.html(ch) : `<div class="b-ph">${phoneSheet(ch, o)}</div><div class="b-dk">${deskSheet(ch, o)}</div>`)
+    : `<div class="empty"><h2>No characters yet</h2><p>Create a Traveller to track characteristics, skills and gear, and roll checks straight from the sheet.</p><div class="row"><button class="primary big" data-act="wizard">Create with the wizard</button><button class="big" data-act="new">Blank sheet</button></div></div>`;
+  renderInto(root, `${viewHead(o, chars, ch)}${body}${overlay(ch, o, chars)}`);
+}
+
+// ---------- Option B: switcher, views, menus and drawers ----------
+const VIEWS = o => [['chars', 'Characters'], ['initiative', 'Initiative'], ...(o.animals ? [['creatures', 'Creatures']] : [])];
+function viewHead(o, chars, ch) {
+  const segs = SU.seg(VIEWS(o).map(([k, n]) => [k, n, `data-tab="${k}"`]), tab);
+  const people = tab === 'chars' ? chars.map(c => `<button class="b-chip ${c.id === current ? 'on' : ''}" data-pick="${esc(c.id)}" aria-pressed="${c.id === current}">${esc(c.name || 'Unnamed')}</button>`).join('') + '<button class="b-chip dash" data-act="new">+ New</button>' : '';
+  const phone = tab !== 'chars' ? SU.backRow('data-tab="chars"', 'Sheet', VIEWS(o).find(v => v[0] === tab)?.[1] || '')
+    : ch ? SU.switcher(ch.name || 'Unnamed', { newAttrs: 'data-act="new"', newLabel: 'New character' }) : '';
+  return `<div class="b-ph" style="margin-bottom:8px">${phone}</div><div class="b-dk b-people" style="margin-bottom:12px">${people}${segs}<button class="b-sq" data-drawer="menu:tools" aria-haspopup="dialog">Tools ▾</button></div>`;
+}
+
+const DRAWERS = {
+  identity: ['Edit identity', ch => heroCard(ch)],
+  chars: ['Characteristics and damage', ch => charsCard(ch)],
+  conditions: ['Conditions', ch => X.conditionsHTML(ch)],
+  skills: ['Edit skills', ch => skillsCard(ch)],
+  weapons: ['Edit weapons', ch => weaponsCard(ch), true],
+  armour: ['Edit armour', ch => armourCard(ch)],
+  finances: ['Finances and augments', ch => financesCard(ch)],
+  gear: ['Equipment', ch => gearCard(ch)],
+  contacts: ['Allies, contacts, rivals, enemies', ch => contactsCard(ch), true],
+  records: ['Training, wanted, food, notes', ch => recordsCard(ch)],
+  xp: ['Training and experience', ch => X.xpHTML(ch)],
+  wanted: ['Wanted', ch => X.wantedHTML(ch)],
+  food: ['Food and water', ch => X.survivalHTML(ch)],
+  notes: ['Notes', ch => notesCard(ch)],
+};
+function overlay(ch, o, chars) {
+  const d = ui.drawer; if (!d) return '';
+  if (d === 'menu:switch') return SU.menu('Switch Traveller', [
+    ...chars.map(c => [esc(c.name || 'Unnamed'), esc([c.rank, c.careers, CHARS.map(k => ehex(curScore(c, k))).join('')].filter(Boolean).join(' · ')), `data-pick="${esc(c.id)}"`, { on: c.id === current }]),
+    'Add', ['New character', 'Blank sheet', 'data-act="new"'], ['Create with the wizard', 'Career-by-career creation', 'data-act="wizard"']],
+    'Tap a name to swap. The list holds every character in the campaign.');
+  if (d === 'menu:tools') return SU.menu('Crew tools', [
+    ...(ch && !WZ.isDraft(ch) && tab === 'chars' ? ['This Traveller', ['Edit identity', 'Name, species, ancestry, age, rank, careers, home G, jump sickness', 'data-drawer="identity"'],
+      ['Characteristics and Luck', `Scores, damage${o.lck ? ', Luck' : ''}${ch.chars.PSI == null ? ' · add PSI' : ''}`, 'data-drawer="chars"']] : []),
+    'Crew views', ...VIEWS(o).map(([k, n]) => [n, k === 'chars' ? 'Character sheets' : k === 'initiative' ? 'Turn order for a fight' : 'Animal encounters', `data-tab="${k}"`, { on: tab === k }]),
+    'Tools', ['Create with the wizard', '', 'data-act="wizard"'], ['Skills package', '', 'data-act="skillpkg"'],
+    ...(o.lck ? [['Random victim', '', 'data-act="victim"']] : []), ...(o.hazards ? [['Hazard tools', '', 'data-act="hazards"']] : []),
+    ...(ch && tab === 'chars' ? [['Delete character', esc(ch.name), 'data-act="delete"', { danger: true }]] : [])]);
+  const dr = DRAWERS[d]; if (!dr || !ch || WZ.isDraft(ch)) { ui.drawer = null; return ''; }
+  return SU.drawer(dr[0], dr[1](ch), { wide: !!dr[2] });
+}
+
+// ---------- Option B: the read view ----------
+const fmtCr = n => (+n || 0).toLocaleString();
+const subLine = ch => [ch.ancestry ? ch.ancestry[0] + ch.ancestry.slice(1).toLowerCase() : ch.species, ch.age, ch.careers, ch.rank].filter(x => x !== '' && x != null).map(esc).join(' · ');
+const charTile = (ch, k, o) => {
+  const cur = curScore(ch, k); const hurt = cur < +ch.chars[k];
+  return `<button class="b-char ${hurt ? 'hurt' : ''}" data-rollchar="${k}" title="${esc(k === 'SOC' && o.effSoc ? X.socTitle(ch) : CHAR_NAMES[k])}${['STR', 'DEX', 'END'].includes(k) ? ' · press and hold to mark damage' : ''}"><span class="b-lbl">${k}</span><b>${cur}</b><small>${sgn(charDM(cur))}</small></button>`;
+};
+const charKeys = ch => [...CHARS, ...(ch.chars.PSI != null ? ['PSI'] : []), ...EXTRA_CHARS.filter(k => ch.chars[k] != null)];
+const skillsSplit = ch => { const list = (ch.skills || []).map((s, i) => ({ s, i })); return { up: list.filter(x => +x.s.level > 0), zero: list.filter(x => !(+x.s.level > 0)) }; };
+const skillChip = ({ s, i }) => `<button class="chip" data-rollskill="${i}">${esc(skillLabel(s))} ${esc(s.level)}</button>`;
+function weaponRows(ch, o) {
+  return (ch.weapons || []).map((w, i) => `<div class="b-weapon"><div><b>${esc(w.name || 'Weapon')}</b> <span class="b-sub">${esc(w.skill)}${w.spec ? ` (${esc(w.spec)})` : ''}${w.damage ? ' · ' + esc(w.damage) : ''}${w.range ? ' · ' + esc(w.range) : ''}</span></div>
+    ${o.ammo && w.empty ? `<button class="primary b-btn" data-reload="${i}">Reload${w.spare != null && w.spare !== '' ? ` (${w.spare})` : ''}</button>` : `<button class="primary b-btn" data-attack="${i}">Attack</button>`}</div>`).join('') || '<div class="b-sub" style="font-size:14px">No weapons. <button class="b-pen word" data-drawer="weapons">Add one</button></div>';
+}
+const armourLine = ch => { const a = (ch.armour || [])[0]; return a ? `${esc(a.name || 'Armour')} ${sgn(+a.prot || 0)}` : 'None'; };
+const activeConds = ch => { const t = now(); return (ch.conditions || []).filter(c => !conditionExpired(c, t)); };
+const condLine = ch => { const l = activeConds(ch); return l.length ? esc(l.map(c => c.name).join(', ')) : 'None · add'; };
+const firstLine = t => esc(String(t || '').split('\n').map(x => x.trim()).filter(Boolean)[0] || '');
+function contactCounts(ch) {
+  if (!Array.isArray(ch.contacts)) return ch.contacts ? 'notes' : 'none';
+  const n = {}; ch.contacts.forEach(c => { n[c.kind] = (n[c.kind] || 0) + 1; });
+  const PL = { ally: 'allies', contact: 'contacts', rival: 'rivals', enemy: 'enemies' };
+  return ['ally', 'contact', 'rival', 'enemy'].filter(k => n[k]).map(k => `${n[k]} ${n[k] > 1 ? PL[k] : k}`).join(' · ') || 'none';
+}
+
+function phoneSheet(ch, o) {
+  const { up, zero } = skillsSplit(ch);
+  const recs = [o.xp && 'training', o.law && 'wanted', o.hazards && 'food', 'notes'].filter(Boolean);
+  return `<div class="b-sheet">
+  <div class="b-head"><div class="b-sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${subLine(ch)}</div><span class="b-upp">${CHARS.map(k => ehex(curScore(ch, k))).join('')}</span></div>
+  <div class="b-chars">${charKeys(ch).slice(0, 7).map(k => charTile(ch, k, o)).join('')}</div>
+  ${charKeys(ch).length > 7 ? `<div class="b-chars">${charKeys(ch).slice(7).map(k => charTile(ch, k, o)).join('')}</div>` : ''}
+  ${SU.blk('Skills · tap to roll', `<div class="b-chips b-skills">${up.map(skillChip).join('')}${zero.length ? `<button class="chip mut" data-drawer="skills">+${zero.length} at 0</button>` : ''}<button class="chip dash" data-act="untrained">Untrained…</button></div>`, { right: SU.pen('skills', 'Edit skills') })}
+  ${SU.blk('Weapons', weaponRows(ch, o), { right: SU.pen('weapons', 'Edit weapons') })}
+  <div class="b-tiles" style="--n:3">${SU.tile('Armour', armourLine(ch), { attrs: 'data-drawer="armour"' })}${SU.tile('Credits', fmtCr(ch.credits), { attrs: 'data-drawer="finances"' })}${SU.tile('Conditions', condLine(ch), { attrs: 'data-drawer="conditions"' })}</div>
+  <div class="b-list">${SU.row('Equipment', firstLine(ch.gear) || 'none', 'data-drawer="gear"')}${SU.row('Allies, contacts, rivals', contactCounts(ch), 'data-drawer="contacts"')}${SU.row(recs.join(', ').replace(/^./, c => c.toUpperCase()), '', 'data-drawer="records"')}</div>
+  </div>`;
+}
+
+function deskSheet(ch, o) {
+  const { up, zero } = skillsSplit(ch);
+  const hurt = ['STR', 'DEX', 'END'].filter(k => +ch.dmg?.[k]);
+  const lck = o.lck && ch.chars.LCK != null ? ` · Luck ${+ch.lckSpent || 0} of ${ch.chars.LCK} spent${+ch.lckSpent ? ' · <button class="b-pen word" data-cx="newadv">restore</button>' : ''}` : '';
+  const conds = activeConds(ch);
+  const people = Array.isArray(ch.contacts) ? ch.contacts.map(c => `<button class="b-person" data-drawer="contacts"><span><b>${esc(c.name || 'Unnamed')}</b> <span class="b-sub">${esc(c.kind ? c.kind[0].toUpperCase() + c.kind.slice(1) : '')}${c.notes ? ' · ' + esc(String(c.notes).split('·')[0].trim()) : ''}</span>
+      <span class="b-sub" style="display:block;font-size:12px">${[+c.affinity && `Affinity ${sgn(+c.affinity)}`, +c.enmity && `Enmity ${c.enmity}`, `Power ${+c.power || 0}`, `Influence ${+c.influence || 0}`].filter(Boolean).join(' · ')}</span></span><span class="b-sub">›</span></button>`).join('')
+    : ch.contacts ? `<div style="font-size:14px;white-space:pre-line">${esc(String(ch.contacts).slice(0, 400))}</div>` : '';
+  const xp = ch.xp || [], wanted = ch.wanted || [];
+  return `<div class="b-desk-sheet">
+  <div class="b-head"><div><h1 class="b-h1">${esc(ch.name || 'Unnamed')}</h1><div class="b-sub" style="font-size:14px">${[ch.species, ch.ancestry && ch.ancestry[0] + ch.ancestry.slice(1).toLowerCase(), ch.age !== '' && ch.age != null && `age ${ch.age}`, ch.rank, ch.careers, ch.homeworld, o.hazards && `home ${ch.homeG ?? 1} G`].filter(Boolean).map(esc).join(' · ')}</div></div>
+    <span class="b-upp">${CHARS.map(k => ehex(curScore(ch, k))).join('')}</span>${SU.pen('identity', 'Edit identity', true)}</div>
+  <div class="b-cols3">
+  <div class="b-col">
+    ${SU.blk('Characteristics · tap to roll', `<div class="b-chars wide">${charKeys(ch).map(k => charTile(ch, k, o)).join('')}${ch.chars.PSI == null ? '<button class="b-char add" data-act="addpsi">+ PSI</button>' : ''}</div>
+      <div class="b-sub">${hurt.length ? hurt.map(k => `${k} −${ch.dmg[k]}`).join(', ') : 'No damage'}${lck}</div>`, { right: SU.pen('chars', 'Damage', true) })}
+    ${SU.blk('Conditions', `<div style="font-size:14px">${conds.length ? conds.map(c => `<b>${esc(c.name)}</b>${c.dm ? ` ${sgn(c.dm)} ${esc(c.applies)}` : ''}`).join('<br>') : 'None.'}</div>`, { right: SU.pen('conditions', 'Add', true) })}
+    ${SU.blk('Armour', `<div style="font-size:14px">${(ch.armour || []).map(a => `<b>${esc(a.name || 'Armour')}</b> · Protection ${sgn(+a.prot || 0)} · Rad ${+a.rad || 0}`).join('<br>') || 'None.'}</div>`, { right: SU.pen('armour', 'Edit', true) })}
+    ${SU.blk('Finances', `<div class="b-kv"><span>Credits</span><b>Cr ${fmtCr(ch.credits)}</b><span>Pension</span><b>${+ch.pension ? `Cr ${fmtCr(ch.pension)} a year` : 'none'}</b><span>Debt</span><b>${+ch.debt ? `Cr ${fmtCr(ch.debt)}` : 'none'}</b>${ch.augments ? `<span>Augments</span><b>${esc(ch.augments)}</b>` : ''}</div>`, { right: SU.pen('finances', 'Edit', true) })}
+  </div>
+  <div class="b-col">
+    ${SU.blk('Skills · tap to roll', `<div class="b-chips b-skills">${up.map(skillChip).join('') || '<span class="b-sub">No skills above 0.</span>'}</div>
+      ${zero.length ? `<div class="b-sub" style="font-size:12px">At 0: ${zero.map(({ s, i }) => `<button class="b-pen word" style="color:inherit;text-transform:none;letter-spacing:0;font:400 12px var(--body);min-height:0;min-width:0" data-rollskill="${i}">${esc(skillLabel(s))}</button>`).join(', ')}</div>` : ''}
+      <button class="b-chip dash" style="align-self:flex-start" data-act="untrained">Roll an untrained skill</button>`, { right: SU.pen('skills', 'Edit', true) })}
+    ${SU.blk('Weapons', weaponRows(ch, o), { right: SU.pen('weapons', 'Edit', true) })}
+    ${SU.blk('Equipment', `<div style="font-size:14px;white-space:pre-line;max-height:9.5em;overflow:hidden">${esc(ch.gear) || 'None.'}</div>`, { right: SU.pen('gear', 'Edit', true) })}
+  </div>
+  <div class="b-col">
+    ${SU.blk('Allies, contacts, rivals, enemies', people || '<div class="b-sub" style="font-size:14px">None yet.</div>', { right: SU.pen('contacts', o.contacts ? 'Add' : 'Edit', true) })}
+    <div class="b-list">${o.xp ? SU.row('Training', xp.length ? `${xp.length} under way` : 'none', 'data-drawer="xp"') : ''}${o.law ? SU.row('Wanted', wanted.length ? `${wanted.length} world${wanted.length > 1 ? 's' : ''}` : 'no', 'data-drawer="wanted"') : ''}${o.hazards ? SU.row('Food and water', ch.survival?.foodSince || ch.survival?.waterSince ? 'short' : '', 'data-drawer="food"') : ''}${SU.row('Notes', firstLine(ch.notes).slice(0, 28) || 'none', 'data-drawer="notes"')}</div>
+  </div></div></div>`;
 }
 
 // Weapon and armour pickers from the shared catalogue (gear.js); "Custom" keeps a typed name
@@ -74,16 +185,12 @@ function armourRef(a, i, ch) {
     ${a.name && !e ? `<button class="ghost tiny" data-asave="${i}">Add this armour to the shared catalogue</button>` : ''}</details>`;
 }
 
-const tabsHTML = o => { if (tab === 'creatures' && !o.animals) tab = 'chars'; const T = [['chars', 'Characters'], ['initiative', 'Initiative'], ...(o.animals ? [['creatures', 'Creatures']] : [])];
-  return `<div class="chips tabs" role="tablist" aria-label="Crew view">${T.map(([k, n]) => `<button role="tab" class="chip ${tab === k ? 'on' : ''}" data-tab="${k}" aria-selected="${tab === k}">${n}</button>`).join('')}</div>`; };
-
-function sheet(ch) {
+// The cards of the old sheet, now the drawers' contents: every input keeps its id and data-k
+function heroCard(ch) {
   const o = opts();
-  const upp = CHARS.map(k => ehex(curScore(ch, k))).join('');
   const field = (k, label, type = 'text', attrs = '') => `<label>${label}<input id="c-${k}" data-k="${k}" type="${type}" value="${esc(ch[k] ?? '')}" ${attrs}></label>`;
-  return `
-  <article class="sheet" data-id="${esc(ch.id)}">
-    <section class="card hero">
+  const upp = CHARS.map(k => ehex(curScore(ch, k))).join('');
+  return `<section class="card hero">
       <div class="hero-main">
         <div class="name-row"><input class="name-input" id="c-name" data-k="name" value="${esc(ch.name)}" aria-label="Character name">${nameBtn('npc', 'c-name')}</div>
         <div class="upp">UPP <b>${upp}</b></div>
@@ -91,9 +198,12 @@ function sheet(ch) {
       <div class="grid4">${field('species', 'Species')}${field('ancestry', 'Ancestry', 'text', 'placeholder="e.g. Solomani, Vilani, mixed"')}${field('age', 'Age', 'number', 'inputmode="numeric"')}${field('homeworld', 'Homeworld')}${field('rank', 'Rank / title')}</div>
       ${field('careers', 'Careers and terms')}
       <div class="row wrap hero-extra">${o.hazards ? `<label class="inline small"><span class="lbl-lg">Home gravity (G)</span><span class="lbl-sm">Home G</span> <input id="c-homeG" class="short" data-k="homeG" type="number" step="0.1" value="${esc(ch.homeG ?? 1)}"></label>` : ''}${X.jumpTNHTML(ch)}</div>
-    </section>
-
-    <section class="card">
+    </section>`;
+}
+function charsCard(ch) {
+  const o = opts();
+  const field = (k, label, type = 'text', attrs = '') => `<label>${label}<input id="c-${k}" data-k="${k}" type="${type}" value="${esc(ch[k] ?? '')}" ${attrs}></label>`;
+  return `<section class="card">
       <h3>Characteristics <span class="hint">Tap a name to roll a characteristic check</span></h3>
       <div class="chars">${[...CHARS, ...(ch.chars.PSI != null ? ['PSI'] : []), ...EXTRA_CHARS.filter(k => ch.chars[k] != null)].map(k => {
         const phys = ['STR', 'DEX', 'END'].includes(k);
@@ -108,10 +218,10 @@ function sheet(ch) {
       }).join('')}</div>
       ${ch.chars.PSI == null ? '<button class="link" data-act="addpsi">Add PSI characteristic</button>' : ''}
       ${X.extraCharsHTML(ch)}
-    </section>
-    ${(ch.conditions || []).length || o.hazards || o.jumpSickness ? X.conditionsHTML(ch) : ''}
-
-    <section class="card">
+    </section>`;
+}
+function skillsCard(ch) {
+  return `<section class="card">
       <h3>Skills <span class="hint">Tap a skill to roll it</span></h3>
       <div class="skills">${(ch.skills || []).map((s, i) => `
         <div class="skill">
@@ -126,9 +236,11 @@ function sheet(ch) {
         <button data-act="addskill">Add skill</button>
       </div>
       <button class="ghost" data-act="untrained">Roll an untrained skill</button>
-    </section>
-
-    <section class="card">
+    </section>`;
+}
+function weaponsCard(ch) {
+  const o = opts();
+  return `<section class="card">
       <h3>Weapons</h3>
       ${(ch.weapons || []).map((w, i) => `
         <div class="item-row weapon">
@@ -151,10 +263,10 @@ function sheet(ch) {
       ${o.law ? '<p class="small muted">Weapon categories (Companion p.135-136): 1 unrestricted, 2 civilian smallarms, 3 paramilitary, 4 military, 5 restricted military. Category 2 is the polite limit; heavier draws attention.</p>' : ''}
       ${GEAR.hasCatalogue() ? '' : '<p class="small muted">No gear catalogue in the campaign database yet, so the lists only offer Custom. Import one in Campaign settings.</p>'}
       <button data-act="addweapon">Add weapon</button>
-    </section>
-
-    <div class="cols2">
-      <section class="card">
+    </section>`;
+}
+function armourCard(ch) {
+  return `<section class="card">
         <h3>Armour</h3>
         ${(ch.armour || []).map((a, i) => `<div class="item-row armour">
           ${armourPick(a, i)}
@@ -162,24 +274,30 @@ function sheet(ch) {
           <label class="short">Rad<input id="c-a${i}-rad" data-k="armour.${i}.rad" type="number" inputmode="numeric" value="${esc(a.rad)}"></label>
           <button class="icon" data-del="armour.${i}" aria-label="Remove armour">✕</button>${armourRef(a, i, ch)}</div>`).join('')}
         <button data-act="addarmour">Add armour</button>
-      </section>
-      <section class="card">
+      </section>`;
+}
+function financesCard(ch) {
+  const o = opts();
+  const field = (k, label, type = 'text', attrs = '') => `<label>${label}<input id="c-${k}" data-k="${k}" type="${type}" value="${esc(ch[k] ?? '')}" ${attrs}></label>`;
+  return `<section class="card">
         <h3>Finances</h3>
         <div class="grid3">${field('credits', 'Credits', 'number', 'inputmode="numeric"')}${field('pension', 'Pension / yr', 'number', 'inputmode="numeric"')}${field('debt', 'Debt', 'number', 'inputmode="numeric"')}</div>
         <label>Augments<textarea id="c-augments" data-k="augments" rows="2">${esc(ch.augments)}</textarea></label>
-      </section>
-    </div>
-    <div class="cols2">
-      <section class="card"><h3>Equipment</h3><textarea id="c-gear" data-k="gear" rows="7" aria-label="Equipment">${esc(ch.gear)}</textarea></section>
-      ${o.contacts ? '' : `<section class="card"><h3>Contacts, allies, rivals, enemies</h3><textarea id="c-contacts" data-k="${Array.isArray(ch.contacts) ? 'contactsText' : 'contacts'}" rows="7" aria-label="Contacts">${esc(Array.isArray(ch.contacts) ? ch.contactsText : ch.contacts)}</textarea></section>`}
-    </div>
-    ${o.contacts ? X.contactsHTML(ch) : ''}
-    ${o.xp ? X.xpHTML(ch) : ''}
-    ${o.law ? X.wantedHTML(ch) : ''}
-    ${o.hazards ? X.survivalHTML(ch) : ''}
-    <section class="card"><h3>Notes</h3><textarea id="c-notes" data-k="notes" rows="5" aria-label="Notes">${esc(ch.notes)}</textarea></section>
-    <div class="row end"><button class="danger ghost" data-act="delete">Delete character</button></div>
-  </article>`;
+      </section>`;
+}
+function gearCard(ch) {
+  return `<section class="card"><h3>Equipment</h3><textarea id="c-gear" data-k="gear" rows="7" aria-label="Equipment">${esc(ch.gear)}</textarea></section>`;
+}
+function contactsCard(ch) {
+  const o = opts();
+  return o.contacts ? X.contactsHTML(ch) : `<section class="card"><h3>Contacts, allies, rivals, enemies</h3><textarea id="c-contacts" data-k="${Array.isArray(ch.contacts) ? 'contactsText' : 'contacts'}" rows="7" aria-label="Contacts">${esc(Array.isArray(ch.contacts) ? ch.contactsText : ch.contacts)}</textarea></section>`;
+}
+function notesCard(ch) {
+  return `<section class="card"><h3>Notes</h3><textarea id="c-notes" data-k="notes" rows="5" aria-label="Notes">${esc(ch.notes)}</textarea></section>`;
+}
+function recordsCard(ch) {
+  const o = opts();
+  return `${o.xp ? X.xpHTML(ch) : ''}${o.law ? X.wantedHTML(ch) : ''}${o.hazards ? X.survivalHTML(ch) : ''}${notesCard(ch)}`;
 }
 
 export function bind(root, rerender) {
@@ -191,6 +309,8 @@ export function bind(root, rerender) {
     spec.disabled = !(d?.specs || []).length;
   };
   bindCreatures(root, rerender);
+  // Press and hold a characteristic to mark damage (Option B)
+  SU.onHold(root, '.b-char[data-rollchar]', () => { ui.drawer = 'chars'; rerender(); SU.focusDrawer(); });
   root.addEventListener('input', e => {
     if (tab === 'creatures' || tab === 'initiative') return;
     const c0 = ch(); if (c0 && WZ.isDraft(c0)) { const r = WZ.input(e.target, c0, save); if (r === 'rerender') rerender(); return; }
@@ -215,9 +335,11 @@ export function bind(root, rerender) {
   });
   root.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.tab) { tab = b.dataset.tab; rerender(); return; }
-    if (tab === 'initiative') { await INU.click(e, rerender); return; }
-    if (tab === 'creatures') return;
+    if (SU.drawerClick(e, ui, rerender)) return;
+    const inMenu = !!b.closest('.b-menu'); if (inMenu) { ui.drawer = null; rerender(); }
+    if (b.dataset.tab) { tab = b.dataset.tab; ui.drawer = null; rerender(); return; }
+    if (tab === 'initiative' && !inMenu) { await INU.click(e, rerender); return; }
+    if (tab === 'creatures' && !inMenu) return;
     const c = ch();
     if (b.dataset.pick) { current = b.dataset.pick; rerender(); return; }
     if (b.dataset.act === 'victim') { X.randomVictimDialog(); return; }
@@ -232,7 +354,7 @@ export function bind(root, rerender) {
     if (act === 'wizard') { const n = save(WZ.newDraftRecord(), 0); current = n.id; rerender(); return; }
     if (act === 'new') { const n = save(BLANK(), 0); current = n.id; rerender(); setTimeout(() => $('#c-name', root)?.select(), 50); return; }
     if (!c) return;
-    if (act === 'delete') { if (await confirmBox(`Delete ${c.name}? This cannot be undone.`)) { store.del('chars', c.id); current = null; rerender(); } return; }
+    if (act === 'delete') { if (await confirmBox(`Delete ${c.name}? This cannot be undone.`)) { store.del('chars', c.id); current = null; ui.drawer = null; rerender(); } return; }
     if (act === 'addpsi') { c.chars.PSI = 0; save(c, 0); rerender(); }
     if (act === 'addskill') {
       const name = $('#add-skill', root).value, spec = $('#add-spec', root).value, level = +$('#add-level', root).value || 0;

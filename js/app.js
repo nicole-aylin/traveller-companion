@@ -42,7 +42,7 @@ function drawNav() {
   $$('.nav').forEach(n => (n.innerHTML = nav()));
   const bar = $('#subtabs'); if (!bar) return;
   const tabs = SUBTABS[parentOf(current)];
-  bar.hidden = !tabs;
+  bar.hidden = !tabs || current === 'map';   // the map draws its own Sector map | Create system switch over the map (spec 27)
   bar.innerHTML = tabs ? `<div class="chips tabs" role="tablist" aria-label="${esc(VIEWS[parentOf(current)].label)} view">${tabs.map(([k, n]) => `<button role="tab" class="chip ${k === current ? 'on' : ''}" data-view="${k}" aria-selected="${k === current}">${esc(n)}</button>`).join('')}</div>` : '';
 }
 
@@ -217,7 +217,8 @@ async function boot() {
   const first = location.hash.slice(1);
   show(VIEWS[first] ? first : 'crew');
   syncStatus();
-  await store.init();
+  // ?local on localhost runs on this browser's storage without signing in (layout work and testing)
+  await store.init({ local: /^(localhost|127\.0\.0\.1)$/.test(location.hostname) && new URLSearchParams(location.search).has('local') });
   seedDefaults();
   syncOptions();
   syncStatus();
