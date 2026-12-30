@@ -114,7 +114,14 @@ The Shopping tab of Trade (`shop-ui.js`), from the B-Pages1-Phone board.
 
 ## Calendar
 
-No board was drawn for it; it keeps its own layout under the shared look.
+`calendar-ui.js`, from the B-Calendar-Phone and B-Calendar-Desktop boards. Like Missions, its menu and drawer use `data-cal` attributes, because they sit on the Log page.
+
+- **Weeks row:** ‹ (Earlier), the page (Weeks 1–4 · 1105 ▾), › (Later) and Today. The page button opens the Go to weeks menu: the year (‹ input ›), the 13 four-week pages with how many notes each holds, Today, and 001 Holiday.
+- **Grid:** Holiday (day 001) is a strip of its own above the first page. Four weeks of seven days, with week labels. Phones show a coloured mark per note kind; desktop shows the first three notes' titles. ● marks a day with captain's log entries, a red outline marks today and the selected day is filled. Thread deadlines from Missions show as deadlines. Desktop adds a legend.
+- **Selected day:** the day's week and weekday, the date, Add a note…, then its notes (a done box, a bar in the kind's colour, title, kind and hour, a pen that opens the note drawer), thread deadlines, and a link to that day's captain's log. The selected day starts as today.
+- **Coming up:** the next four weeks, overdue items first, thread deadlines included; each row goes to its day.
+- **Note drawer** (Add a note… or a note's pen): title, kind as chips, year, day, hour, every year, notes, Save; editing adds Delete this note….
+- **Desktop:** the grid on the left, the selected day and Coming up on the right.
 
 ## Still to rebuild
 
