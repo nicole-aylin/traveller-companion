@@ -7,8 +7,12 @@ import { $, esc, sgn, cr, modal, toast, openRoll, logRoll, diceHTML, skillLevel 
 import { nd, sum } from './dice.js';
 import { effective } from './crew.js';
 import { currentShipId, addLedger } from './ship.js';
+import * as SB from './sheet-ui.js';
 
 let q = '', kind = '', chapter = '', tlOnly = false, worldHex = null, limit = 50;
+let legalOnly = false, buyer = '';   // Option B: the Legal here chip, and who the Buy dialog gives to by default
+const ui = { drawer: null };
+const KINDS = [['', 'All kinds'], ['item', 'Equipment'], ['weapon', 'Weapons'], ['armour', 'Armour']];
 const opt = (v, cur, label) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
 const chars = () => store.all('chars').filter(c => c.creation?.status !== 'draft').sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
@@ -16,30 +20,49 @@ export function html() {
   const systems = store.all('systems').sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
   const ship = store.get('ships', currentShipId());
   if (!worldHex || !store.get('systems', worldHex)) worldHex = ship?.location?.hex || systems[0]?.id || null;
-  const w = SH.world(store.get('systems', worldHex));
+  const sys = store.get('systems', worldHex); const w = SH.world(sys);
   const list = SH.all();
-  if (!list.length) return `<section class="card"><h2>Shopping</h2><p>No gear catalogue in the campaign database yet. Import one in Campaign settings (gear button), <b>Import gear catalogue…</b>: the file is <code>campaign/data/gear-catalogue.json</code>.</p></section>`;
-  const hits = SH.search(list, q, { kind, chapter, maxTL: tlOnly && w ? w.tl : null });
+  if (!list.length) return SB.blk('Shopping', `<p style="margin:0">No gear catalogue in the campaign database yet. Import one in Campaign settings (gear button), <b>Import gear catalogue…</b>: the file is <code>campaign/data/gear-catalogue.json</code>.</p>`);
+  const cs = chars(); if (buyer && !cs.some(c => c.id === buyer)) buyer = '';
+  const legal = x => { const b = SH.bannedAt(x); return b == null || !w || w.law < b; };
+  const hits = SH.search(list, q, { kind, chapter, maxTL: tlOnly && w ? w.tl : null }).filter(x => !legalOnly || legal(x));
   const base = w ? SH.availabilityDMs({ tl: 0 }, w).reduce((t, [, d]) => t + d, 0) : 0;
-  return `<section class="card">
-    <h2>Shopping <span class="hint">Central Supply Catalogue p.4–6</span></h2>
-    <div class="row wrap"><label class="inline">World <select id="sh-w">${systems.map(s => opt(s.id, worldHex, `${s.name || 'Unnamed'} (${s.id}) ${s.uwp || ''}`)).join('')}</select></label>
-      ${w ? `<span class="small">Starport ${esc(w.port)}, Population ${w.pop}, Law ${w.law}, TL${w.tl}${w.codes.length ? `, ${esc(w.codes.join(' '))}` : ''} · world DMs <b>${sgn(base)}</b></span>` : '<span class="small neg">This world has no UWP.</span>'}</div>
-    ${w && w.pop === 0 ? '<p class="neg small">Population 0: nothing is for sale except in extraordinary circumstances (CSC p.4).</p>' : ''}
-    <div class="row wrap"><input id="sh-q" type="search" value="${esc(q)}" placeholder="Search: medikit, vacc suit, TL12 computer…" aria-label="Search equipment" style="flex:1;min-width:14em">
-      <select id="sh-k" aria-label="Kind">${opt('', kind, 'Everything')}${opt('item', kind, 'Equipment')}${opt('weapon', kind, 'Weapons')}${opt('armour', kind, 'Armour')}</select>
-      <select id="sh-c" aria-label="Chapter">${opt('', chapter, 'All chapters')}${SH.chapters(list).map(c => opt(c, chapter, c)).join('')}</select>
-      <label class="check"><input type="checkbox" id="sh-tl" ${tlOnly ? 'checked' : ''}> Only up to the world's TL</label></div>
-    <p class="small muted">Most ordinary gear needs no check. For unusual, dangerous or expensive items the referee asks for an Average (8+) Broker or Streetwise check with the Availability DMs; on the black market, Streetwise only, with DMs by Law Level and category. A failure can be tried again a week later, DM−1 per earlier try on that world in the same month.</p>
-  </section>
-  <section class="card">
-    <h3>${hits.length} found${hits.length > limit ? `, first ${limit} shown` : ''}</h3>
-    <table class="stack shop"><thead><tr><th>Item</th><th>TL</th><th>Cost</th><th>Kg</th><th>Notes</th><th></th></tr></thead><tbody>
-    ${hits.slice(0, limit).map(x => `<tr data-sk="${esc(x.key)}"><td><b>${esc(x.name)}</b><div class="small muted">${esc(x.group)}${x.src ? ' · ' + esc(x.src) : ''}</div></td><td>${x.tl}${w && x.tl > w.tl ? ' <span class="tag warn">above</span>' : ''}</td><td>${esc(x.costText || '–')}</td><td>${esc(x.kg || '')}</td><td class="small">${esc(x.effect).slice(0, 140)}</td>
-      <td class="row tight"><button data-sh="find">Find…</button><button class="ghost" data-sh="buy">Buy</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted small">Nothing matches.</td></tr>'}</tbody></table>
-    <div class="row wrap">${hits.length > limit ? '<button class="ghost" data-sh="more">Show more</button>' : ''}<button class="ghost" data-sh="custom">Something not in the list…</button></div>
-    <p class="small muted">The equipment list was read from the CSC's tables by a script, so a few rows may be odd: check the page cited before relying on a figure.</p>
-  </section>`;
+  const by = cs.find(c => c.id === buyer);
+  const tag = x => `${w && x.tl > w.tl ? ' <span class="tag warn">above TL</span>' : ''}${!legal(x) ? ' <span class="tag warn">banned here</span>' : ''}`;
+  const btns = `<button data-sh="find">Find…</button><button class="primary" data-sh="buy">Buy</button>`;
+  const shown = hits.slice(0, limit);
+  const rows = shown.map(x => `<div class="b-trow" data-sk="${esc(x.key)}"><div class="b-tl"><b>${esc(x.name)}</b>${tag(x)}<div class="b-sub">TL ${x.tl} · ${esc(x.group)} · ${esc(x.costText || '–')}</div></div><div class="b-tr">${btns}</div></div>`).join('');
+  const table = `<div class="scroll"><table class="b-tb"><thead><tr><th scope="col">Item</th><th scope="col" class="n">TL</th><th scope="col">Kind</th><th scope="col" class="n">Cost</th><th scope="col" class="n">Kg</th><th scope="col">Source</th><th scope="col" class="n"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+    ${shown.map(x => `<tr data-sk="${esc(x.key)}"><td><b>${esc(x.name)}</b>${tag(x)}</td><td class="n">${x.tl}</td><td>${esc(x.group)}</td><td class="n">${esc(x.costText || '–')}</td><td class="n">${esc(x.kg || '')}</td><td class="b-sub">${esc(x.src || '')}</td><td class="n"><span class="b-acts">${btns}</span></td></tr>`).join('')}</tbody></table></div>`;
+  const chips = `<div class="b-chips">${w ? `<button class="b-chip ${tlOnly ? 'on' : ''}" data-shf="tl" aria-pressed="${tlOnly}">Up to TL${w.tl}</button>` : ''}
+    <button class="b-chip ${kind ? 'on' : ''}" data-drawer="menu:kind">${esc(KINDS.find(k => k[0] === kind)?.[1] || 'All kinds')} ▾</button>
+    ${chapter ? `<button class="b-chip on" data-drawer="filters">${esc(chapter)} ×</button>` : ''}
+    ${w ? `<button class="b-chip ${legalOnly ? 'on' : ''}" data-shf="legal" aria-pressed="${legalOnly}">Legal here</button>` : ''}</div>`;
+  const sub = w ? `TL${w.tl} · Law ${w.law} · Starport ${esc(w.port)} · world DMs ${sgn(base)} · prices from the Central Supply Catalogue p.4–6` : 'This world has no UWP.';
+  const overlay = ui.drawer === 'menu:switch' ? SB.menu('Shopping at', systems.filter(x => SH.world(x)).map(x => [`${esc(x.name || 'Unnamed')} (${esc(x.id)})`, esc(x.uwp || ''), `data-shw="${esc(x.id)}"`, { on: x.id === worldHex }]))
+    : ui.drawer === 'menu:kind' ? SB.menu('Kind', KINDS.map(([k, n]) => [n, '', `data-shk="${k}"`, { on: k === kind }]))
+    : ui.drawer === 'menu:buyer' ? SB.menu('Buyer', [['Nobody', 'Choose in the Buy dialog', 'data-shb=""', { on: !buyer }], ...cs.map(c => [esc(c.name), `${cr(c.credits)} · Broker ${sgn(skillLevel(c, 'Broker').level)} · Streetwise ${sgn(skillLevel(c, 'Streetwise').level)}`, `data-shb="${esc(c.id)}"`, { on: c.id === buyer }])], 'The Buy dialog gives the item to this Traveller by default.')
+    : ui.drawer === 'filters' ? SB.drawer('Shopping filters', `
+      <label>World<select id="sh-w">${systems.map(s => opt(s.id, worldHex, `${s.name || 'Unnamed'} (${s.id}) ${s.uwp || ''}`)).join('')}</select></label>
+      <label>Kind<select id="sh-k">${KINDS.map(([k, n]) => opt(k, kind, n === 'All kinds' ? 'Everything' : n)).join('')}</select></label>
+      <label>Chapter<select id="sh-c">${opt('', chapter, 'All chapters')}${SH.chapters(list).map(c => opt(c, chapter, c)).join('')}</select></label>
+      <label class="check"><input type="checkbox" id="sh-tl" ${tlOnly ? 'checked' : ''}> Only up to the world's TL</label>
+      <label class="check"><input type="checkbox" id="sh-legal" ${legalOnly ? 'checked' : ''}> Only items legal at this Law Level (Core p.256, estimated from the name)</label>
+      ${w ? `<p class="small">Starport ${esc(w.port)}, Population ${w.pop}, Law ${w.law}, TL${w.tl}${w.codes.length ? `, ${esc(w.codes.join(' '))}` : ''} · world DMs <b>${sgn(base)}</b></p>` : ''}
+      <p class="small muted">Most ordinary gear needs no check. For unusual, dangerous or expensive items the referee asks for an Average (8+) Broker or Streetwise check with the Availability DMs; on the black market, Streetwise only, with DMs by Law Level and category. A failure can be tried again a week later, DM−1 per earlier try that month (CSC p.4–6).</p>
+      <p class="small muted">The equipment list was read from the CSC's tables by a script, so a few rows may be odd: check the page cited before relying on a figure.</p>`) : '';
+  return `<div class="b-sheet b-shop">
+    <div class="b-ph">${SB.switcher(sys ? sys.name || sys.id : 'Choose a world', { tools: '<button class="b-sq" data-drawer="filters">Filters</button>' })}</div>
+    <div class="b-dk b-head" style="align-items:center"><div><h1 class="b-h1" style="font-size:24px">${sys ? esc(sys.name || sys.id) : 'Shopping'} <button class="b-pen word" data-drawer="menu:switch">Change world ▾</button></h1></div><button class="b-pen word" data-drawer="filters">Filters</button></div>
+    <div class="b-sub">${sub}</div>
+    ${w && w.pop === 0 ? '<p class="neg small" style="margin:0">Population 0: nothing is for sale except in extraordinary circumstances (CSC p.4).</p>' : ''}
+    <input id="sh-q" type="search" value="${esc(q)}" placeholder="Search: medikit, vacc suit, TL12 computer…" aria-label="Search equipment">
+    ${chips}
+    <section class="b-blk"><div class="b-bh"><h3 class="b-lbl">${hits.length} found${hits.length > limit ? ` · first ${limit} shown` : ''}</h3><button class="b-pen word" style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--muted)" data-drawer="menu:buyer">Buyer: ${by ? esc(by.name.split(' ')[0]) : 'choose'} ▾</button></div>
+      <div class="b-ph b-tlist">${rows || '<p class="b-sub" style="margin:0">Nothing matches.</p>'}</div>
+      <div class="b-dk">${shown.length ? table : '<p class="b-sub" style="margin:0">Nothing matches.</p>'}</div>
+      <div class="b-grid" style="--n:2">${hits.length > limit ? '<button data-sh="more">Show more</button>' : '<span></span>'}<button data-sh="custom">Not in the list…</button></div></section>
+  </div>${overlay}`;
 }
 
 const findItem = key => SH.all().find(x => x.key === key);
@@ -67,7 +90,7 @@ function buyDialog(item, { price = item.cost, how = 'bought' } = {}, after) {
     <p>${esc(item.name)} (TL${item.tl}) · ${price == null ? `price ${esc(item.costText || 'not given')}` : `<b>${cr(price)}</b> each`}${how !== 'bought' ? ` <span class="small muted">(${esc(how)})</span>` : ''}</p>
     <div class="row wrap"><label class="inline">How many <input id="bd-n" type="number" class="short" min="1" value="1"></label>
       ${price == null ? '<label class="inline">Price each (Cr) <input id="bd-p" type="number" class="short" min="0" value="0"></label>' : ''}
-      <label class="inline">Give to <select id="bd-to">${opt('', '', 'Nobody (just pay)')}${cs.map(c => opt(c.id, cs[0]?.id, c.name)).join('')}</select></label>
+      <label class="inline">Give to <select id="bd-to">${opt('', '', 'Nobody (just pay)')}${cs.map(c => opt(c.id, buyer || cs[0]?.id, c.name)).join('')}</select></label>
       <label class="inline">Pay from <select id="bd-from">${opt('char', 'char', "The character's credits")}${ship ? opt('ship', '', `Ship funds (${ship.name}, ${cr(ship.finance?.funds)})`) : ''}</select></label></div>
     <div class="row end"><button class="primary" id="bd-ok">Buy</button></div>`);
   $('#bd-ok', m.el).onclick = () => {
@@ -153,10 +176,17 @@ export function change(e) {
   if (id === 'sh-k') { kind = e.target.value; limit = 50; return true; }
   if (id === 'sh-c') { chapter = e.target.value; limit = 50; return true; }
   if (id === 'sh-tl') { tlOnly = e.target.checked; return true; }
+  if (id === 'sh-legal') { legalOnly = e.target.checked; return true; }
   return false;
 }
 export function input(e) { if (e.target.id === 'sh-q') { q = e.target.value; limit = 50; return true; } return false; }
 export function click(e, rerender) {
+  if (SB.drawerClick(e, ui, rerender)) return true;
+  const p = e.target.closest('[data-shw],[data-shk],[data-shb],[data-shf]');
+  if (p) { const d = p.dataset; ui.drawer = null;
+    if (d.shw != null) worldHex = d.shw; if (d.shk != null) { kind = d.shk; limit = 50; } if (d.shb != null) buyer = d.shb;
+    if (d.shf === 'tl') tlOnly = !tlOnly; if (d.shf === 'legal') legalOnly = !legalOnly;
+    rerender(); return true; }
   const b = e.target.closest('[data-sh]'); if (!b) return false;
   const a = b.dataset.sh; const item = findItem(b.closest('[data-sk]')?.dataset.sk);
   if (a === 'more') { limit += 50; rerender(); }

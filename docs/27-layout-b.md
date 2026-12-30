@@ -83,9 +83,42 @@ Phone and desktop read views are both rendered, and CSS shows one of them (`.b-p
 - **Who is it?:** Colourful Locals, NPC Reaction, and the reaction DMs as toggle chips.
 - **Recent answers:** a list with Clear on desktop; on a phone a row that opens the list in a drawer. On desktop the page has two columns; the long rule notes show on desktop only.
 
+## Shopping
+
+The Shopping tab of Trade (`shop-ui.js`), from the B-Pages1-Phone board.
+
+- **Head:** a switcher (the world ▾ opens the Shopping at menu; Filters opens the filters drawer) on a phone, the world name with Change world ▾ and Filters on desktop; then the world line (TL, Law, Starport, world DMs, CSC p.4–6).
+- **Search** field, then chips: Up to TL*n* (the TL filter), the kind (All kinds ▾ opens a menu) and Legal here. A chapter filter, when set, shows as a chip that opens the drawer.
+- **Results block:** "*n* found" with Buyer ▾ (a menu of the Travellers; the Buy dialog gives the item to that Traveller by default). Rows on a phone (name, "TL · group · cost", Find… and Buy), a table on desktop (adds Kg and Source). Show more and Not in the list… under it.
+- **Legal here** hides items banned at the world's Law Level, using the same estimate as the "banned here" tag (Core p.256, from the item's name).
+- **Filters drawer:** world, kind, chapter, the TL and Legal here checkboxes, the world's DMs and the CSC notes.
+
+## Captain's log
+
+`log-ui.js`, from the B-Pages2-Phone and B-Log-Desktop boards. The tabs are a segmented control (Captain's log, Calendar, Missions).
+
+- **Day row:** ‹ Earlier, the day (it opens the Go to a day drawer: year and day, Today, and a list of days in the log), Later ›. On desktop the filter chips and ⋯ sit on the same row.
+- **Title row:** the day's title (or "Add a title for the day") with a pen that opens the title drawer; the ship line; ⋯ opens Log settings and files (auto-recording, Export as Markdown, Import, Clear the log).
+- **Entries** in one block: hour, icon, text with its source (note, auto, Claude), and a pen that opens the old edit dialog. The summary block shows above them when there is one, or when Ask Claude is available.
+- **Write box:** the textarea, Add and Add Claude's notes….
+- **Desktop:** when the mission tracker is on, the Missions tab's content sits in a second column beside the log, as on the board. The Missions tab still exists for phones.
+
+## Missions
+
+`missions-ui.js`. Its drawers and menus use `data-ms` attributes (not `data-drawer`), because on desktop it shares the Log page with the log's own drawers.
+
+- **Head:** Adventure label, the adventure name with a pen (the Adventure drawer: name, notes on the Chaos Factor, New adventure…) and the Chaos block (− 5 +).
+- **Threads:** "Threads · *n* open" with New thread…; each thread a block with title, a sub line (kind, job size, patron, pay, deadline, or "no clock"), ⋯ (the thread menu: −1, Resize…, Pay received…, Achieved, Failed or Reopen, Edit…, Remove), the clock as a segment bar with "*n* of *m*" and the finishing band, then +1, +2, Finishing roll… and Pay…. A thread with no clock shows Add a clock, Achieved and Failed.
+- **Characters** block with + Add; each row opens a menu (Edit…, Remove).
+- **Closed threads** row (a drawer with them) and New adventure….
+
+## Calendar
+
+No board was drawn for it; it keeps its own layout under the shared look.
+
 ## Still to rebuild
 
-These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: Shopping, Log, Calendar, Missions, Create, Initiative, Creatures, Space combat, Vehicles, Crew & morale, the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
+These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: Create, Initiative, Creatures, Space combat, Vehicles, Crew & morale, the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
 
 ## Testing
 

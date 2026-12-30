@@ -789,3 +789,27 @@ th { font: 600 11px var(--body); text-transform: uppercase; letter-spacing: .06e
 .b-oracle .b-lr { font-size: 14px; min-height: 38px; }
 .b-orrow label.check { font-size: 13px; gap: 6px; }
 .b-orrow label.check input { width: 18px; height: 18px; }
+
+/* Captain's log (Option B) */
+.b-logcols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.b-logtitle { font-size: 22px; }
+.b-logtitle.none { color: var(--muted); font-size: 18px; text-transform: none; letter-spacing: 0; font-family: var(--body); font-weight: 600; }
+@media (min-width: 861px) { .b-logtitle { font-size: 26px; } .b-logtitle.none { font-size: 20px; } }
+.b-loglist { gap: 0 !important; padding-top: 2px !important; padding-bottom: 2px !important; }
+.b-logrow { display: grid; grid-template-columns: 44px 20px minmax(0, 1fr) 32px; align-items: start; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.b-logrow:last-child { border-bottom: 0; }
+.b-logrow .log-h { font: 500 14px var(--head); letter-spacing: .04em; color: var(--muted); padding-top: 1px; }
+.b-logrow .log-i { text-align: center; color: var(--muted); }
+.b-logrow .b-pen { min-height: 24px; }
+.b-logrow.src-claude .log-t { font-style: italic; }
+@media (max-width: 860px) { .b-logcols { display: block; } }
+
+/* Missions (Option B) */
+.b-advname { font-size: 24px; display: flex; align-items: center; gap: 4px; }
+.b-advname.none { color: var(--muted); }
+.b-clockrow { display: flex; align-items: center; gap: 10px; }
+.b-clockbar { display: flex; gap: 3px; flex: 1; }
+.b-clockbar span { flex: 1; height: 14px; border: 1px solid var(--ink); border-radius: 2px; }
+.b-clockbar span.on { background: var(--ink); }
+.b-missions .b-chaos { margin-left: auto; }
+@media (max-width: 860px) { .b-advname { font-size: 19px; } .b-missions .b-head > div:first-child { min-width: 0; flex: 1; } }

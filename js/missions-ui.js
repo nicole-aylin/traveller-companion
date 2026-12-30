@@ -7,8 +7,12 @@ import { now, on } from './campaign.js';
 import { stampStr } from './travel.js';
 import { effective } from './crew.js';
 import { currentShipId, addLedger } from './ship.js';
+import * as SB from './sheet-ui.js';
 
 export const enabled = () => on('missions');
+// Option B: the open menu or drawer. It uses data-ms attributes (not data-drawer), because the Log tab shows this beside the log, which has drawers of its own.
+const ui = { drawer: null };
+const own = h => h.replace(/data-drawer-close(="")?/g, 'data-ms="close"');
 const ship = () => store.thaw(store.get('ships', currentShipId())) || null;
 const saveShip = s => store.put('ships', s, 0);
 const opt = (v, cur, label) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(label)}</option>`;
@@ -22,47 +26,66 @@ export function clockSVG(c, px = 64) {
   return `<svg class="ms-clock" viewBox="0 0 64 64" width="${px}" height="${px}" role="img" aria-label="Clock ${c.filled} of ${c.size}">${Array.from({ length: n }, (_, i) => seg(i)).join('')}</svg>`;
 }
 
+const bar = c => `<div class="b-clockbar" role="img" aria-label="Clock ${c.filled} of ${c.size}">${Array.from({ length: c.size }, (_, i) => `<span class="${i < c.filled ? 'on' : ''}"></span>`).join('')}</div>`;
+function threadSub(t) {
+  return [`${MS.KIND_NAMES[t.kind] || t.kind}${t.kind === 'mission' ? ` · job size ${t.jobSize}` : ''}`, patronLabel(t) && `for ${patronLabel(t)}`,
+    t.pay?.agreed ? `${cr(t.pay.agreed)} agreed${t.pay.paid ? `, ${cr(t.pay.paid)} received` : ''}` : t.pay?.paid ? `${cr(t.pay.paid)} received` : '',
+    t.deadline && `due ${stampStr(t.deadline)}`, !t.clock && 'no clock'].filter(Boolean).map(esc).join(' · ');
+}
 function threadHTML(t) {
   const c = t.clock, band = c ? MS.finishBand(c) : null, open = t.status === 'open';
   const late = MS.overdue(t);
-  return `<article class="card ms-thread" data-thread="${esc(t.id)}">
-    <h3>${esc(t.title)} <span class="hint">${esc(MS.KIND_NAMES[t.kind] || t.kind)}${t.kind === 'mission' ? `, job size ${t.jobSize}` : ''}</span>
-      ${open ? '' : `<span class="tag ${t.status === 'achieved' ? 'ok' : 'red'}">${esc(MS.STATUS_NAMES[t.status])}</span>`}${late ? ' <span class="tag warn">Overdue</span>' : ''}</h3>
-    <p class="small">${patronLabel(t) ? `Patron: <b>${esc(patronLabel(t))}</b> · ` : ''}${t.deadline ? `Deadline ${esc(stampStr(t.deadline))} · ` : ''}${t.pay?.agreed || t.pay?.paid ? `Pay ${cr(t.pay.agreed)}, received ${cr(t.pay.paid)}` : 'No pay agreed'}${t.notes ? `<br><span class="muted">${esc(t.notes)}</span>` : ''}</p>
-    ${c ? `<div class="row wrap" style="align-items:center">${clockSVG(c)}<div><div class="big-num">${c.filled} / ${c.size}</div>
-        <div class="small">Finishing roll: <b class="ms-band">${band ? esc(band.label) : 'Not yet (under half full)'}</b></div>
-        ${(t.resizes || []).length ? `<div class="small muted">Resized: ${t.resizes.map(x => `${x.from} → ${x.to} (${esc(x.why)})`).join('; ')}</div>` : ''}
-        ${c.size > t.jobSize ? '<div class="small muted">The job is bigger than the patron described: the crew may reopen the pay (one HR-19 haggling check).</div>' : ''}</div></div>
-      ${open ? `<div class="row wrap"><button data-ms="bump" data-d="1" title="An obstacle overcome">+1</button><button data-ms="bump" data-d="2" title="Overcome with an Exceptional Success">+2</button><button data-ms="bump" data-d="-1" title="A setback">−1</button>
-        <button class="ghost" data-ms="resize">Resize…</button><button class="${band?.due ? 'primary' : ''}" data-ms="finish" ${band ? '' : 'disabled'}>Finishing roll…</button></div>` : ''}`
-      : open ? '<div class="row wrap"><button class="ghost" data-ms="addclock">Add a clock</button></div>' : ''}
-    <div class="row wrap"><button class="ghost" data-ms="pay">Pay received…</button>${open ? '<button class="ghost" data-ms="achieve">Achieved</button><button class="ghost" data-ms="fail">Failed</button>' : '<button class="ghost" data-ms="reopen">Reopen</button>'}
-      <button class="ghost" data-ms="edit">Edit…</button><button class="ghost" data-ms="del">Remove</button></div>
-  </article>`;
+  return `<section class="b-blk ms-thread" data-thread="${esc(t.id)}">
+    <div class="b-bh" style="align-items:flex-start"><div><b style="font-size:16px">${esc(t.title)}</b>${open ? '' : ` <span class="tag ${t.status === 'achieved' ? 'ok' : 'red'}">${esc(MS.STATUS_NAMES[t.status])}</span>`}${late ? ' <span class="tag warn">Overdue</span>' : ''}
+      <div class="b-sub">${threadSub(t)}</div>${t.notes ? `<div class="b-sub" style="font-size:12px">${esc(t.notes)}</div>` : ''}</div>
+      <button class="b-pen" data-ms="open" data-k="thread:${esc(t.id)}" aria-label="Thread actions" style="font-size:20px">⋯</button></div>
+    ${c ? `<div class="b-clockrow">${bar(c)}<span class="b-sub">${c.filled} of ${c.size}</span></div>
+      <div class="b-sub" style="font-size:12px">Finishing roll: <b class="ms-band">${band ? esc(band.label) : 'not yet (under half full)'}</b>${c.size > t.jobSize ? ' · the job is bigger than described: the crew may reopen the pay (HR-19)' : ''}</div>` : ''}
+    ${open ? `<div class="b-orrow">${c ? `<button data-ms="bump" data-d="1" title="An obstacle overcome">+1</button><button data-ms="bump" data-d="2" title="Overcome with an Exceptional Success">+2</button>
+        <button class="${band?.due ? 'primary' : ''}" data-ms="finish" ${band ? '' : 'disabled'}>Finishing roll…</button><button data-ms="pay">Pay…</button>`
+      : '<button data-ms="addclock">Add a clock</button><button data-ms="achieve">Achieved</button><button data-ms="fail">Failed</button>'}</div>`
+      : '<div class="b-orrow"><button data-ms="reopen">Reopen</button><button data-ms="pay">Pay…</button></div>'}
+  </section>`;
+}
+
+function overlay(a, open, closed) {
+  const d = ui.drawer; if (!d) return '';
+  if (d.startsWith('thread:')) {
+    const t = MS.getThread(d.slice(7)); if (!t) { ui.drawer = null; return ''; }
+    const at = k => `data-ms="${k}" data-thread="${esc(t.id)}"`; const o = t.status === 'open';
+    return own(SB.menu(t.title, [
+      ...(o && t.clock ? ['Clock', ['−1', 'A setback', `${at('bump')} data-d="-1"`], ['Resize…', `Now ${t.clock.size} segments`, at('resize')]] : []),
+      'Thread', ['Pay received…', '', at('pay')], ...(o ? [['Achieved', '', at('achieve')], ['Failed', '', at('fail')]] : [['Reopen', '', at('reopen')]]),
+      ['Edit…', 'Title, kind, patron, job size, pay, deadline, notes', at('edit')], ['Remove', 'Its log entries stay', at('del'), { danger: true }]]));
+  }
+  if (d.startsWith('char:')) {
+    const c = (a.characters || []).find(x => x.id === d.slice(5)); if (!c) { ui.drawer = null; return ''; }
+    const at = k => `data-ms="${k}" data-char="${esc(c.id)}"`;
+    return own(SB.menu(c.name, [['Edit…', '', at('editchar')], ['Remove', '', at('delchar'), { danger: true }]], c.note ? esc(c.note) : ''));
+  }
+  if (d === 'closed') return own(SB.drawer(`Closed threads · ${closed.length}`, closed.map(threadHTML).join('') || '<p class="muted">None.</p>', { wide: true }));
+  if (d === 'adv') return own(SB.drawer('Adventure', `<label>Name of the adventure<input id="ms-adv-name" value="${esc(a.name)}" placeholder="Optional"></label>
+    <p class="small muted">${a.started ? `Started ${esc(stampStr(a.started))}. ` : ''}At the end of each scene: +1 Chaos if it was out of the Travellers’ control, −1 if they were in control (1-9, start 5). Ask the Fate Chart, check scenes and roll random events on the Oracle view; the referee’s hidden rolls and twists stay in the referee’s roll log (roll.py).</p>
+    <button data-ms="newadv">New adventure…</button>`));
+  ui.drawer = null; return '';
 }
 
 export function html() {
-  if (!enabled()) return '<section class="card"><p class="small muted">The mission tracker is off (Campaign settings, house rules HR-17 to HR-19).</p></section>';
+  if (!enabled()) return SB.blk('', '<p class="small muted" style="margin:0">The mission tracker is off (Campaign settings, house rules HR-17 to HR-19).</p>');
   const a = MS.adventure(); const ts = MS.threads();
   const open = ts.filter(t => t.status === 'open'), closed = ts.filter(t => t.status !== 'open');
-  return `<section class="card">
-    <h2>Adventure <span class="hint">Mythic GM Emulator, house rule HR-17</span></h2>
-    <div class="row wrap"><input id="ms-adv-name" class="name-input small-title" value="${esc(a.name)}" placeholder="Name of the adventure (optional)" aria-label="Adventure name"></div>
-    <div class="row wrap" style="align-items:center"><span>Chaos Factor</span><button class="ghost" data-ms="chaos" data-d="-1" ${a.chaos <= MS.CHAOS_MIN ? 'disabled' : ''} aria-label="Chaos Factor down">−1</button><span class="big-num" id="ms-chaos">${a.chaos}</span><button class="ghost" data-ms="chaos" data-d="1" ${a.chaos >= MS.CHAOS_MAX ? 'disabled' : ''} aria-label="Chaos Factor up">+1</button>
-      <button class="ghost" data-ms="newadv">New adventure…</button></div>
-    <p class="small muted">At the end of each scene: +1 if it was out of the Travellers’ control, −1 if they were in control (1-9, start 5).${a.started ? ` Started ${esc(stampStr(a.started))}.` : ''} Ask the Fate Chart, check scenes and roll random events on the Oracle view; the referee’s hidden rolls and twists stay in the referee’s roll log (roll.py).</p>
-  </section>
-  <section class="card">
-    <h2>Threads <span class="hint">${open.length} open</span></h2>
-    <div class="row wrap"><button class="primary" data-ms="new">New thread…</button></div>
-  </section>
-  ${open.map(threadHTML).join('') || '<section class="card"><p class="small muted">No open threads.</p></section>'}
-  ${closed.length ? `<details class="card"><summary>${closed.length} closed thread${closed.length === 1 ? '' : 's'}</summary>${closed.map(threadHTML).join('')}</details>` : ''}
-  <section class="card">
-    <h2>Characters <span class="hint">NPCs and groups in this adventure</span></h2>
-    <ul class="ms-chars">${(a.characters || []).map(c => `<li data-char="${esc(c.id)}"><b>${esc(c.name)}</b> <span class="muted small">${c.kind === 'group' ? 'group' : 'NPC'}${MS.contactOf(c.patron) ? `, ${esc(MS.contactOf(c.patron).owner)}’s contact` : ''}</span>${c.note ? ` · ${esc(c.note)}` : ''} <button class="icon" data-ms="editchar" aria-label="Edit ${esc(c.name)}">✎</button><button class="icon" data-ms="delchar" aria-label="Remove ${esc(c.name)}">×</button></li>`).join('') || '<li class="muted small">Nobody yet.</li>'}</ul>
-    <div class="row wrap"><button class="ghost" data-ms="addchar">Add a character…</button></div>
-  </section>`;
+  const chars = a.characters || [];
+  return `<div class="b-sheet b-missions">
+    <div class="b-head" style="align-items:flex-start"><div><span class="b-lbl"><span class="b-ph">Adventure</span><span class="b-dk">Missions · adventure</span></span>
+      <h1 class="b-title b-advname ${a.name ? '' : 'none'}">${esc(a.name || 'Name the adventure')} <button class="b-pen" data-ms="open" data-k="adv" aria-label="Edit the adventure">${SB.PEN}</button></h1>
+      <div class="b-sub">${a.started ? `started ${esc(stampStr(a.started))}` : 'Mythic GM Emulator, HR-17'}</div></div>
+      <div class="b-blk b-chaos"><span class="b-lbl">Chaos</span><button data-ms="chaos" data-d="-1" ${a.chaos <= MS.CHAOS_MIN ? 'disabled' : ''} aria-label="Chaos Factor down">−</button><b id="ms-chaos">${a.chaos}</b><button data-ms="chaos" data-d="1" ${a.chaos >= MS.CHAOS_MAX ? 'disabled' : ''} aria-label="Chaos Factor up">+</button></div></div>
+    <div class="b-bh"><h3 class="b-lbl">Threads · ${open.length} open${closed.length ? ` · ${closed.length} closed` : ''}</h3><button class="primary" data-ms="new">New thread…</button></div>
+    ${open.map(threadHTML).join('') || SB.blk('', '<p class="b-sub" style="margin:0">No open threads.</p>')}
+    <section class="b-blk" style="gap:0"><div class="b-bh" style="border-bottom:1px solid var(--line);min-height:40px"><h3 class="b-lbl">Characters · NPCs and groups</h3><button class="b-pen word" data-ms="addchar">+ Add</button></div>
+      ${chars.map(c => `<button class="b-lr" style="padding:0" data-ms="open" data-k="char:${esc(c.id)}"><span><b>${esc(c.name)}</b> <span class="b-sub">${c.kind === 'group' ? 'group' : 'NPC'}${MS.contactOf(c.patron) ? ` · ${esc(MS.contactOf(c.patron).owner)}’s contact` : ''}${c.note ? ` · ${esc(c.note)}` : ''}</span></span><span class="b-sub">›</span></button>`).join('') || '<p class="b-sub" style="margin:8px 0 0">Nobody yet.</p>'}</section>
+    <div class="b-list">${SB.row('Closed threads', String(closed.length), 'data-ms="open" data-k="closed"')}${SB.row('New adventure…', '', 'data-ms="newadv"')}</div>
+  </div>${overlay(a, open, closed)}`;
 }
 
 export function change(e) {
@@ -73,6 +96,10 @@ export function change(e) {
 export async function click(e, rerender) {
   const b = e.target.closest('[data-ms]'); if (!b) return false;
   const a = b.dataset.ms; const tid = b.closest('[data-thread]')?.dataset.thread; const cid = b.closest('[data-char]')?.dataset.char;
+  if (a === 'open') { ui.drawer = b.dataset.k; rerender(); SB.focusDrawer(); return true; }
+  if (a === 'close') { ui.drawer = null; rerender(); return true; }
+  if (b.closest('.b-menu')) ui.drawer = null;
+  if (a === 'del' || a === 'delchar' || a === 'newadv') ui.drawer = null;
   if (a === 'chaos') MS.bumpChaos(+b.dataset.d, 'end of scene');
   if (a === 'newadv') { if (await confirmBox('Start a new adventure? The Chaos Factor goes back to 5 and the Characters list is emptied. Threads are kept.', 'New adventure')) MS.newAdventure(''); }
   if (a === 'new') { threadDialog(null, rerender); return true; }
