@@ -6,6 +6,7 @@ import { charDM } from './rules.js';
 import { $, esc, sgn, cr, modal, toast, logRoll, skillLevel, confirmBox, openRoll, setPath } from './ui.js';
 import { now, advance, fmtHours } from './campaign.js';
 import { stampStr } from './travel.js';
+import * as SB from './sheet-ui.js';
 
 let current = null;
 export const select = id => { current = id; };
@@ -38,26 +39,25 @@ function charge(v, amount, desc, addLedger) {
   return ` (Cr${Math.round(amount).toLocaleString()} charged to ${p.name})`;
 }
 
-// ---------- the tab ----------
+// ---------- the tab (Option B, spec 27) ----------
+// Read-only sheet; the inputs sit in drawers. The drawers use data-va="drw" / "drwclose",
+// because the Ship page has drawers of its own.
+const ui = { drawer: null };
+const own = h => h.replace(/data-drawer-close(="")?/g, 'data-va="drwclose"');
+const pn = (k, label = 'Edit') => `<button class="b-pen word" data-va="drw" data-k="${k}">${esc(label)}</button>`;
+const firstName = n => String(n || '').split(' ')[0];
+
 export function html() {
   const list = store.all('vehicles').sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   if (!current || !store.get('vehicles', current)) current = list[0]?.id || null;
   const v = veh();
-  return `<div class="toolbar">
-      <div class="chips" role="tablist" aria-label="Vehicles">${list.map(x => `<button role="tab" class="chip ${x.id === current ? 'on' : ''}" data-va="pick" data-id="${esc(x.id)}" aria-selected="${x.id === current}">${esc(x.name || 'Unnamed')}${V.wrecked(x) ? ' <span class="tag red">wrecked</span>' : ''}</button>`).join('')}</div>
-      <button class="primary" data-va="new">New vehicle</button></div>
-    ${v ? sheet(v) : `<div class="empty"><h2>No vehicles yet</h2><p>Add the ship's air/raft, a rented ground car or a captured g/carrier. Each gets a sheet with its stats, damage and critical hits, and tools for trips, vehicle combat, collisions, repair and maintenance (Core p.136-148).</p><button class="primary big" data-va="new">Add a vehicle</button></div>`}`;
+  const chips = `<div class="b-dk b-chips">${list.map(x => `<button class="b-chip ${x.id === current ? 'on' : ''}" data-va="pick" data-id="${esc(x.id)}" aria-pressed="${x.id === current}">${esc(x.name || 'Unnamed')}${V.wrecked(x) ? ' · wrecked' : ''}</button>`).join('')}<button class="b-chip dash" data-va="new">+ New vehicle</button></div>`;
+  if (!v) return `<div class="b-sheet">${SB.blk('Vehicles', `<p style="margin:0">No vehicles yet. Add the ship's air/raft, a rented ground car or a captured g/carrier. Each gets a sheet with its stats, damage and critical hits, and tools for trips, vehicle combat, collisions, repair and maintenance (Core p.136–148).</p><button class="primary" data-va="new">Add a vehicle</button>`)}</div>`;
+  return `${sheet(v, list, chips)}${overlay(v, list)}`;
 }
 
-function sheet(v) {
-  const e = V.effects(v); const fs = F(v.id);
-  const chars = store.all('chars'); const ships = store.all('ships');
-  const n = (k, label, attrs = '') => `<label>${label}<input id="v-${k.replace(/\./g, '-')}" data-vk="${k}" type="number" inputmode="decimal" value="${esc(getv(v, k))}" ${attrs}></label>`;
-  const t = (k, label) => `<label>${label}<input id="v-${k.replace(/\./g, '-')}" data-vk="${k}" value="${esc(getv(v, k))}"></label>`;
-  const hullPct = v.hull?.max ? Math.max(0, Math.min(100, v.hull.cur / v.hull.max * 100)) : 0;
-  const crg = V.cruiseRangeOf(v), left = V.rangeLeftOf(v);
-  const fuelPct = crg ? Math.max(0, Math.min(100, left / crg * 100)) : 0;
-  const eff = [];
+function inEffect(v) {
+  const e = V.effects(v); const eff = [];
   if (e.speed !== (+v.speed || 0)) eff.push(`Speed ${e.speed} (${V.bandName(e.speed)})`);
   if (e.controlDM) eff.push(`Control DM${sgn(e.controlDM)}`);
   if (e.systemsDM) eff.push(`Comms, sensors and computer DM${sgn(e.systemsDM)}`);
@@ -65,113 +65,130 @@ function sheet(v) {
   for (const f of ['front', 'rear', 'sides']) if (e.armour[f] !== V.armourBase(v, f)) eff.push(`Armour ${f} ${e.armour[f]}`);
   const cl = V.hitAt(v, 'Cargo'); if (cl?.cargoLost) eff.push(`${cl.cargoLost}% of the cargo destroyed`);
   eff.push(...e.notes);
-  const loc = v.location || {};
-  const ac = V.isAircraft(v) ? V.aircraftOK(v, (store.get('systems', loc.hex) || {}).uwp) : null;
-  return `<article class="sheet">
-    <section class="card hero">
-      <div class="hero-main"><div class="name-row"><input class="name-input" id="v-name" data-vk="name" value="${esc(v.name)}" aria-label="Vehicle name"></div>
-        <div class="upp">${esc(v.model || 'Custom')} · TL${esc(v.tl)} · ${esc(v.skill)} · ${esc(where(v))}${v.used ? ' · bought used' : ''}</div></div>
-      <div class="grid4">${t('model', 'Model')}${n('tl', 'TL')}
-        <label>Skill<select id="v-skill" data-vk="skill">${V.VEHICLE_SKILLS.map(s => `<option ${s === v.skill ? 'selected' : ''}>${s}</option>`).join('')}${V.VEHICLE_SKILLS.includes(v.skill) ? '' : `<option selected>${esc(v.skill)}</option>`}</select></label>
-        ${n('agility', 'Agility')}
-        <label>Speed<select id="v-speed" data-vk="speed" data-num="1">${bandOpts(v.speed)}</select></label>
-        <label>Cruise<select id="v-cruise" data-vk="cruise" data-num="1">${bandOpts(V.cruiseOf(v))}</select></label>
-        ${n('range', 'Range (km)')}${n('cruiseRange', 'Cruise range (km)', `placeholder="${v.range ? Math.round(v.range * 1.5) : ''}"`)}
-        ${n('crew', 'Crew')}${n('passengers', 'Passengers')}${n('cargo', 'Cargo (tons)', 'step="0.05"')}${n('shipping', 'Shipping (tons)', 'step="0.5"')}
-        ${n('cost', 'Cost (Cr)')}${n('spaces', 'Spaces (VH)', 'placeholder="optional"')}</div>
-      <div class="row wrap">${Object.entries(V.TRAITS).map(([k, l]) => `<label class="check"><input type="checkbox" data-vtrait="${k}" ${V.hasTrait(v, k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
-      <div class="grid3">
-        <label>Where<select id="v-where" data-vwhere="1"><option value="">On a world</option>${ships.map(s => `<option value="${esc(s.id)}" ${loc.shipId === s.id ? 'selected' : ''}>Aboard ${esc(s.name)}</option>`).join('')}</select></label>
-        ${loc.shipId ? `<label class="check"><input type="checkbox" data-vk="inBay" ${v.inBay ? 'checked' : ''}> In a hangar or vehicle bay (not cargo space)</label>${+v.shipping > 30 ? `<label class="check"><input type="checkbox" data-vk="halfShip" ${v.halfShip ? 'checked' : ''}> Shipped at half tonnage, min 30 (VH p.3)</label>` : ''}`
-          : `<label>Hex<input id="v-hex" data-vk="location.hex" value="${esc(loc.hex || '')}" placeholder="e.g. 1910"></label><label>Place<input id="v-place" data-vk="location.place" value="${esc(loc.place || '')}"></label>`}
-        <label>Driver<select id="v-driver" data-vk="driver"><option value="">Nobody (rolls as average, R-4)</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === v.driver ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-        <label>Costs paid by<select id="v-payer" data-vk="payer"><option value="">${loc.shipId ? 'The carrying ship' : 'Nobody set'}</option>${ships.map(s => `<option value="ship:${esc(s.id)}" ${v.payer === 'ship:' + s.id ? 'selected' : ''}>Ship: ${esc(s.name)}</option>`).join('')}${chars.map(c => `<option value="char:${esc(c.id)}" ${v.payer === 'char:' + c.id ? 'selected' : ''}>${esc(c.name)}'s credits</option>`).join('')}</select></label>
-        ${V.isAircraft(v) ? `${n('homeSA.size', 'Home Size')}${n('homeSA.atm', 'Home Atmosphere')}` : ''}</div>
-      ${ac && ac.why ? `<p class="small ${ac.ok ? '' : 'neg'}">Aircraft (Core p.137): ${esc(ac.why)}</p>` : ''}
-    </section>
-
-    <section class="card">
-      <h3>Status <span class="hint">Core p.136-141</span></h3>
-      ${V.wrecked(v) ? '<p class="warn-box"><b>Wrecked.</b> Hull 0 (Core p.140).</p>' : ''}
-      <div class="bars">
-        <div><div class="barlabel">Hull ${esc(v.hull?.cur)} / ${esc(v.hull?.max)}</div><div class="bar"><span style="width:${hullPct}%" class="${hullPct < 34 ? 'low' : ''}"></span></div></div>
-        ${crg != null ? `<div><div class="barlabel">Fuel ${esc(left)} / ${esc(crg)} km at cruise (${esc(v.range)} km at full speed)</div><div class="bar fuel"><span style="width:${fuelPct}%"></span></div></div>` : '<p class="small muted">No fuel: range not limited.</p>'}
-      </div>
-      <div class="grid4">${n('hull.cur', 'Hull now')}${n('hull.max', 'Hull max')}${crg != null ? n('rangeLeft', 'Range left (km)') : ''}
-        ${n('armour.front', 'Armour front')}${n('armour.rear', 'Armour rear')}${n('armour.sides', 'Armour sides')}
-        ${n('armourRoof', 'Roof', `placeholder="${V.armourBase({ armour: v.armour }, 'roof')}"`)}${n('armourFloor', 'Floor', `placeholder="${V.armourBase({ armour: v.armour }, 'floor')}"`)}</div>
-      <p class="small">Speed ${e.speed} ${V.bandName(e.speed)} (cruise ${e.cruise} ${V.bandName(e.cruise)}) · Agility ${sgn(+v.agility || 0)} · Size DM to hit it ${sgn(V.sizeDM(v.shipping))}</p>
-      ${eff.length ? `<p class="small"><b>In effect:</b> ${eff.map(esc).join(' · ')}</p>` : ''}
-      <div class="actions">
-        <button data-va="trip">Trip<small>Distance, band, terrain, fuel and time</small></button>
-        ${crg != null ? `<button data-va="refuel">Refuel<small>Back to ${crg} km</small></button>` : ''}
-        <button data-va="collision">Collision<small>1D per Speed Band (Core p.142)</small></button>
-        <button data-va="detect">Detect<small>Electronics (sensors), VH p.3</small></button>
-      </div>
-    </section>
-
-    <section class="card">
-      <h3>Driving and vehicle combat <span class="hint">Core p.138-139 · driver ${esc(driverOf(v)?.name || 'none')}</span></h3>
-      <div class="grid4">
-        <label>Our band now<select data-vf="band">${bandOpts(fs.band ?? e.cruise, e.speed)}</select></label>
-        <label>Target's band<select data-vf="target">${bandOpts(fs.target)}</select></label>
-        <label>Evasive (Effect)<input type="number" data-vf="evasive" min="0" value="${fs.evasive}"></label>
-        <label>Dogfight DM<select data-vf="dogfight">${[[2, 'Won (+2)'], [0, 'None'], [-2, 'Lost (−2)']].map(([x, l]) => `<option value="${x}" ${+fs.dogfight === x ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label>Enemies in the dogfight<input type="number" data-vf="enemies" min="1" value="${fs.enemies}"></label>
-        <label>Weave score<input type="number" data-vf="weave" min="1" max="${Math.max(1, fs.band ?? e.cruise)}" value="${fs.weave}"></label></div>
-      <div class="actions">
-        <button data-va="control">Control check<small>${esc(v.skill)} + Agility</small></button>
-        <button data-va="dogfight">Dogfight<small>Opposed; within 1 km and 1 band</small></button>
-        <button data-va="evasive">Evasive action<small>Effect as DM− to attacks</small></button>
-        <button data-va="weave">Weave<small>DM − weave score; failure crashes</small></button>
-        <button data-va="ram">Ram<small>Check, then a collision</small></button>
-        <button data-va="stunt">Stunt<small>Referee sets the difficulty</small></button>
-        <button data-va="mishap">Vehicle mishap<small>Companion hazards table</small></button>
-      </div>
-      <p class="small muted">Manoeuvre needs no check: avoid obvious obstacles or move between enemy fire arcs. Evasive action and dogfight DMs last until the driver's next action; clear them here when they end.</p>
-    </section>
-
-    <section class="card">
-      <h3>Weapons <span class="hint">Heavy Weapons (vehicle); ranges in km; beyond 1 km is Extreme unless Scope</span></h3>
-      ${(v.weapons || []).map((x, i) => { const st = V.weaponState(v, i); return `<div class="item-row vweapon">
-        <input data-vk="weapons.${i}.name" value="${esc(x.name)}" aria-label="Weapon">
-        <select data-vk="weapons.${i}.mount" aria-label="Mount">${Object.entries(V.MOUNTS).map(([k, l]) => `<option value="${k}" ${k === x.mount ? 'selected' : ''}>${l}</option>`).join('')}</select>
-        <input data-vk="weapons.${i}.damage" value="${esc(x.damage)}" aria-label="Damage" class="short">
-        <label class="short">km<input data-vk="weapons.${i}.range" type="number" step="0.1" value="${esc(x.range)}"></label>
-        <input data-vk="weapons.${i}.traits" value="${esc(x.traits || '')}" aria-label="Traits" placeholder="Traits">
-        ${x.magMax ? `<label class="short">Ammo<input data-vk="weapons.${i}.mag" type="number" value="${esc(x.mag)}"></label>` : '<span></span>'}
-        <select data-vk="weapons.${i}.gunner" aria-label="Gunner"><option value="">Gunner: driver</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === x.gunner ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        <div class="row tight">${st ? `<span class="tag ${st === 'dm' ? 'warn' : 'red'}">${st === 'dm' ? 'DM−2' : esc(st)}</span>` : ''}${x.magMax ? `<button class="ghost" data-va="reload" data-i="${i}" title="Cr${esc(x.magCost || 0)}">Reload</button>` : ''}<button class="primary" data-va="fire" data-i="${i}" ${['disabled', 'destroyed'].includes(st) ? 'disabled' : ''}>Fire</button><button class="icon" data-va="delw" data-i="${i}" aria-label="Remove weapon">✕</button></div>
-      </div>`; }).join('') || '<p class="muted">No weapons.</p>'}
-      <button data-va="addw">Add weapon</button>
-      <p class="small muted">${V.hasTrait(v, 'open') ? 'Open vehicle: no cover, and anyone aboard can fire in any direction.' : `Closed vehicle: visible occupants have cover equal to the facing's armour; up to ${V.hasTrait(v, 'afv') ? 'one person' : 'two people'} per arc can fire out. Weapons can't fire at targets within 5% of their range.`}</p>
-    </section>
-
-    <section class="card">
-      <h3>Damage and repair <span class="hint">Core p.140-142; VH p.3</span></h3>
-      <div class="row wrap"><button class="primary" data-va="attack">Attack this vehicle</button>${(+v.hull?.cur || 0) < (+v.hull?.max || 0) && !V.wrecked(v) ? '<button data-va="hullrep">Repair hull</button>' : ''}
-        <button class="ghost" data-va="maint">Pay maintenance (${cr(V.maintMonthly(v))} a month)</button>
-        <span class="small">Sustained-damage hits taken: ${+v.sustained || 0}</span></div>
-      <table class="stack"><thead><tr><th>Location</th><th>Sev.</th><th>Effect</th><th></th></tr></thead><tbody>
-      ${V.hits(v).map(h => { const jr = V.juryOn(h); return `<tr><td><b>${esc(h.loc)}</b><div class="small muted">${esc(h.source)}</div></td><td>${h.sev}</td>
-        <td>${esc(V.effectText(v, h))}${(h.weapons || []).length ? `<div class="small">${h.weapons.map(x => `Weapon ${x.i + 1} (${esc(x.name)}): ${x.state === 'dm' ? 'DM−2' : esc(x.state)}`).join('; ')}</div>` : ''}${h.lost?.length ? `<div class="small">Lost: ${esc(h.lost.join(', '))}</div>` : ''}${h.destroyed?.length ? `<div class="small"><b class="neg">destroyed: ${esc(h.destroyed.join(', '))}</b></div>` : ''}${jr ? `<div class="small"><span class="tag ok">jury-rigged until ${esc(stampStr(h.jury.until))}</span></div>` : ''}</td>
-        <td><div class="row tight wrap">${V.canJury(h) ? `<button data-va="jury" data-id="${esc(h.id)}">Jury-rig</button>` : ''}${V.canRepair(h) ? `<button data-va="critrep" data-id="${esc(h.id)}">Repair</button>` : ''}${(h.destroyed || []).map(x => `<button data-va="replace" data-id="${esc(h.id)}" data-item="${esc(x)}">Replaced ${esc(x)}</button>`).join('')}<button class="icon" data-va="clearhit" data-id="${esc(h.id)}" aria-label="Remove this record" title="Remove this record (referee correction)">✕</button></div></td></tr>`; }).join('') || '<tr><td colspan="4" class="muted">No critical hits.</td></tr>'}</tbody></table>
-      <p class="small muted">Every vehicle should spend a day in a well-equipped workshop each year (VH p.3).${v.lastWorkshop ? ` Last: ${esc(stampStr(v.lastWorkshop))}.` : ''} <button class="ghost" data-va="workshop">Workshop day done</button></p>
-    </section>
-
-    <section class="card">
-      <h3>Equipment <span class="hint">VH p.47-54</span></h3>
-      <div class="grid4">${n('equipment.autopilot', 'Autopilot skill', 'placeholder="none"')}${n('equipment.comms', 'Comms range (km)', 'placeholder="none"')}${n('equipment.nav', 'Navigation DM', 'placeholder="none"')}
-        <label>Sensors<select data-vsens="1"><option value="">None</option>${Object.entries(V.SENSORS).map(([k, s]) => `<option value="${k}" ${v.equipment?.sensors && +v.equipment.sensors.dm === s.dm && +v.equipment.sensors.km === s.km ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)} (DM${sgn(s.dm)}, ${s.km} km)</option>`).join('')}${v.equipment?.sensors && !Object.values(V.SENSORS).some(s => +v.equipment.sensors.dm === s.dm && +v.equipment.sensors.km === s.km) ? `<option selected>Custom (DM${sgn(+v.equipment.sensors.dm)}, ${v.equipment.sensors.km} km)</option>` : ''}</select></label>
-        ${t('equipment.computer', 'Computer')}${t('equipment.lifeSupport', 'Life support')}</div>
-      ${t('equipment.other', 'Other equipment')}
-    </section>
-    <section class="card"><h3>Quirks and notes</h3>
-      ${(v.quirks || []).length ? `<ul class="small">${v.quirks.map((q, i) => `<li>${esc(q)} <button class="icon" data-va="delq" data-i="${i}" aria-label="Remove quirk">✕</button></li>`).join('')}</ul>` : ''}
-      <textarea id="v-notes" data-vk="notes" rows="3" aria-label="Vehicle notes">${esc(v.notes)}</textarea></section>
-    <div class="row end"><button class="danger ghost" data-va="delete">Delete vehicle</button></div>
-  </article>`;
+  return eff;
 }
+const sensorsStr = v => { const s = v.equipment?.sensors; if (!s) return 'none'; const k = Object.entries(V.SENSORS).find(([, x]) => +x.dm === +s.dm && +x.km === +s.km)?.[0]; return `${k ? k[0].toUpperCase() + k.slice(1) : 'Custom'} (DM${sgn(+s.dm)}, ${s.km} km)`; };
+const equipStr = v => { const q = v.equipment || {}; return [q.autopilot != null && q.autopilot !== '' && `autopilot ${q.autopilot}`, q.comms && `comms ${q.comms} km`, q.nav != null && q.nav !== '' && `navigation DM${sgn(+q.nav)}`, q.computer && `computer ${q.computer}`, q.lifeSupport && `life support ${q.lifeSupport}`, q.other].filter(Boolean).join(' · ') || 'none'; };
+function weaponRows(v) {
+  return (v.weapons || []).map((x, i) => { const st = V.weaponState(v, i); const g = x.gunner ? store.get('chars', x.gunner)?.name : 'driver';
+    return `<div class="b-lr b-vwrow"><span><b>${esc(x.name)}</b> <span class="b-sub">${esc(V.MOUNTS[x.mount] || x.mount)} · ${esc(x.damage)} · ${esc(x.range)} km${x.traits ? ' · ' + esc(x.traits) : ''}${x.magMax ? ` · ammo ${esc(x.mag ?? 0)}/${esc(x.magMax)}` : ''} · ${esc(g || 'driver')}</span>${st ? ` <span class="tag ${st === 'dm' ? 'warn' : 'red'}">${st === 'dm' ? 'DM−2' : esc(st)}</span>` : ''}</span>
+      <span class="b-acts">${x.magMax ? `<button data-va="reload" data-i="${i}" title="Cr${esc(x.magCost || 0)}">Reload</button>` : ''}<button class="primary" data-va="fire" data-i="${i}" ${['disabled', 'destroyed'].includes(st) ? 'disabled' : ''}>Fire</button></span></div>`; }).join('') || '<p class="b-sub" style="margin:0">None mounted.</p>';
+}
+function hitsTable(v) {
+  return `<table class="b-tb"><thead><tr><th scope="col">Location</th><th scope="col" class="n">Sev.</th><th scope="col">Effect</th><th scope="col" class="n"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+    ${V.hits(v).map(h => { const jr = V.juryOn(h); return `<tr><td><b>${esc(h.loc)}</b><div class="b-sub" style="font-size:12px">${esc(h.source)}</div></td><td class="n">${h.sev}</td>
+      <td style="white-space:normal">${esc(V.effectText(v, h))}${(h.weapons || []).length ? `<div class="b-sub" style="font-size:12px">${h.weapons.map(x => `Weapon ${x.i + 1} (${esc(x.name)}): ${x.state === 'dm' ? 'DM−2' : esc(x.state)}`).join('; ')}</div>` : ''}${h.lost?.length ? `<div class="b-sub" style="font-size:12px">Lost: ${esc(h.lost.join(', '))}</div>` : ''}${h.destroyed?.length ? `<div style="font-size:12px"><b class="neg">destroyed: ${esc(h.destroyed.join(', '))}</b></div>` : ''}${jr ? `<div style="font-size:12px"><span class="tag ok">jury-rigged until ${esc(stampStr(h.jury.until))}</span></div>` : ''}</td>
+      <td class="n"><span class="b-acts">${V.canJury(h) ? `<button data-va="jury" data-id="${esc(h.id)}">Jury-rig</button>` : ''}${V.canRepair(h) ? `<button data-va="critrep" data-id="${esc(h.id)}">Repair</button>` : ''}${(h.destroyed || []).map(x => `<button data-va="replace" data-id="${esc(h.id)}" data-item="${esc(x)}">Replaced ${esc(x)}</button>`).join('')}<button class="b-pen" data-va="clearhit" data-id="${esc(h.id)}" aria-label="Remove this record" title="Remove this record (referee correction)">✕</button></span></td></tr>`; }).join('') || '<tr><td>None</td><td class="n">—</td><td>—</td><td></td></tr>'}</tbody></table>`;
+}
+
+function sheet(v, list, chips) {
+  const e = V.effects(v); const fs = F(v.id); const drv = driverOf(v);
+  const hullPct = v.hull?.max ? Math.max(0, Math.min(100, v.hull.cur / v.hull.max * 100)) : 0;
+  const crg = V.cruiseRangeOf(v), left = V.rangeLeftOf(v);
+  const eff = inEffect(v); const pay = payerOf(v);
+  const loc = v.location || {}; const shipLoc = loc.shipId && store.get('ships', loc.shipId);
+  const ac = V.isAircraft(v) ? V.aircraftOK(v, (store.get('systems', loc.hex) || {}).uwp) : null;
+  const sub = [esc(v.model || 'Custom'), `TL${esc(v.tl)}`, esc(v.skill), `Agility ${sgn(+v.agility || 0)}`, `${esc(v.crew || 0)} crew, ${esc(v.passengers || 0)} passengers`, v.cargo ? `cargo ${esc(v.cargo)} t` : '', esc(where(v)), v.used ? 'bought used' : ''].filter(Boolean).join(' · ');
+  const T = (k, label, value, extra = '') => SB.tile(label, value, { attrs: `data-va="drw" data-k="${k}"`, extra });
+  const hullBar = SB.bar(hullPct, hullPct < 34 ? '#d71920' : '#137a3a');
+  const tiles = (dk) => `<div class="b-vtiles">${T('status', 'Hull', `${esc(v.hull?.cur)} / ${esc(v.hull?.max)}`, hullBar)}
+    ${T('vehicle', 'Speed', esc(V.bandName(e.speed)), dk ? `<span class="b-sub">cruise ${esc(V.bandName(e.cruise))}</span>` : '')}
+    ${T('status', 'Range', crg != null ? `${(+left || 0).toLocaleString()} km` : 'unlimited', dk && crg != null ? `<span class="b-sub">cruise ${(+crg).toLocaleString()} km · full speed ${(+v.range || 0).toLocaleString()} km</span>` : '')}
+    ${T('where', 'Driver', esc(drv ? (dk ? drv.name : firstName(drv.name)) : 'nobody'), dk ? `<span class="b-sub">${esc(v.skill)}${drv ? '' : ' · rolls as average (R-4)'}</span>` : '')}
+    ${dk ? T('where', 'Where', shipLoc ? 'Aboard' : loc.hex ? esc(loc.hex) : 'not set', `<span class="b-sub">${esc(where(v))}</span>`) : ''}</div>`;
+  const warn = `${V.wrecked(v) ? '<p class="warn-box" style="margin:0"><b>Wrecked.</b> Hull 0 (Core p.140).</p>' : ''}${eff.length ? `<p class="b-sub" style="margin:0"><b style="color:var(--ink)">In effect:</b> ${eff.map(esc).join(' · ')}</p>` : ''}${ac && ac.why ? `<p class="b-sub ${ac.ok ? '' : 'neg'}" style="margin:0">Aircraft (Core p.137): ${esc(ac.why)}</p>` : ''}`;
+  const B = (a, l, red) => `<button class="${red ? 'primary' : ''}" data-va="${a}">${l}</button>`;
+  const statusBtns = `${B('trip', 'Trip')}${crg != null ? B('refuel', 'Refuel') : ''}${B('collision', 'Collision')}${B('detect', 'Detect')}`;
+  const driveBtns = `${B('control', 'Control check', true)}${B('dogfight', 'Dogfight')}${B('evasive', 'Evasive action')}${B('weave', 'Weave')}${B('ram', 'Ram')}${B('stunt', 'Stunt')}${B('mishap', 'Mishap')}`;
+  const fightKV = `<dl class="b-kv"><dt>Our band</dt><dd>${esc(V.bandName(fs.band ?? e.cruise))}</dd><dt>Target band</dt><dd>${fs.target ? esc(V.bandName(fs.target)) : '—'}</dd>${fs.evasive ? `<dt>Evasive</dt><dd>Effect ${fs.evasive}</dd>` : ''}${+fs.dogfight ? `<dt>Dogfight</dt><dd>DM${sgn(+fs.dogfight)}</dd>` : ''}</dl>`;
+  const maintKV = `<dl class="b-kv"><dt>Monthly</dt><dd>${cr(V.maintMonthly(v))}</dd><dt>Paid by</dt><dd>${esc(pay ? (pay.kind === 'ship' ? `the ship (${pay.name})` : `${pay.name}'s credits`) : 'nobody set')}</dd>${v.lastWorkshop ? `<dt>Workshop</dt><dd>${esc(stampStr(v.lastWorkshop))}</dd>` : ''}</dl>`;
+  const repairBtns = (atk = true) => `<div class="b-grid" style="--n:2">${atk ? B('attack', 'Attack this vehicle') : ''}${(+v.hull?.cur || 0) < (+v.hull?.max || 0) && !V.wrecked(v) ? B('hullrep', 'Repair hull') : ''}${B('workshop', 'Workshop day done')}</div>`;
+  const quirks = (v.quirks || []).length || v.notes ? `${(v.quirks || []).map(q => `<div>${esc(q)}</div>`).join('')}${v.notes ? `<div class="b-sub" style="white-space:pre-wrap">${esc(v.notes)}</div>` : ''}` : '<p class="b-sub" style="margin:0">None.</p>';
+
+  const phone = `<div class="b-ph b-sheet">
+    <div class="b-sw"><button class="b-who" data-va="drw" data-k="list" aria-haspopup="dialog"><span>${esc(v.name || 'Unnamed')}</span><i aria-hidden="true">▾</i></button><button class="b-sq" data-va="new" aria-label="New vehicle">+ New</button></div>
+    <div class="b-sub">${sub} · <button class="b-pen word" data-va="drw" data-k="vehicle">Edit</button></div>
+    ${tiles(false)}${warn}
+    ${SB.blk('Driving and vehicle combat · tap to roll', `<div class="b-grid" style="--n:3">${statusBtns}${driveBtns}${B('attack', 'Attack it')}</div>`, { right: pn('fight', 'Bands') })}
+    ${SB.blk('Weapons', weaponRows(v), { right: pn('weapons') })}
+    ${SB.blk('Damage and repair', `${V.hits(v).length ? hitsTable(v) : `<p style="margin:0">No damage.${+v.sustained ? ` Sustained-damage hits: ${+v.sustained}.` : ''}</p>`}${repairBtns(false)}`, { right: pn('status') })}
+    <div class="b-list">${SB.row('Where it is', esc(where(v)), 'data-va="drw" data-k="where"')}${SB.row('Maintenance', `${cr(V.maintMonthly(v))} a month${pay ? `, paid by ${pay.kind === 'ship' ? 'the ship' : esc(pay.name)}` : ''}`, 'data-va="drw" data-k="maint"')}${SB.row('Equipment, sensors, quirks, notes', '', 'data-va="drw" data-k="equip"')}</div>
+  </div>`;
+  const desk = `<div class="b-dk b-sheet">${chips}
+    <div class="b-vhead"><div><h1 class="b-title">${esc(v.name || 'Unnamed')}</h1><div class="b-sub" style="font-size:14px">${sub}</div></div>${pn('vehicle', 'Edit vehicle')}</div>
+    ${tiles(true)}${warn}
+    <div class="b-vcols">
+      <div class="b-sheet">${SB.blk('Status · tap to roll', `<div class="b-grid" style="--n:4">${statusBtns}</div>`)}
+        ${SB.blk('Driving and vehicle combat', `${fightKV}<div class="b-grid" style="--n:3">${driveBtns}</div><p class="b-sub" style="font-size:12px;margin:0">Driver ${esc(drv?.name || 'none')} · size DM to hit it ${sgn(V.sizeDM(v.shipping))}. Evasive action and dogfight DMs last until the driver's next action; clear them in Bands.</p>`, { right: pn('fight', 'Bands') })}</div>
+      <div class="b-sheet">${SB.blk('Weapons', weaponRows(v), { right: pn('weapons') })}
+        ${SB.blk('Damage and repair', `${hitsTable(v)}${+v.sustained ? `<p class="b-sub" style="margin:0">Sustained-damage hits taken: ${+v.sustained}</p>` : ''}${repairBtns()}`, { right: pn('status') })}</div>
+      <div class="b-sheet">${SB.blk('Maintenance', `${maintKV}<button data-va="maint">Pay maintenance</button>`, { right: pn('maint') })}
+        ${SB.blk('Equipment and sensors', `<div style="font-size:14px">Sensors: ${esc(sensorsStr(v))} · Equipment: ${esc(equipStr(v))}</div>`, { right: pn('equip') })}
+        ${SB.blk('Quirks and notes', quirks, { right: pn('equip') })}</div>
+    </div></div>`;
+  return phone + desk;
+}
+
+function overlay(v, list) {
+  const d = ui.drawer; if (!d) return '';
+  const chars = store.all('chars'); const ships = store.all('ships'); const fs = F(v.id); const e = V.effects(v);
+  const n = (k, label, attrs = '') => `<label>${label}<input id="v-${k.replace(/\./g, '-')}" data-vk="${k}" type="number" inputmode="decimal" value="${esc(getv(v, k))}" ${attrs}></label>`;
+  const t = (k, label) => `<label>${label}<input id="v-${k.replace(/\./g, '-')}" data-vk="${k}" value="${esc(getv(v, k))}"></label>`;
+  const loc = v.location || {}; const crg = V.cruiseRangeOf(v);
+  const D = (title, body, wide) => own(SB.drawer(title, body, { wide }));
+  if (d === 'list') return D('Vehicles', `<div class="b-rows">${list.map(x => `<button class="b-lr${x.id === current ? ' on' : ''}" data-va="pick" data-id="${esc(x.id)}"><span><b>${esc(x.name || 'Unnamed')}</b> <span class="b-sub">${esc(x.model || 'Custom')} · ${esc(where(x))}${V.wrecked(x) ? ' · wrecked' : ''}</span></span><span class="b-sub">${x.id === current ? '✓' : '›'}</span></button>`).join('')}</div><button class="primary" data-va="new" style="margin-top:10px">New vehicle</button>`);
+  if (d === 'vehicle') return D(`Edit ${v.name || 'vehicle'}`, `<div class="b-grid" style="--n:2">${t('name', 'Name')}${t('model', 'Model')}${n('tl', 'TL')}
+      <label>Skill<select id="v-skill" data-vk="skill">${V.VEHICLE_SKILLS.map(s => `<option ${s === v.skill ? 'selected' : ''}>${s}</option>`).join('')}${V.VEHICLE_SKILLS.includes(v.skill) ? '' : `<option selected>${esc(v.skill)}</option>`}</select></label>
+      ${n('agility', 'Agility')}
+      <label>Speed<select id="v-speed" data-vk="speed" data-num="1">${bandOpts(v.speed)}</select></label>
+      <label>Cruise<select id="v-cruise" data-vk="cruise" data-num="1">${bandOpts(V.cruiseOf(v))}</select></label>
+      ${n('range', 'Range (km)')}${n('cruiseRange', 'Cruise range (km)', `placeholder="${v.range ? Math.round(v.range * 1.5) : ''}"`)}
+      ${n('crew', 'Crew')}${n('passengers', 'Passengers')}${n('cargo', 'Cargo (tons)', 'step="0.05"')}${n('shipping', 'Shipping (tons)', 'step="0.5"')}
+      ${n('cost', 'Cost (Cr)')}${n('spaces', 'Spaces (VH)', 'placeholder="optional"')}
+      ${V.isAircraft(v) ? `${n('homeSA.size', 'Home Size')}${n('homeSA.atm', 'Home Atmosphere')}` : ''}</div>
+    <div class="b-chks">${Object.entries(V.TRAITS).map(([k, l]) => `<label class="check"><input type="checkbox" data-vtrait="${k}" ${V.hasTrait(v, k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+    <div class="row end" style="margin-top:10px"><button class="danger ghost" data-va="delete">Delete this vehicle…</button></div>`, true);
+  if (d === 'status') return D('Hull, armour and fuel', `<div class="b-grid" style="--n:2">${n('hull.cur', 'Hull now')}${n('hull.max', 'Hull max')}${crg != null ? n('rangeLeft', 'Range left (km)') : ''}
+      ${n('armour.front', 'Armour front')}${n('armour.rear', 'Armour rear')}${n('armour.sides', 'Armour sides')}
+      ${n('armourRoof', 'Roof', `placeholder="${V.armourBase({ armour: v.armour }, 'roof')}"`)}${n('armourFloor', 'Floor', `placeholder="${V.armourBase({ armour: v.armour }, 'floor')}"`)}</div>
+    <p class="small muted">Speed ${e.speed} ${V.bandName(e.speed)} (cruise ${e.cruise} ${V.bandName(e.cruise)}) · Agility ${sgn(+v.agility || 0)} · Size DM to hit it ${sgn(V.sizeDM(v.shipping))} · sustained-damage hits ${+v.sustained || 0}. ${crg != null ? `Fuel: ${esc(V.rangeLeftOf(v))} of ${esc(crg)} km at cruise (${esc(v.range)} km at full speed).` : 'No fuel: range not limited.'} Core p.136–142.</p>`);
+  if (d === 'where') return D('Where, driver and payer', `<div class="b-grid" style="--n:1">
+      <label>Where<select id="v-where" data-vwhere="1"><option value="">On a world</option>${ships.map(s => `<option value="${esc(s.id)}" ${loc.shipId === s.id ? 'selected' : ''}>Aboard ${esc(s.name)}</option>`).join('')}</select></label>
+      ${loc.shipId ? `<label class="check"><input type="checkbox" data-vk="inBay" ${v.inBay ? 'checked' : ''}> In a hangar or vehicle bay (not cargo space)</label>${+v.shipping > 30 ? `<label class="check"><input type="checkbox" data-vk="halfShip" ${v.halfShip ? 'checked' : ''}> Shipped at half tonnage, min 30 (VH p.3)</label>` : ''}`
+        : `<label>Hex<input id="v-hex" data-vk="location.hex" value="${esc(loc.hex || '')}" placeholder="e.g. 1910"></label><label>Place<input id="v-place" data-vk="location.place" value="${esc(loc.place || '')}"></label>`}
+      <label>Driver<select id="v-driver" data-vk="driver"><option value="">Nobody (rolls as average, R-4)</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === v.driver ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      ${payerSel(v, ships, chars)}</div>`);
+  if (d === 'maint') return D('Maintenance', `${payerSel(v, ships, chars)}<p>${cr(V.maintMonthly(v))} a month (VH p.3).</p><button class="primary" data-va="maint">Pay maintenance</button>
+    <p class="small muted">Every vehicle should spend a day in a well-equipped workshop each year (VH p.3).${v.lastWorkshop ? ` Last: ${esc(stampStr(v.lastWorkshop))}.` : ''}</p><button data-va="workshop">Workshop day done</button>`);
+  if (d === 'fight') return D('Bands and combat DMs', `<div class="b-grid" style="--n:2">
+      <label>Our band now<select data-vf="band">${bandOpts(fs.band ?? e.cruise, e.speed)}</select></label>
+      <label>Target's band<select data-vf="target">${bandOpts(fs.target)}</select></label>
+      <label>Evasive (Effect)<input type="number" data-vf="evasive" min="0" value="${fs.evasive}"></label>
+      <label>Dogfight DM<select data-vf="dogfight">${[[2, 'Won (+2)'], [0, 'None'], [-2, 'Lost (−2)']].map(([x, l]) => `<option value="${x}" ${+fs.dogfight === x ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Enemies in the dogfight<input type="number" data-vf="enemies" min="1" value="${fs.enemies}"></label>
+      <label>Weave score<input type="number" data-vf="weave" min="1" max="${Math.max(1, fs.band ?? e.cruise)}" value="${fs.weave}"></label></div>
+    <p class="small muted">Core p.138–139. Manoeuvre needs no check: avoid obvious obstacles or move between enemy fire arcs. Evasive action and dogfight DMs last until the driver's next action; clear them here when they end.</p>`);
+  if (d === 'weapons') return D('Weapons', `${(v.weapons || []).map((x, i) => `<div class="b-blk" style="margin-bottom:8px"><div class="b-grid" style="--n:2">
+      <label>Weapon<input data-vk="weapons.${i}.name" value="${esc(x.name)}"></label>
+      <label>Mount<select data-vk="weapons.${i}.mount">${Object.entries(V.MOUNTS).map(([k, l]) => `<option value="${k}" ${k === x.mount ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Damage<input data-vk="weapons.${i}.damage" value="${esc(x.damage)}"></label>
+      <label>Range (km)<input data-vk="weapons.${i}.range" type="number" step="0.1" value="${esc(x.range)}"></label>
+      <label>Traits<input data-vk="weapons.${i}.traits" value="${esc(x.traits || '')}"></label>
+      ${x.magMax ? `<label>Ammo<input data-vk="weapons.${i}.mag" type="number" value="${esc(x.mag)}"></label>` : '<span></span>'}
+      <label>Gunner<select data-vk="weapons.${i}.gunner"><option value="">The driver</option>${chars.map(c => `<option value="${esc(c.id)}" ${c.id === x.gunner ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
+      <div class="row end"><button class="danger ghost" data-va="delw" data-i="${i}">Remove this weapon</button></div></div>`).join('') || '<p class="b-sub">No weapons.</p>'}
+    <button data-va="addw">Add weapon</button>
+    <p class="small muted">Heavy Weapons (vehicle); ranges in km; beyond 1 km is Extreme unless Scope. ${V.hasTrait(v, 'open') ? 'Open vehicle: no cover, and anyone aboard can fire in any direction.' : `Closed vehicle: visible occupants have cover equal to the facing's armour; up to ${V.hasTrait(v, 'afv') ? 'one person' : 'two people'} per arc can fire out. Weapons can't fire at targets within 5% of their range.`}</p>`, true);
+  if (d === 'equip') return D('Equipment, sensors, quirks, notes', `<div class="b-grid" style="--n:2">${n('equipment.autopilot', 'Autopilot skill', 'placeholder="none"')}${n('equipment.comms', 'Comms range (km)', 'placeholder="none"')}${n('equipment.nav', 'Navigation DM', 'placeholder="none"')}
+      <label>Sensors<select data-vsens="1"><option value="">None</option>${Object.entries(V.SENSORS).map(([k, s]) => `<option value="${k}" ${v.equipment?.sensors && +v.equipment.sensors.dm === s.dm && +v.equipment.sensors.km === s.km ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)} (DM${sgn(s.dm)}, ${s.km} km)</option>`).join('')}${v.equipment?.sensors && !Object.values(V.SENSORS).some(s => +v.equipment.sensors.dm === s.dm && +v.equipment.sensors.km === s.km) ? `<option selected>Custom (DM${sgn(+v.equipment.sensors.dm)}, ${v.equipment.sensors.km} km)</option>` : ''}</select></label>
+      ${t('equipment.computer', 'Computer')}${t('equipment.lifeSupport', 'Life support')}</div>
+    ${t('equipment.other', 'Other equipment')}
+    <h3 class="b-lbl" style="margin-top:12px">Quirks</h3>${(v.quirks || []).map((q, i) => `<div class="b-lr" style="padding:0;min-height:36px"><span>${esc(q)}</span><button class="b-pen" data-va="delq" data-i="${i}" aria-label="Remove quirk">✕</button></div>`).join('') || '<p class="b-sub" style="margin:0">None.</p>'}
+    <label>Notes<textarea id="v-notes" data-vk="notes" rows="4">${esc(v.notes)}</textarea></label>
+    <p class="small muted">VH p.47–54.</p>`, true);
+  ui.drawer = null; return '';
+}
+const payerSel = (v, ships, chars) => `<label>Costs paid by<select id="v-payer" data-vk="payer"><option value="">${v.location?.shipId ? 'The carrying ship' : 'Nobody set'}</option>${ships.map(s => `<option value="ship:${esc(s.id)}" ${v.payer === 'ship:' + s.id ? 'selected' : ''}>Ship: ${esc(s.name)}</option>`).join('')}${chars.map(c => `<option value="char:${esc(c.id)}" ${v.payer === 'char:' + c.id ? 'selected' : ''}>${esc(c.name)}'s credits</option>`).join('')}</select></label>`;
 
 // ---------- events (called from ship.js) ----------
 const numKeys = /^(tl|agility|speed|cruise|range|cruiseRange|rangeLeft|crew|passengers|cargo|shipping|cost|spaces|armourRoof|armourFloor|hull\.(cur|max)|armour\.\w+|homeSA\.\w+|equipment\.(autopilot|comms|nav)|weapons\.\d+\.(range|mag))$/;
@@ -197,6 +214,9 @@ export function change(target) {
 
 export async function click(b, { rerender, addLedger }) {
   const a = b.dataset.va; if (!a) return false;
+  if (a === 'drw') { ui.drawer = b.dataset.k; rerender(); SB.focusDrawer(); return true; }
+  if (a === 'drwclose') { ui.drawer = null; rerender(); return true; }
+  if (['pick', 'new', 'delete'].includes(a) || (a === 'mishap' && ui.drawer)) ui.drawer = null;
   if (a === 'pick') { current = b.dataset.id; rerender(); return true; }
   if (a === 'new') { newDialog(rerender, addLedger); return true; }
   const v = veh(); if (!v) return true;

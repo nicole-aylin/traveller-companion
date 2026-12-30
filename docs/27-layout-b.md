@@ -165,9 +165,33 @@ The Shopping tab of Trade (`shop-ui.js`), from the B-Pages1-Phone board.
 - **The combat list:** Start a combat with the current ship, and each combat with Open, Export log and delete.
 - The step is drawn twice (phone and desktop copies), so a button reads its target or action picker from its own copy.
 
+## Vehicles
+
+`vehicles-ui.js`, from the B-Vehicles boards. It sits on the Ship page, so its drawers use `data-va="drw"` and `data-va="drwclose"`.
+
+- **Head:** phones show the switcher (the vehicle ▾ opens the list drawer with New vehicle; + New); desktop shows a chip per vehicle and + New vehicle. Under it the name, a line with model, TL, skill, Agility, crew, passengers, cargo and where it is, and Edit vehicle.
+- **Tiles:** Hull (with a bar), Speed (cruise), Range (what is left, cruise and full-speed range), Driver and, on desktop, Where. Each opens the drawer that changes it. Wrecked, the effects of its damage, and the aircraft check show under the tiles.
+- **Rolls:** Trip, Refuel, Collision and Detect; Control check, Dogfight, Evasive action, Weave, Ram, Stunt and Mishap. Phones put them in one grid with Attack it. Desktop shows our band and the target's band; Bands opens the drawer with the bands, evasive Effect, dogfight DM, enemies and weave score.
+- **Weapons:** one row each (mount, damage, range, traits, ammo, gunner, state) with Reload and Fire; Edit opens the weapons drawer (every field, Remove, Add weapon).
+- **Damage and repair:** the critical hits table with Jury-rig, Repair, Replaced and the ✕ correction, then Attack this vehicle, Repair hull and Workshop day done. Edit opens the hull, armour and fuel drawer.
+- **Maintenance, equipment, quirks and notes:** blocks on desktop, rows on phones. Drawers: Where, driver and payer; Maintenance (payer, Pay maintenance, Workshop day done); Equipment, sensors, quirks, notes.
+- **Edit vehicle drawer** (wide): name, model, TL, skill, Agility, speed, cruise, ranges, crew, passengers, cargo, shipping, cost, spaces, home Size and Atmosphere for aircraft, the traits, and Delete this vehicle….
+- **Desktop:** three columns: status and driving; weapons and damage; maintenance, equipment and quirks.
+
+## Crew & morale
+
+`crewpay-ui.js`, from the B-Morale boards. Its drawers use `data-cp="drw"` and `data-cp="drwclose"`.
+
+- **Morale:** the MOR value, its DM, the last division of the spoils and its state, Check for (the reason), and MOR check (2D + DM, 8+), with the last result under it. Mutiny, discontent and months without a division show here. Set (or Set or reroll on phones) opens a drawer: set the value, roll or reroll 1D+6, the history and when to check. Before morale is set: Roll starting morale.
+- **What changed it this month:** a chip per gain and loss.
+- **Hired crew:** phones show a row per crewman (position, quality, pay, shares) and Hire…; desktop shows a table with Leaves… and Edit, Division of the spoils… and Hire a crewman…. The crewman's drawer holds pay, shares, the key and other skill checks, Stays after all and Leaves the crew….
+- **Pay:** monthly pay against the ship's crew salaries, and Use as crew salaries.
+- **Pay rates:** a block on desktop with the table picker; a drawer on phones.
+- **Desktop:** three columns: morale and its changes; hired crew; pay rates.
+
 ## Still to rebuild
 
-These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: Vehicles, Crew & morale, the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
+These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
 
 ## Testing
 

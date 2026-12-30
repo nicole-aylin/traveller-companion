@@ -1002,3 +1002,36 @@ td .b-side { height: 22px; margin-right: 8px; }
 .b-cbsec .row, .b-drawer .row { gap: 6px 12px; }
 .b-cbsec label.check { min-height: 34px; }
 .b-blk.b-cbrange { flex-direction: row; gap: 8px; } .b-cbrange > span:first-child { flex: 1; }
+
+/* Vehicles (Option B) */
+.b-vtiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.b-vtiles .b-tile b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b-vtiles .b-tile .b-sub { font-size: 12px; }
+.b-vhead { display: flex; align-items: flex-end; gap: 16px; }
+.b-vhead .b-title { font-size: 28px; margin: 0; }
+.b-vhead .b-pen { margin-left: auto; }
+.b-vwrow { padding: 0; min-height: 44px; gap: 8px; }
+.b-vwrow .b-acts { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.b-blk .b-tb .b-acts { display: inline-flex; gap: 4px; justify-content: flex-end; flex-wrap: wrap; }
+.b-blk .b-tb .b-acts button { min-height: 30px; }
+@media (min-width: 861px) {
+  .b-vtiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+  .b-vtiles .b-tile { padding: 8px 10px; }
+  .b-vtiles .b-tile b { font-size: 22px; }
+  .b-vcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+}
+
+/* Crew & morale (Option B) */
+.b-mor { display: flex; align-items: center; gap: 14px; }
+.b-morv { font: 700 60px var(--head, 'Barlow Condensed'); line-height: 1; }
+.b-morph { flex-direction: row; align-items: center; gap: 12px; }
+.b-morbox { text-align: center; min-width: 64px; display: flex; flex-direction: column; }
+.b-morph .b-morv { font-size: 40px; }
+.b-cpwhy { display: flex; flex-direction: row; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font: 400 13px var(--body, inherit); color: #5b5b5b; }
+.b-cpwhy select { flex: 1; min-height: 34px; }
+.b-tb .b-acts { display: inline-flex; gap: 4px; justify-content: flex-end; }
+.b-tb .b-acts button { min-height: 30px; }
+@media (min-width: 861px) {
+  .b-cpcols { display: grid; grid-template-columns: 340px minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
+}
+.b-tb .b-acts { white-space: nowrap; }
