@@ -33,11 +33,14 @@ export function toast(msg) {
 }
 
 // ---------- Modal sheet ----------
-export function modal(title, bodyHTML, { wide = false, onClose } = {}) {
+export function modal(title, bodyHTML, { wide = false, onClose, cls = '', kicker = '' } = {}) {
   const wrap = document.createElement('div');
-  wrap.className = 'modal-wrap';
+  wrap.className = 'modal-wrap' + (cls ? ' ' + cls : '');
+  // cls: an Option B panel (spec 27): a kicker over the title and a worded Close button
+  const head = cls ? `<header><div>${kicker ? `<span class="b-lbl">${esc(kicker)}</span>` : ''}<h2>${esc(title)}</h2></div><button class="close b-close">Close</button></header>`
+    : `<header><h2>${esc(title)}</h2><button class="icon close" aria-label="Close">✕</button></header>`;
   wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <header><h2>${esc(title)}</h2><button class="icon close" aria-label="Close">✕</button></header>
+    ${head}
     <div class="modal-body">${bodyHTML}</div></div>`;
   const close = () => { wrap.remove(); document.removeEventListener('keydown', key); onClose && onClose(); };
   const key = e => { if (e.key === 'Escape') close(); };
@@ -121,24 +124,26 @@ export function openRoll(opts = {}) {
   const diff = opts.difficulty ?? 8;
   const lckLeft = co.lck && ch?.chars?.LCK != null ? Math.max(0, (+ch.chars.LCK || 0) - (+rec?.lckSpent || 0)) : null;
   const m = modal(opts.title || 'Task check', `
-    <form class="roll-form" id="rf">
-      <div class="grid2">
-        <label>Skill<select id="rf-skill">${skillOpts.map(s => `<option ${s === (opts.skill || '') ? 'selected' : ''} value="${esc(s)}">${esc(s || 'None (characteristic only)')}</option>`).join('')}</select></label>
-        <label>Speciality<select id="rf-spec"></select></label>
-        <label>Characteristic<select id="rf-char">${charOpts.map(c => `<option ${c === ck ? 'selected' : ''} value="${c}">${c ? c + ' · ' + CHAR_NAMES[c] : 'None'}</option>`).join('')}</select></label>
-        <label>Difficulty<select id="rf-diff">${DIFFICULTIES.map(([n, t]) => `<option value="${t}" ${t === diff ? 'selected' : ''}>${n} (${t}+)</option>`).join('')}</select></label>
-        <label>Other DM<input id="rf-dm" type="number" inputmode="numeric" value="${(opts.extra || []).reduce((s, [, v]) => s + v, 0)}"></label>
-        <fieldset class="seg"><legend>Boon / Bane</legend>
-          <label><input type="radio" name="bb" value="-1" ${opts.boonBane < 0 ? 'checked' : ''}> Bane</label><label><input type="radio" name="bb" value="0" ${!opts.boonBane ? 'checked' : ''}> None</label><label><input type="radio" name="bb" value="1" ${opts.boonBane > 0 ? 'checked' : ''}> Boon</label></fieldset>
-      </div>
-      ${(opts.extra || []).length ? `<p class="small muted">Other DM includes: ${opts.extra.map(([l, v]) => `${esc(l)} ${sgn(v)}`).join(', ')}</p>` : ''}
+    <form class="roll-form b-rf" id="rf">
+      <div class="b-rfrow" style="--n:2">
+        <label class="b-rft"><span class="b-lbl">Skill</span><select id="rf-skill">${skillOpts.map(s => `<option ${s === (opts.skill || '') ? 'selected' : ''} value="${esc(s)}">${esc(s || 'None (characteristic only)')}</option>`).join('')}</select></label>
+        <label class="b-rft"><span class="b-lbl">Speciality</span><select id="rf-spec"></select></label></div>
+      <div class="b-rfrow" style="--n:3">
+        <label class="b-rft"><span class="b-lbl">Characteristic</span><select id="rf-char">${charOpts.map(c => `<option ${c === ck ? 'selected' : ''} value="${c}" title="${c ? esc(CHAR_NAMES[c]) : ''}">${c || 'None'}</option>`).join('')}</select></label>
+        <label class="b-rft"><span class="b-lbl">Difficulty</span><select id="rf-diff">${DIFFICULTIES.map(([n, t]) => `<option value="${t}" ${t === diff ? 'selected' : ''}>${n} ${t}+</option>`).join('')}</select></label>
+        <label class="b-rft"><span class="b-lbl">Other DM</span><input id="rf-dm" type="number" inputmode="numeric" value="${(opts.extra || []).reduce((s, [, v]) => s + v, 0)}"></label></div>
+      <fieldset class="b-rfseg"><legend class="sr-only">Boon or Bane</legend>
+        <label><input type="radio" name="bb" value="1" ${opts.boonBane > 0 ? 'checked' : ''}> Boon</label><label><input type="radio" name="bb" value="0" ${!opts.boonBane ? 'checked' : ''}> None</label><label><input type="radio" name="bb" value="-1" ${opts.boonBane < 0 ? 'checked' : ''}> Bane</label></fieldset>
+      ${(opts.extra || []).length ? `<p class="b-sub" style="margin:0;font-size:12px">Other DM includes: ${opts.extra.map(([l, v]) => `${esc(l)} ${sgn(v)}`).join(', ')}</p>` : ''}
       <div id="rf-conds"></div>
-      ${co.effSoc && ch?.effSoc != null && ch.effSoc !== '' ? `<fieldset class="seg" id="rf-socsw"><legend>SOC to use</legend><label><input type="radio" name="soc" value="soc" checked> SOC (etiquette, knowledge)</label><label><input type="radio" name="soc" value="eff"> Effective SOC ${esc(ch.effSoc)} (reactions, persuasion)</label></fieldset>` : ''}
-      ${lckLeft != null ? `<div class="row wrap"><label class="inline">Spend Luck <input id="rf-luck" type="number" class="short" min="0" max="${lckLeft}" value="0"></label><label class="check"><input type="checkbox" id="rf-luckag" ${opts.against ? 'checked' : ''}> Against the character (−1 each)</label><span class="small muted">${lckLeft} of ${esc(ch.chars.LCK)} left this adventure</span></div>` : ''}
-      <p class="mods" id="rf-mods"></p>
-      <div class="row"><button class="primary big" type="submit">Roll 2D</button>${opts.damage ? `<button type="button" class="ghost" id="rf-dmg">Roll damage ${esc(opts.damage)}</button>` : ''}</div>
+      ${lckLeft != null ? `<div class="b-rfline"><label class="b-rfin">Spend Luck <input id="rf-luck" type="number" min="0" max="${lckLeft}" value="0"> <span class="b-sub">of ${lckLeft} left</span></label><label class="check"><input type="checkbox" id="rf-luckag" ${opts.against ? 'checked' : ''}> Against the character (−1 each)</label></div>` : ''}
+      ${co.effSoc && ch?.effSoc != null && ch.effSoc !== '' ? `<fieldset class="b-rfseg" id="rf-socsw"><legend class="b-lbl">SOC to use</legend><label><input type="radio" name="soc" value="soc" checked> SOC</label><label><input type="radio" name="soc" value="eff"> Effective SOC ${esc(ch.effSoc)}</label></fieldset><p class="b-sub" style="margin:0;font-size:12px">SOC for etiquette and knowledge; effective SOC for reactions and persuasion.</p>` : ''}
+      <div class="b-rftotal"><span>Total DM</span><b id="rf-total">+0</b></div>
+      <p class="mods b-sub" id="rf-mods"></p>
+      <button class="primary b-rfgo" type="submit">Roll 2D</button>
       <div id="rf-out" aria-live="polite"></div>
-    </form>`);
+      ${opts.damage ? `<button type="button" id="rf-dmg">Roll damage ${esc(opts.damage)}</button><p class="b-sub" style="margin:0;font-size:12px">Add the attack's Effect to damage (Core p.77).</p>` : ''}
+    </form>`, { cls: 'b-rollw', kicker: (opts.title || 'Task check') === 'Task check' && !ch?.name ? '' : `Task check${ch?.name ? ' · ' + ch.name : ''}` });
   const f = m.el;
   const specSel = $('#rf-spec', f);
   const fillSpecs = keep => {
@@ -170,6 +175,7 @@ export function openRoll(opts = {}) {
     const luck = luckN * ($('#rf-luckag', f)?.checked ? -1 : 1);
     const mod = sl.level + cdm + other + cond + luck;
     $('#rf-mods', f).innerHTML = `${!ch ? '<span class="warn">No character assigned: rolling as an unskilled average person.</span><br>' : ''}${sk ? `${esc(sk)}${sp ? ' (' + esc(sp) + ')' : ''} <b>${sgn(sl.level)}</b>${sl.note ? ' <span class="muted">(' + esc(sl.note) + ')</span>' : ''}` : ''}${c ? ` · ${useEff ? 'Effective SOC' : c} ${score} <b>${sgn(cdm)}</b>` : ''}${other ? ` · other <b>${sgn(other)}</b>` : ''}${cond ? ` · conditions <b>${sgn(cond)}</b>` : ''}${luck ? ` · Luck <b>${sgn(luck)}</b>` : ''} → total DM <b>${sgn(mod)}</b>`;
+    $('#rf-total', f).textContent = sgn(mod);
     return { sk, sp, c, mod, luckN, useEff };
   };
   f.addEventListener('change', e => { if (e.target.id === 'rf-skill') { fillSpecs(); const d = skillDef(e.target.value); if (d?.char) $('#rf-char', f).value = d.char; } calc(); });

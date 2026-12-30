@@ -189,9 +189,17 @@ The Shopping tab of Trade (`shop-ui.js`), from the B-Pages1-Phone board.
 - **Pay rates:** a block on desktop with the table picker; a drawer on phones.
 - **Desktop:** three columns: morale and its changes; hired crew; pay rates.
 
+## Task check, Dice and Settings
+
+These three open from anywhere, so they are panels made by `modal(title, body, { cls, kicker })` in `ui.js`. With `cls` the header gets a kicker over the title and a worded Close button; modals without it are unchanged.
+
+- **Task check** (`openRoll`, `cls: 'b-rollw'`): a right-hand panel on desktop (400 px, the page stays visible) and a bottom sheet on phones. The kicker names the character. Tiles for Skill and Speciality, then Characteristic, Difficulty and Other DM (each tile holds its picker), Boon / None / Bane as a segmented control, the conditions that apply, Spend Luck and SOC to use where those options are on, Total DM in large type with its breakdown under it, Roll 2D, the result (green or red edge), and Roll damage for weapon attacks.
+- **Dice** (`cls: 'b-dicew'`): a floating panel under the Dice button on desktop and a sheet on phones. The eight quick rolls, an expression box with Roll and Task check…, the last result (dice and total), Oracle and names, and Recent rolls (the last 60 in this browser) with Clear.
+- **Campaign settings** (`cls: 'b-setw'`): desktop shows two columns: the sections (Companion rules, Starports, Trade rules, Book data, Saved data, Campaign clock) with the clock and its +1 h, +6 h, +1 day and +1 week under them, and the chosen section (Companion rules first). Phones show the clock block (Set opens the Campaign clock section) and the sections as rows; a section opens on its own with ‹ Settings. On/off options are switches, two columns on desktop.
+
 ## Still to rebuild
 
-These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
+Every page and dialog in the boards now has its B layout. The top bar and the bottom nav are done.
 
 ## Testing
 

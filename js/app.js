@@ -85,49 +85,63 @@ function syncStatus() {
 
 // Campaign settings: Companion option switches and the clock (spec 10 §0.3, §0.2)
 function settingsDialog() {
-  const m = modal('Campaign settings', '<div id="st"></div>', { wide: true });
+  const m = modal('Campaign settings', '<div id="st"></div>', { wide: true, cls: 'b-setw' });
   // A hand change of the clock over a day goes in the captain's log (L12)
   const clockLog = (before, why) => { const after = now(); const h = hoursBetween(before, after); if (Math.abs(h) > 24) chronicle('clock', `Clock ${h > 0 ? 'advanced' : 'set back'} ${fmtH(Math.abs(h))} by hand (${stampStr(before)} → ${stampStr(after)})${why ? ': ' + why : ''}.`, { data: { from: before, to: after } }); };
   const fmtH = h => (h >= 48 ? `${+(h / 24).toFixed(1)} days` : `${h} hours`);
-  const draw = () => {
-    const o = opts(); const t = now();
-    $('#st', m.el).innerHTML = `
-      <h3>Campaign clock</h3>
-      <div class="row wrap"><label class="inline">Year <input id="st-y" type="number" class="short" value="${t.year}"></label>
-        <label class="inline">Day <input id="st-d" type="number" min="1" max="365" class="short" value="${t.day}"></label>
-        <label class="inline">Hour <input id="st-h" type="number" min="0" max="23" class="short" value="${t.hour || 0}"></label>
-        <button class="ghost" data-adv="1">+1 h</button><button class="ghost" data-adv="6">+6 h</button><button class="ghost" data-adv="24">+1 day</button><button class="ghost" data-adv="168">+1 week</button></div>
-      <p class="small muted">Now ${esc(stampStr(t))}. Conditions, jump sickness and positions follow this clock.</p>
-      <h3>Companion rules</h3>
-      <p class="small muted">Optional rules from the Traveller Companion. Each can be switched on or off at any time; off means the app behaves as before.</p>
-      <div class="row wrap"><button class="ghost" data-allopts="1">Turn all on (house rule HR-6)</button><button class="ghost" data-allopts="defaults">Back to defaults</button></div>
-      <div class="opts">${OPTIONS.map(x => `<label class="check"><input type="checkbox" data-opt="${x.key}" ${o[x.key] ? 'checked' : ''}> ${esc(x.label)} <span class="muted small">(§${x.sec}, ${esc(x.page)})</span></label>`).join('')}</div>
-      ${o.portTrade && !o.portDetail ? '<p class="small neg">Starport trade effects need Starport detail on.</p>' : ''}
-      <h3>Starports</h3>
-      <p class="small muted">From GURPS Traveller: Starports and Far Trader, used for structure and numbers only: every roll stays Mongoose.</p>
-      <div class="opts">${P.PORT_OPTIONS.map(x => `<label class="check"><input type="checkbox" data-topt="${x.key}" ${P.tradeOpts()[x.key] ? 'checked' : ''}> ${esc(x.label)}</label>`).join('')}</div>
-      <div class="row wrap"><button class="ghost" data-alltopts="1">Turn all on (house rule HR-7)</button><button class="ghost" data-alltopts="defaults">Back to defaults</button></div>
-      ${P.tradeOpts().detention && !o.law ? '<p class="small neg">The arrest tool needs the Companion law option on.</p>' : ''}
-      <h3>Trade rules</h3>
-      <p class="small muted">From GURPS Far Trader and Stars Without Number: Suns of Gold, used for structure and numbers only: every roll stays Mongoose (house rules HR-2, HR-3).</p>
-      <label class="inline">Preset <select data-tpreset="1">${Object.entries(TO.ECON_PRESETS).map(([k, p]) => `<option value="${k}" ${TO.presetOf() === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}${TO.presetOf() === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select></label>
-      <div class="opts">${TO.ECON_OPTIONS.map(x => { const v = P.tradeOpts()[x.key];
-        if (Array.isArray(x.type)) return `<label class="inline">${esc(x.label)} <select data-topt="${x.key}">${x.type.map(([k, n]) => `<option value="${k}" ${String(v) === String(k) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
-        if (x.type === 'number') return `<label class="inline">${esc(x.label)} <input class="short" type="number" min="${x.min}" max="${x.max}" data-topt="${x.key}" value="${esc(v)}"></label>`;
-        return `<label class="check"><input type="checkbox" data-topt="${x.key}" ${v ? 'checked' : ''}> ${esc(x.label)}</label>`; }).join('')}</div>
-      ${P.tradeOpts().stocks && !P.tradeOpts().finance ? '<p class="small neg">The stock market needs loans and business organisation on.</p>' : ''}
-      <h3>Book data</h3>
-      <p class="small muted">${(() => { const c = GEAR.catalogue(); return GEAR.hasCatalogue() ? `${c.weapons.length} weapons, ${c.armour.length} armour types and ${(c.items || []).length} other items in the campaign database${c.importedAt ? `, imported ${esc(c.importedAt.slice(0, 10))}` : ''}.` : 'No catalogue yet: the weapon and armour dropdowns on the Crew page are empty until you import one.'; })()}
-        The catalogue is kept only in the campaign database, not in the app's code. The Trade view's Shopping tab searches it. Importing adds new items and updates ones with the same name; items added in play are kept.</p>
-      <p class="small muted">${OR.hasTables() ? `Oracle tables (Mythic Fate Chart, Event Focus and Meaning; Solo NPC Reactions and Colourful Locals) in the campaign database${OR.tables().importedAt ? `, imported ${esc(OR.tables().importedAt.slice(0, 10))}` : ''}.` : 'No oracle tables yet: the Oracle view has only the scene check until you import them.'}</p>
-      <div class="row wrap"><button class="ghost" data-gear="import">Import data file…</button><span class="small muted">From <code>campaign/data</code>: <code>gear-catalogue.json</code> or <code>oracle-tables.json</code></span></div>
-      <p class="small" id="st-gear" aria-live="polite"></p>
-      <h3>Saved data</h3>
-      <p class="small muted">${esc(store.status.mode === 'db' ? (store.status.backend === 'firebase' ? 'Saved to the shared campaign database.' : 'Saved to the Claude artifact database.') : 'Saved in this browser only.')}${store.account.email ? ' Signed in as ' + esc(store.account.email) + '.' : ''}</p>
-      <div class="row wrap"><button class="ghost" data-backup="save">Download backup</button><button class="ghost" data-backup="load">Restore from backup…</button>${store.account.signOut ? '<button class="ghost" data-backup="signout">Sign out</button>' : ''}</div>
-      <p class="small muted">A backup holds every character, ship, system, market and setting. Restoring adds its records and overwrites ones with the same ID; it deletes nothing.</p>
-      <p class="small" id="st-bk" aria-live="polite"></p>`;
+  // Option B (spec 27): a list of sections (with the clock) and one section at a time.
+  // Phones show the list, then the section with ‹ Settings; desktop shows both, Companion rules first.
+  let sec = null;
+  const SECS = [['clock', 'Campaign clock', 'Set the date and hour'], ['companion', 'Companion rules', 'Optional rules: jump, life support, Luck, morale, law…'], ['ports', 'Starports', 'Starports and Far Trader detail · HR-7'],
+    ['trade', 'Trade rules', ''], ['data', 'Book data', 'Gear catalogue and oracle tables · import'], ['saved', 'Saved data', 'Campaign database · backup · sign out']];
+  const tog = (attr, on, label, note = '') => `<label class="b-tog"><span>${esc(label)}${note ? ` <span class="b-sub" style="font-size:12px">${note}</span>` : ''}</span><input type="checkbox" role="switch" ${attr} ${on ? 'checked' : ''}></label>`;
+  const advBtns = `<div class="b-grid" style="--n:4">${[[1, '+1 h'], [6, '+6 h'], [24, '+1 day'], [168, '+1 week']].map(([h, l]) => `<button data-adv="${h}">${l}</button>`).join('')}</div>`;
+  const section = (k, o, t) => {
+    if (k === 'clock') return `<div class="b-grid" style="--n:3"><label>Year<input id="st-y" type="number" value="${t.year}"></label><label>Day<input id="st-d" type="number" min="1" max="365" value="${t.day}"></label><label>Hour<input id="st-h" type="number" min="0" max="23" value="${t.hour || 0}"></label></div>
+      ${advBtns}<p class="b-sub" style="margin:0">Now ${esc(stampStr(t))}. Conditions, jump sickness and positions follow this clock. A change of more than a day goes in the captain's log.</p>`;
+    if (k === 'companion') return `<p class="b-sub" style="margin:0">Optional rules from the Traveller Companion. Each can be switched on or off at any time; off means the app behaves as before.</p>
+      <div class="b-grid" style="--n:2"><button data-allopts="1">Turn all on (HR-6)</button><button data-allopts="defaults">Back to defaults</button></div>
+      ${o.portTrade && !o.portDetail ? '<p class="neg" style="margin:0">Starport trade effects need Starport detail on.</p>' : ''}
+      <div class="b-togs">${OPTIONS.map(x => tog(`data-opt="${x.key}"`, o[x.key], x.label, `§${esc(x.sec)}, ${esc(x.page)}`)).join('')}</div>`;
+    if (k === 'ports') return `<p class="b-sub" style="margin:0">From GURPS Traveller: Starports and Far Trader, used for structure and numbers only: every roll stays Mongoose.</p>
+      <div class="b-grid" style="--n:2"><button data-alltopts="1">Turn all on (HR-7)</button><button data-alltopts="defaults">Back to defaults</button></div>
+      ${P.tradeOpts().detention && !o.law ? '<p class="neg" style="margin:0">The arrest tool needs the Companion law option on.</p>' : ''}
+      <div class="b-togs">${P.PORT_OPTIONS.map(x => tog(`data-topt="${x.key}"`, P.tradeOpts()[x.key], x.label)).join('')}</div>`;
+    if (k === 'trade') return `<p class="b-sub" style="margin:0">From GURPS Far Trader and Stars Without Number: Suns of Gold, used for structure and numbers only: every roll stays Mongoose (house rules HR-2, HR-3).</p>
+      <label>Preset<select data-tpreset="1">${Object.entries(TO.ECON_PRESETS).map(([pk, p]) => `<option value="${pk}" ${TO.presetOf() === pk ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}${TO.presetOf() === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select></label>
+      ${P.tradeOpts().stocks && !P.tradeOpts().finance ? '<p class="neg" style="margin:0">The stock market needs loans and business organisation on.</p>' : ''}
+      <div class="b-togs">${TO.ECON_OPTIONS.map(x => { const v = P.tradeOpts()[x.key];
+        if (Array.isArray(x.type)) return `<label class="b-tog"><span>${esc(x.label)}</span><select data-topt="${x.key}">${x.type.map(([vk, n]) => `<option value="${vk}" ${String(v) === String(vk) ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>`;
+        if (x.type === 'number') return `<label class="b-tog"><span>${esc(x.label)}</span><input class="short" type="number" min="${x.min}" max="${x.max}" data-topt="${x.key}" value="${esc(v)}"></label>`;
+        return tog(`data-topt="${x.key}"`, v, x.label); }).join('')}</div>`;
+    if (k === 'data') return `<p style="margin:0">${(() => { const c = GEAR.catalogue(); return GEAR.hasCatalogue() ? `${c.weapons.length} weapons, ${c.armour.length} armour types and ${(c.items || []).length} other items in the campaign database${c.importedAt ? `, imported ${esc(c.importedAt.slice(0, 10))}` : ''}.` : 'No gear catalogue yet: the weapon and armour lists on the Crew page are empty until you import one.'; })()}</p>
+      <p style="margin:0">${OR.hasTables() ? `Oracle tables (Mythic Fate Chart, Event Focus and Meaning; Solo NPC Reactions and Colourful Locals) in the campaign database${OR.tables().importedAt ? `, imported ${esc(OR.tables().importedAt.slice(0, 10))}` : ''}.` : 'No oracle tables yet: the Oracle view has only the scene check until you import them.'}</p>
+      <button class="primary" data-gear="import">Import data file…</button><p class="b-sub" style="margin:0">From <code>campaign/data</code>: <code>gear-catalogue.json</code> or <code>oracle-tables.json</code>. The catalogue is kept only in the campaign database, not in the app's code. The Trade view's Shopping tab searches it. Importing adds new items and updates ones with the same name; items added in play are kept.</p>
+      <p id="st-gear" aria-live="polite" style="margin:0"></p>`;
+    if (k === 'saved') return `<p style="margin:0">${esc(store.status.mode === 'db' ? (store.status.backend === 'firebase' ? 'Saved to the shared campaign database.' : 'Saved to the Claude artifact database.') : 'Saved in this browser only.')}${store.account.email ? ' Signed in as ' + esc(store.account.email) + '.' : ''}</p>
+      <div class="b-grid" style="--n:2"><button data-backup="save">Download backup</button><button data-backup="load">Restore from backup…</button>${store.account.signOut ? '<button data-backup="signout">Sign out</button>' : ''}</div>
+      <p class="b-sub" style="margin:0">A backup holds every character, ship, system, market and setting. Restoring adds its records and overwrites ones with the same ID; it deletes nothing.</p>
+      <p id="st-bk" aria-live="polite" style="margin:0"></p>`;
+    return '';
   };
+  const draw = () => {
+    const o = opts(); const t = now(); const cur = sec || 'companion';
+    const subOf = k => k === 'trade' ? `Preset: ${esc(TO.ECON_PRESETS[TO.presetOf()]?.name || 'Custom')} · HR-2, HR-3` : esc(SECS.find(x => x[0] === k)[2]);
+    const main = $('#st', m.el).querySelector('.b-setmain');
+    const keepScroll = main && main.dataset.cur === cur ? main.scrollTop : 0;
+    $('#st', m.el).innerHTML = `<div class="b-set${sec ? ' open' : ''}">
+      <nav class="b-setnav" aria-label="Settings sections">
+        <section class="b-blk b-turn b-ph"><div class="b-bh"><h3 class="b-lbl">Campaign clock</h3><button class="b-pen word" data-sec="clock">Set</button></div>
+          <div class="b-setclock"><b>${esc(stampStr(t))}</b></div>${advBtns}<p class="b-sub" style="margin:0;font-size:12px">Conditions, jump sickness and positions follow this clock. A change of more than a day goes in the log.</p></section>
+        <div class="b-setlist">${SECS.filter(([k]) => k !== 'clock').map(([k, n]) => `<button class="b-lr${k === cur ? ' on' : ''}" data-sec="${k}" aria-current="${k === cur}"><span><b>${esc(n)}</b><span class="b-sub b-ph" style="display:block;font-size:12px">${subOf(k)}</span></span><span class="b-sub">›</span></button>`).join('')}
+          <button class="b-lr b-dk${cur === 'clock' ? ' on' : ''}" data-sec="clock"><span><b>Campaign clock</b></span><span class="b-sub">›</span></button></div>
+        <div class="b-dk b-setclk"><span class="b-lbl">Clock</span><b>${esc(stampStr(t))}</b>${advBtns}</div>
+      </nav>
+      <div class="b-setmain" data-cur="${cur}"><div class="b-ph"><button class="b-sq" data-sec="">‹ Settings</button></div>
+        <h3 class="b-title">${esc(SECS.find(x => x[0] === cur)[1])}</h3>${section(cur, o, t)}</div></div>`;
+    const nm = $('#st', m.el).querySelector('.b-setmain'); if (nm && keepScroll) nm.scrollTop = keepScroll;
+  };
+  m.el.addEventListener('click', e => { const b = e.target.closest('button[data-sec]'); if (!b) return; sec = b.dataset.sec || null; draw(); $('#st', m.el).querySelector('.b-setmain').scrollTop = 0; });
   m.el.addEventListener('click', e => {
     if (!e.target.closest('[data-gear="import"]')) return;
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json,application/json';
@@ -176,18 +190,17 @@ function settingsDialog() {
 
 function rollLogDialog() {
   const m = modal('Dice', `
-    <div class="row wrap quick">${['1D', '2D', '3D', 'D3', 'D66', '1D+1', '2D+2', '1DD'].map(x => `<button data-q="${x}">${x}</button>`).join('')}</div>
-    <form id="q-form" class="row"><input id="q-expr" placeholder="e.g. 4D+2" aria-label="Dice expression"><button class="primary">Roll</button><button type="button" id="q-task" class="ghost">Task check…</button></form>
+    <div class="b-grid b-dq" style="--n:4">${['1D', '2D', '3D', 'D3', 'D66', '1D+1', '2D+2', '1DD'].map(x => `<button data-q="${x}">${x}</button>`).join('')}</div>
+    <form id="q-form" class="b-dform"><input id="q-expr" placeholder="e.g. 4D+2" aria-label="Dice expression"><button class="primary">Roll</button><button type="button" id="q-task">Task check…</button></form>
     <div id="q-out" aria-live="polite"></div>
-    <h3>Oracle and names</h3><div class="row wrap"><button class="ghost" id="q-oracle">Oracle (Fate Chart)…</button><button class="ghost" data-names="npc">NPC name</button><button class="ghost" data-names="ship">Ship name</button><button class="ghost" data-names="system">System name</button></div>
-    <div class="row between"><h3>Recent rolls</h3><button class="ghost small danger" id="q-clear">Clear</button></div><ol class="rolllog" id="q-log"></ol>
-    <p class="small muted">The last 60 rolls, kept in this browser only.</p>`);
-  const draw = () => { $('#q-clear', m.el).disabled = !rolls().length; $('#q-log', m.el).innerHTML = rolls().map(r => `<li><b>${esc(r.total)}</b> ${esc(r.label)}${r.effect != null ? ` <span class="muted">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''} <span class="muted small">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></li>`).join('') || '<li class="muted">No rolls yet.</li>'; };
+    <span class="b-lbl">Oracle and names</span><div class="b-grid" style="--n:4"><button id="q-oracle">Oracle…</button><button data-names="npc">NPC name</button><button data-names="ship">Ship name</button><button data-names="system">System name</button></div>
+    <div class="b-bh"><span class="b-lbl">Recent rolls · last 60, this browser</span><button class="b-pen word" id="q-clear">Clear</button></div><div class="b-dlog" id="q-log"></div>`, { cls: 'b-dicew' });
+  const draw = () => { $('#q-clear', m.el).disabled = !rolls().length; $('#q-log', m.el).innerHTML = rolls().map(r => `<div class="b-lr"><span><b class="b-dtot">${esc(r.total)}</b>${esc(r.label)}${r.effect != null ? ` <span class="b-sub">vs ${r.target}+, Effect ${r.effect >= 0 ? '+' : ''}${r.effect}</span>` : ''}</span><span class="b-sub" style="font-size:12px">${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('') || '<p class="b-sub" style="margin:0">No rolls yet.</p>'; };
   const doRoll = expr => {
     let r;
-    if (expr.toUpperCase() === 'D66') { const a = 1 + Math.floor(Math.random() * 6), b = 1 + Math.floor(Math.random() * 6); r = { dice: [a, b], total: a * 10 + b }; import('./ui.js').then(u => u.logRoll({ label: 'D66', total: r.total, dice: r.dice })); }
+    if (expr.toUpperCase() === 'D66') { const a = 1 + Math.floor(Math.random() * 6), b = 1 + Math.floor(Math.random() * 6); r = { dice: [a, b], total: a * 10 + b }; import('./ui.js').then(u => { u.logRoll({ label: 'D66', total: r.total, dice: r.dice }); draw(); }); }
     else r = quickRoll(expr);
-    $('#q-out', m.el).innerHTML = r ? `<div class="result"><div class="dice">${diceHTML(r.dice)}</div><div><div class="big-num">${r.total}</div><div>${esc(expr.toUpperCase())}</div></div></div>` : `<p>Can't read "${esc(expr)}". Try 2D, 3D+1, D3 or 1DD.</p>`;
+    $('#q-out', m.el).innerHTML = r ? `<div class="b-dres"><span class="dice">${diceHTML(r.dice)}</span><b>${r.total}</b><span class="b-sub">${esc(expr.toUpperCase())}</span></div>` : `<p>Can't read "${esc(expr)}". Try 2D, 3D+1, D3 or 1DD.</p>`;
     setTimeout(draw, 0);
   };
   m.el.addEventListener('click', e => { const q = e.target.closest('[data-q]')?.dataset.q; if (q) doRoll(q); if (e.target.id === 'q-clear') { confirmBox(`Clear the ${rolls().length} recent roll${rolls().length === 1 ? '' : 's'} saved in this browser? This cannot be undone.`, 'Clear').then(ok => { if (ok) { clearRolls(); draw(); } }); return; } if (e.target.id === 'q-task') { m.close(); openRoll({ title: 'Task check' }); } if (e.target.id === 'q-oracle') { m.close(); go('oracle'); } const nk = e.target.closest('[data-names]')?.dataset.names; if (nk) { m.close(); NU.openPicker({ kind: nk, switchKind: true }); } });
