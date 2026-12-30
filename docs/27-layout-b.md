@@ -123,9 +123,51 @@ The Shopping tab of Trade (`shop-ui.js`), from the B-Pages1-Phone board.
 - **Note drawer** (Add a note… or a note's pen): title, kind as chips, year, day, hour, every year, notes, Save; editing adds Delete this note….
 - **Desktop:** the grid on the left, the selected day and Coming up on the right.
 
+## Create system
+
+`wizard.js`, from the B-Create boards. The wizard's own drawers and menus use the shared `ui` pattern.
+
+- **Head:** a switcher on the draft (▾ opens drafts, built systems, Start another, Close and Discard), and an Options button. Under it the preset and a Name link.
+- **Step block:** the step's number and title, a Steps ▾ menu (later steps are disabled until reached), and a bar of progress. Then the step's intro, a warning if an earlier step changed, its results (results tables keep their inline inputs), its log and the Claude box.
+- **Buttons:** ‹ Back, Re-roll and Next ›, then Roll all and the step links.
+- **Drawers:** Start (hex and preferences), Name (the system and mainworld names), Options (wide: the preset, every step's options, Keep and the interpretations).
+- **Desktop:** three columns. Left: the draft and the step rail. Middle: the step, with Back, Roll and Next in its head. Right: System so far (primary, other stars, habitable zone, counts, mainworld, UWP), other drafts, built systems and Start another.
+
+## Initiative
+
+`initiative-ui.js`, from the B-Initiative boards. It sits on the Crew page, so its drawers use `data-in` attributes.
+
+- **Turn block:** red top, the round and whose turn it is, an ambush chip, Done next, Delay and End (or Start).
+- **Order:** one row per combatant: side bar, name, the check (2D a + b + DM = total, Effect), its state (acting, reacted, delayed, out). Tapping a row opens its drawer: tiles, the skill used, DM and initiative, and Roll, +1 reaction, Undo reaction, Act now, Out / Back in, Edit and Delete (Delete asks first).
+- **Setup drawer:** ambush, and the Tactics check that adds to one side's initiative.
+- **Desktop:** the turn block with a table (dice as text, Roll, Act now, +1 reaction, Edit). On the right: Add, Roll for all with the ambush row, and the sides with Clear.
+
+## Creatures
+
+`creatures.js`, from the B-Creatures boards. It sits on the Crew page, so its drawers use `data-cr` attributes (and no menus, because Crew treats any click in a menu as its own).
+
+- **Phone:** the switcher (the creature ▾ opens the list drawer with New, Add from bestiary and Duplicate; + New), then a line with the creature's diet, behaviour, Hits, speed, armour and attacks, and Sheet to edit it. With no encounter running, the creature sheet and Encounter this creature….
+- **Desktop:** creature chips (more than eight: the creature ▾ button with + New and Add from bestiary), then two columns: the creature sheet (Hits, Speed, Diet, Behaviour, Skills, Attacks, Traits, Habitat, where it is placed, Edit, Encounter this creature…, Duplicate) and the encounter.
+- **Edit drawer** (wide): every field of the old editor, and Delete this creature….
+- **Encounter:** drawn on the page. The head (creature × count, Save as a new creature, End encounter), a Hits tile per animal (type to change it), then Distance (Core p.83), Reaction (Core p.90) and Fight blocks (three columns on desktop), each showing its last result, and What happened. Before it starts: how many, Hits if the referee sets them, Start encounter.
+- **The map's encounter dialog** uses the same renderer and handlers (`encHTML`, `encClick`, `encChange`), so the page and the dialog behave the same.
+
+## Space combat
+
+`combat-ui.js`, from the B-Space-combat boards. It sits on the Ship page, so its drawers use `data-cb="drw"` and `data-cb="drwclose"`.
+
+- **Head:** red top, the combat's name, round and elapsed time (the pen opens the name drawer: name, advance the campaign clock), the step's name, the steps (Manoeuvre, Attack, Actions; Setup while setting up), All combats, End combat… and Next step ›.
+- **Ships:** phones show a row per ship (side bar, name, side, Init, Thrust, Armour, criticals and fixes, Hull); tapping one opens its drawer (side, status, initiative, crew skill, Tactics Effect and Surprised in setup, Roll initiative, Damage…, Remove). Desktop shows the ships table in the head (Ship, Side, Init, Hull, Thrust, Power, Armour, Status, Damage…, Edit). In setup, + Add opens the setup drawer (add a saved ship or an NPC ship, roll initiative for all, roll detection, everyone has a fix).
+- **Range and detection:** a summary row (phone) or block (desktop); Change opens the ranges drawer with the range bands, detection buttons, dogfight and boarding.
+- **The step:** the Manoeuvre, Attack or Actions block, as before.
+- **Phone rows:** Salvoes in flight, Boarding · Timers and Combat log each open a drawer.
+- **Desktop:** three columns: the step; ranges, salvoes and boarding and timers; the combat log with Export.
+- **The combat list:** Start a combat with the current ship, and each combat with Open, Export log and delete.
+- The step is drawn twice (phone and desktop copies), so a button reads its target or action picker from its own copy.
+
 ## Still to rebuild
 
-These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: Create, Initiative, Creatures, Space combat, Vehicles, Crew & morale, the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
+These pages have the shared look (blocks, segmented tabs, 40 px buttons) but not their B layouts yet: Vehicles, Crew & morale, the task check dialog, Dice and Settings. The top bar and the bottom nav are done.
 
 ## Testing
 

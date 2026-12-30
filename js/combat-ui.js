@@ -8,8 +8,15 @@ import { now, advance, opts } from './campaign.js';
 import { stampStr } from './travel.js';
 import { SHIP_WEAPONS } from './rules.js';
 import * as LG from './log.js';
+import * as SB from './sheet-ui.js';
 
 let open = null;          // the combat shown
+// Option B (spec 27): drawers for a ship, setup, ranges, salvoes, boarding, timers, the log and the combat's name.
+// They use data-cb="drw" / "drwclose", because the Ship page has drawers of its own.
+const ui = { drawer: null };
+const own = h => h.replace(/data-drawer-close(="")?/g, 'data-cb="drwclose"');
+const blkify = h => h.replace(/<section class="card">\s*<h3>/g, '<section class="b-blk b-cbsec"><h3 class="b-lbl">').replace(/<span class="hint">/g, '<span class="b-hintx">');
+const SIDEC = cs => (cs.shipId ? 'pc' : 'foe');
 const STEPS = [['setup', 'Setup'], ['manoeuvre', 'Manoeuvre'], ['attack', 'Attack'], ['actions', 'Actions']];
 
 // ---------- saving ----------
@@ -64,35 +71,102 @@ export function html(shipId) {
 function listHTML(shipId) {
   const all = store.all('combats').sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const s = shipId && store.get('ships', shipId);
-  return `<section class="card"><h3>Space combat <span class="hint">Round by round: detection, initiative, ranges, Thrust, attacks, salvoes, actions (Core p.164-175 with High Guard)</span></h3>
-    ${s ? `<button class="primary big" data-cb="start">Start a combat with ${esc(s.name)}</button>` : '<p class="muted">Add a ship first.</p>'}
-    <table class="stack"><thead><tr><th>Combat</th><th>Round</th><th>State</th><th></th></tr></thead><tbody>
-    ${all.map(c => `<tr><td>${esc(c.name)}</td><td>${c.round || '–'}</td><td>${c.step === 'ended' ? 'Ended' : 'In progress'}</td><td class="row tight"><button class="ghost" data-cb="open" data-id="${esc(c.id)}">Open</button><button class="ghost" data-cb="export" data-id="${esc(c.id)}">Export log</button><button class="icon" data-cb="delcombat" data-id="${esc(c.id)}" aria-label="Delete combat">✕</button></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No combats yet.</td></tr>'}
-    </tbody></table></section>`;
+  return `<div class="b-sheet">${SB.blk('Space combat', `<p class="b-sub" style="margin:0">Round by round: detection, initiative, ranges, Thrust, attacks, salvoes, actions (Core p.164–175 with High Guard).</p>
+    ${s ? `<button class="primary" data-cb="start">Start a combat with ${esc(s.name)}</button>` : '<p class="b-sub" style="margin:0">Add a ship first.</p>'}`)}
+    <section class="b-blk" style="gap:0"><div class="b-bh b-cuph"><h3 class="b-lbl">Combats</h3><span class="b-sub">${all.length}</span></div>
+    ${all.map(c => `<div class="b-cbitem"><button class="b-lr" data-cb="open" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b> <span class="b-sub">${c.step === 'ended' ? 'ended' : 'in progress'} · round ${c.round || '–'}</span></span><span class="b-sub">Open ›</span></button>
+      <button class="b-pen word" data-cb="export" data-id="${esc(c.id)}">Export log</button><button class="b-pen" data-cb="delcombat" data-id="${esc(c.id)}" aria-label="Delete ${esc(c.name)}">✕</button></div>`).join('') || '<p class="b-sub" style="margin:8px 0 0">No combats yet.</p>'}</section></div>`;
 }
 function combatHTML(c) {
-  const ord = c.step === 'setup' ? c.ships : K.order(c);
   const stepIdx = STEPS.findIndex(([k]) => k === c.step);
-  const next = { setup: 'Start round 1', manoeuvre: 'Resolve movement → Attack', attack: 'Attack done → Actions', actions: 'End round' }[c.step];
-  return `
-  <section class="card combat-head">
-    <div class="row wrap"><input class="name-input" id="cb-name" data-ck="name" value="${esc(c.name)}" aria-label="Combat name">
-      ${c.step === 'ended' ? '<span class="tag">Ended</span>' : `<span class="tag ok">Round ${c.round || 0}</span><span class="small">Elapsed ${K.elapsed(c)} (6 minutes a round)</span>`}</div>
-    <div class="chips steps">${STEPS.map(([k, n], i) => `<span class="chip ${k === c.step ? 'on' : ''} ${i < stepIdx ? 'done' : ''}">${n}</span>`).join('')}</div>
-    ${c.step !== 'setup' && c.step !== 'ended' ? `<p class="small">Initiative order: ${ord.map(x => `<b>${esc(K.nameOf(x))}</b> ${x.init ?? '?'}`).join(' · ') || 'no ships active'}</p>` : ''}
-    <div class="row wrap">${c.step !== 'ended' ? `<button class="primary" data-cb="next">${next}</button><button class="ghost" data-cb="end">End combat…</button>` : '<button class="primary" data-cb="start">Start a new combat</button>'}
-      <label class="check"><input type="checkbox" id="cb-clock" data-ck="clock" ${c.clock ? 'checked' : ''}> Advance the campaign clock (an hour every 10 rounds)</label>
-      <button class="ghost" data-cb="close">All combats</button></div>
-  </section>
-  ${shipsHTML(c)}
-  ${c.step === 'setup' ? setupHTML(c) : ''}
-  ${rangesHTML(c)}
-  ${c.step === 'manoeuvre' ? manoeuvreHTML(c) : ''}
-  ${c.step === 'attack' ? attackHTML(c) : ''}
-  ${c.step === 'actions' ? actionsHTML(c) : ''}
-  ${salvoHTML(c)}${boardingHTML(c)}${timersHTML(c)}
-  <section class="card"><h3>Combat log <button class="ghost small" data-cb="export" data-id="${esc(c.id)}">Export</button></h3>
-    <ol class="rolllog">${c.log.slice(-40).reverse().map(l => `<li><span class="muted small">R${l.r}</span> ${esc(l.t)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ol></section>`;
+  const next = { setup: 'Start round 1 ›', manoeuvre: 'Resolve movement → Attack ›', attack: 'Attack done → Actions ›', actions: 'End round ›' }[c.step];
+  const stepName = c.step === 'ended' ? 'Combat ended' : `${STEPS[stepIdx]?.[1] || ''} step`;
+  const seg = `<div class="b-seg b-cbsteps" aria-label="Steps">${STEPS.filter(([k]) => k !== 'setup' || c.step === 'setup').map(([k, n]) => `<span class="${k === c.step ? 'on' : STEPS.findIndex(x => x[0] === k) < stepIdx ? 'done' : ''}">${n}</span>`).join('')}</div>`;
+  const btns = c.step !== 'ended' ? `<button data-cb="close">All combats</button><button data-cb="end">End combat…</button><button class="primary" data-cb="next">${next}</button>` : '<button data-cb="close">All combats</button><button class="primary" data-cb="start">Start a new combat</button>';
+  const head = `<section class="b-blk b-turn b-cbhead"><div class="b-bh"><div class="b-cbhl"><div><span class="b-lbl">${esc(c.name)}${c.step !== 'setup' && c.step !== 'ended' ? ` · round ${c.round || 0} · ${esc(K.elapsed(c))}` : ''} <button class="b-pen" data-cb="drw" data-k="name" aria-label="Combat name and clock">${SB.PEN}</button></span><h2 class="b-title">${stepName}</h2></div>${c.step !== 'ended' ? seg : ''}</div>
+    <div class="b-acts b-dk">${btns}</div></div><div class="b-ph b-grid" style="--n:${c.step === 'ended' ? 2 : 3}">${btns}</div>
+    <div class="b-dk">${shipsTable(c)}</div></section>`;
+  const step = c.step === 'setup' ? blkify(setupHTML(c)) : c.step === 'manoeuvre' ? blkify(manoeuvreHTML(c)) : c.step === 'attack' ? blkify(attackHTML(c)) : c.step === 'actions' ? blkify(actionsHTML(c)) : '';
+  const fl = K.inFlight(c), bd = c.boarding.filter(x => x.state !== 'done'), tm = c.timers.filter(t => !t.done);
+  const rk = rangeSummary(c);
+  const rangesBlk = `<section class="b-blk"><div class="b-bh"><h3 class="b-lbl">Ranges and detection</h3><button class="b-pen word" data-cb="drw" data-k="ranges">Change</button></div>${rk || '<p class="b-sub" style="margin:0">Add ships on at least two sides.</p>'}</section>`;
+  const sideBlks = `${rangesBlk}
+    <section class="b-blk"><div class="b-bh"><h3 class="b-lbl">Salvoes in flight</h3><span class="b-sub">${fl.length}</span></div>${fl.length ? fl.map(x => salvoRow(c, x, false)).join('') : '<p class="b-sub" style="margin:0">None.</p>'}</section>
+    <section class="b-blk"><div class="b-bh"><h3 class="b-lbl">Boarding · Timers</h3><button class="b-pen word" data-cb="drw" data-k="timers">Add timer</button></div>${blkInner(boardingHTML(c))}${tm.map(t => `<div class="b-lr" style="padding:0;min-height:34px"><span>${esc(t.label)}: round ${t.at} <span class="b-sub">(${Math.max(0, t.at - c.round)} to go)</span></span><button class="b-pen" data-cb="rmtimer" data-id="${t.id}" aria-label="Remove timer">✕</button></div>`).join('')}${!bd.length && !tm.length ? '<p class="b-sub" style="margin:0">No boarding actions · no timers.</p>' : ''}</section>`;
+  const logBlk = `<section class="b-blk"><div class="b-bh"><h3 class="b-lbl">Combat log</h3><button class="b-pen word" data-cb="export" data-id="${esc(c.id)}">Export</button></div>${logList(c, 30)}</section>`;
+  const phone = `<div class="b-ph b-sheet">
+    <section class="b-blk" style="padding:0;gap:0"><div class="b-lr" style="min-height:32px;padding:0 10px"><span class="b-lbl">Ships · tap for initiative, status, damage</span>${c.step === 'setup' ? '<button class="b-pen word" data-cb="drw" data-k="setup">+ Add</button>' : ''}</div>${shipRows(c)}</section>
+    <button class="b-blk b-cbrange" data-cb="drw" data-k="ranges"><span><span class="b-lbl">Range and detection</span><span style="display:block;font-size:14px">${rk ? rangeLine(c) : 'Add ships on at least two sides.'}</span></span><span class="b-sub">›</span></button>
+    ${step}
+    <div class="b-list">${SB.row('Salvoes in flight', fl.length ? String(fl.length) : 'none', 'data-cb="drw" data-k="salvoes"')}${SB.row('Boarding · Timers', bd.length + tm.length ? String(bd.length + tm.length) : '', 'data-cb="drw" data-k="timers"')}${SB.row('Combat log', `${c.log.length} line${c.log.length === 1 ? '' : 's'}`, 'data-cb="drw" data-k="log"')}</div>
+  </div>`;
+  const desk = `<div class="b-dk b-cbcols"><div class="b-sheet">${step || SB.blk('Combat', '<p class="b-sub" style="margin:0">This combat has ended. Its log is kept.</p>')}</div><div class="b-sheet">${sideBlks}</div><div class="b-sheet">${logBlk}</div></div>`;
+  return `<div class="b-sheet b-combat">${head}${phone}${desk}</div>${overlay(c)}`;
+}
+const blkInner = h => h ? h.replace(/^\s*<section class="card"><h3>[\s\S]*?<\/h3>/, '').replace(/<\/section>\s*$/, '') : '';
+const logList = (c, n) => `<ol class="rolllog b-cblog">${c.log.slice(-n).reverse().map(l => `<li><span class="b-sub">R${l.r}</span> ${esc(l.t)}</li>`).join('') || '<li class="b-sub">Nothing yet.</li>'}</ol>`;
+function pairs(c) {
+  const l = c.step === 'setup' ? c.ships.filter(x => K.body(x)) : K.active(c); const out = [];
+  for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) if (l[i].side !== l[j].side) out.push([l[i], l[j]]);
+  return out;
+}
+function rangeSummary(c) {
+  const p = pairs(c); if (!p.length) return '';
+  return `<dl class="b-kv">${p.map(([a, b]) => `<dt>${esc(K.nameOf(a))} ↔ ${esc(K.nameOf(b))}</dt><dd><b>${esc(K.bandName(K.range(c, a.id, b.id).band))}</b></dd>
+    <dt>${esc(K.nameOf(a))} sees ${esc(K.nameOf(b))}</dt><dd class="${K.canSee(a, b) ? 'pos' : 'neg'}">${K.canSee(a, b) ? 'fix' : 'no fix'}</dd>
+    <dt>${esc(K.nameOf(b))} sees ${esc(K.nameOf(a))}</dt><dd class="${K.canSee(b, a) ? 'pos' : 'neg'}">${K.canSee(b, a) ? 'fix' : 'no fix'}</dd>`).join('')}</dl>`;
+}
+function rangeLine(c) {
+  return pairs(c).map(([a, b]) => { const both = K.canSee(a, b) && K.canSee(b, a), none = !K.canSee(a, b) && !K.canSee(b, a);
+    return `${esc(K.nameOf(a))} ↔ ${esc(K.nameOf(b))}: <b>${esc(K.bandName(K.range(c, a.id, b.id).band))}</b> · ${both ? 'both have a fix' : none ? 'no fix either way' : K.canSee(a, b) ? `${esc(K.nameOf(a))} has a fix` : `${esc(K.nameOf(b))} has a fix`}`; }).join('<br>');
+}
+const shipOrder = c => c.step === 'setup' ? c.ships : [...K.order(c), ...c.ships.filter(x => !K.active(c).includes(x))];
+function shipRows(c) {
+  return shipOrder(c).map(cs => { const b = K.body(cs);
+    if (!b) return `<div class="b-lr" style="padding:0 10px"><span class="b-sub">A saved ship in this combat has been deleted.</span><button class="b-pen" data-cb="rmship" data-ship="${cs.id}" aria-label="Remove">✕</button></div>`;
+    const hits = D.hits(b); const st = [cs.status !== 'active' ? cs.status : '', hits.length ? `${hits.length} critical${hits.length === 1 ? '' : 's'}: ${hits.map(h => h.loc).join(', ')}` : '', ...K.enemies(c, cs).filter(e => K.canSee(cs, e)).map(e => `fix on ${K.nameOf(e)}`)].filter(Boolean).join(' · ');
+    return `<button class="b-inrow${K.isActive(cs) ? '' : ' out'}" data-cb="drw" data-k="ship:${cs.id}"><span class="b-side s-${SIDEC(cs)}"></span>
+      <span class="b-cevt"><b>${esc(b.name)}${cs.shipId ? '' : ' <span class="b-sub">NPC</span>'} <span class="b-sub">side ${esc(cs.side)}</span></b><span class="b-sub">Init ${cs.init ?? '?'} · Thrust ${K.thrustNow(cs)} · Armour ${D.effects(b).armour}${st ? ' · ' + esc(st) : ''}</span></span>
+      <b class="b-cbhull">${esc(b.hull?.cur)} / ${esc(b.hull?.max)}</b></button>`; }).join('') || '<p class="b-sub" style="margin:10px">No ships yet.</p>';
+}
+function shipsTable(c) {
+  const setup = c.step === 'setup';
+  return `<div class="scroll"><table class="b-tb b-cbtb"><thead><tr><th scope="col">Ship</th><th scope="col">Side</th><th scope="col" class="n">Init</th><th scope="col" class="n">Hull</th><th scope="col" class="n">Thrust</th><th scope="col" class="n">Power</th><th scope="col" class="n">Armour</th><th scope="col">Status</th><th scope="col" class="n">${setup ? '<button class="b-pen word" data-cb="drw" data-k="setup">+ Add</button>' : '<span class="sr-only">Actions</span>'}</th></tr></thead><tbody>
+    ${shipOrder(c).map(cs => { const b = K.body(cs); if (!b) return `<tr><td colspan="9" class="b-sub">A saved ship in this combat has been deleted. <button class="b-pen" data-cb="rmship" data-ship="${cs.id}" aria-label="Remove">✕</button></td></tr>`;
+      const e = D.effects(b); const hits = D.hits(b);
+      return `<tr class="${K.isActive(cs) ? '' : 'out'}"><td><span class="b-side s-${SIDEC(cs)}"></span><b>${esc(b.name)}</b>${cs.shipId ? '' : ' <span class="b-sub">NPC</span>'}<div class="b-sub" style="font-size:12px">${esc(b.tons)} t · TL${esc(b.tl)}${!cs.shipId ? ` · crew skill ${esc(cs.npcSkill)}` : ''}</div></td>
+        <td>${esc(cs.side)}</td><td class="n">${cs.init ?? '–'}</td><td class="n">${esc(b.hull?.cur)} / ${esc(b.hull?.max)}${hullBar(b)}</td>
+        <td class="n">${K.thrustNow(cs)}${c.step === 'manoeuvre' || c.step === 'attack' ? `<div class="b-sub" style="font-size:11px">evasion ${K.evasionLeft(cs)}</div>` : ''}</td><td class="n">${K.powerNow(cs)}</td><td class="n">${e.armour}${b.reflec ? ' +Reflec' : ''}</td>
+        <td>${esc(cs.status)}${hits.length ? `<div class="b-sub" style="font-size:12px">${hits.map(h => `${h.loc} ${h.sev}`).join(', ')}</div>` : ''}${D.wrecked(b) ? ' <span class="tag red">Hull 0</span>' : ''}</td>
+        <td class="n"><span class="b-acts"><button data-cb="dmg" data-ship="${cs.id}">Damage…</button><button class="b-pen word" data-cb="drw" data-k="ship:${cs.id}">Edit</button></span></td></tr>`; }).join('') || '<tr><td colspan="9" class="b-sub">No ships yet: + Add.</td></tr>'}
+    </tbody></table></div>`;
+}
+function shipDrawer(c, cs) {
+  const b = K.body(cs); if (!b) return '';
+  const setup = c.step === 'setup'; const e = D.effects(b); const hits = D.hits(b);
+  return own(SB.drawer(b.name, `<p class="b-sub" style="margin-top:0">${cs.shipId ? 'Saved ship' : 'NPC ship'} · ${esc(b.tons)} t · TL${esc(b.tl)} · Hull ${esc(b.hull?.cur)} / ${esc(b.hull?.max)} · Thrust ${K.thrustNow(cs)}${K.thrustNow(cs) !== (+b.thrust || 0) ? ` (base ${esc(b.thrust)})` : ''} · Power ${K.powerNow(cs)} · Armour ${e.armour}${hits.length ? ` · critical hits: ${esc(hits.map(h => `${h.loc} ${h.sev}`).join(', '))}` : ''}</p>
+    <div class="b-grid" style="--n:2">
+      <label>Side${setup ? `<select id="cb-side-${cs.id}" data-ck="side" data-ship="${cs.id}">${['A', 'B', 'C', 'D'].map(x => `<option ${x === cs.side ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<input value="${esc(cs.side)}" disabled>`}</label>
+      <label>Status<select id="cb-st-${cs.id}" data-ck="status" data-ship="${cs.id}">${['active', 'fled', 'jumped', 'surrendered', 'wrecked', 'boarded'].map(x => `<option ${x === cs.status ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label>Initiative<input id="cb-init-${cs.id}" type="number" data-ck="init" data-ship="${cs.id}" value="${esc(cs.init ?? '')}"></label>
+      ${!cs.shipId ? `<label>Crew skill<input id="cb-sk-${cs.id}" type="number" data-ck="npcSkill" data-ship="${cs.id}" value="${esc(cs.npcSkill)}"></label>` : '<span></span>'}
+      ${setup ? `<label>Tactics Effect<input id="cb-tac-${cs.id}" type="number" data-ck="tactics" data-ship="${cs.id}" value="${esc(cs.tactics || 0)}"></label><label class="check"><input type="checkbox" id="cb-sur-${cs.id}" data-ck="surprised" data-ship="${cs.id}" ${cs.surprised ? 'checked' : ''}> Surprised</label>` : ''}
+    </div>
+    <div class="b-grid" style="--n:2;margin-top:10px">${setup ? `<button data-cb="init1" data-ship="${cs.id}">Roll initiative</button>` : ''}<button data-cb="dmg" data-ship="${cs.id}">Damage…</button>${setup ? `<button class="ghost danger" data-cb="rmship" data-ship="${cs.id}">Remove from the combat</button>` : ''}</div>
+    <p class="small muted">Initiative: 2D + Pilot + Thrust + the captain's Tactics (naval) Effect (Battle System adds its score). A surprised ship takes no actions in round 1.</p>`));
+}
+function overlay(c) {
+  const d = ui.drawer; if (!d) return '';
+  if (d.startsWith('ship:')) { const cs = K.shipById(c, d.slice(5)); const h = cs && shipDrawer(c, cs); if (h) return h; }
+  if (d === 'setup' && c.step === 'setup') return own(SB.drawer('Add ships and set up', blkInner(setupHTML(c)), { wide: true }));
+  if (d === 'ranges') return own(SB.drawer('Ranges and detection', blkInner(rangesHTML(c)), { wide: true }));
+  if (d === 'salvoes') { const f = K.inFlight(c); return own(SB.drawer('Salvoes in flight', f.length ? f.map(x => salvoRow(c, x, false)).join('') + '<p class="small muted">HG p.37: halved every full 5 rounds, except torpedoes and long-range missiles.</p>' : '<p class="b-sub">None.</p>')); }
+  if (d === 'timers') return own(SB.drawer('Boarding and timers', `${blkInner(boardingHTML(c)) || '<p class="b-sub">No boarding actions.</p>'}${blkInner(timersHTML(c))}`));
+  if (d === 'log') return own(SB.drawer('Combat log', `<button data-cb="export" data-id="${esc(c.id)}">Export</button>${logList(c, 200)}`, { wide: true }));
+  if (d === 'name') return own(SB.drawer('Combat', `<label>Name<input id="cb-name" data-ck="name" value="${esc(c.name)}"></label>
+    <label class="check"><input type="checkbox" id="cb-clock" data-ck="clock" ${c.clock ? 'checked' : ''}> Advance the campaign clock (an hour every 10 rounds)</label>
+    ${c.step !== 'setup' && c.step !== 'ended' ? `<p class="small muted">Round ${c.round || 0} · elapsed ${esc(K.elapsed(c))} (6 minutes a round).</p>` : ''}`));
+  ui.drawer = null; return '';
 }
 function shipsHTML(c) {
   const ord = c.step === 'setup' ? c.ships : [...K.order(c), ...c.ships.filter(x => !K.active(c).includes(x))];
@@ -460,6 +534,9 @@ function endDialog(c, rerender, addLedger) {
 // ---------- events (called from ship.js) ----------
 export async function click(b, ctx) {
   const a = b.dataset.cb; const { rerender } = ctx;
+  if (a === 'drw') { ui.drawer = b.dataset.k; rerender(); SB.focusDrawer(); return; }
+  if (a === 'drwclose') { ui.drawer = null; rerender(); return; }
+  if (['close', 'open', 'start', 'end', 'next', 'delcombat'].includes(a) || (a === 'rmship' && ui.drawer?.startsWith('ship:'))) ui.drawer = null;
   if (a === 'start') { startWith(ctx.shipId()); rerender(); return; }
   if (a === 'open') { open = b.dataset.id; rerender(); return; }
   if (a === 'close') { open = ''; rerender(); return; }
@@ -495,13 +572,13 @@ export async function click(b, ctx) {
   if (a === 'dockroll' && cs) return checkDialog({ title: `${K.nameOf(cs)}: docking`, intro: 'Pilot check; if the other ship doesn\'t want it, it is opposed and the docking ship takes DM−2 (Core p.166). Success brings the pair to Adjacent.', parts: [...K.crewDM(cs, 'pilot', 'Pilot', 'Spacecraft', 'DEX').parts, ...D.rollExtra(K.body(cs), 'pilot')],
     onResult: r => [`${K.nameOf(cs)}: docking ${r.success ? 'succeeds: set the pair to Adjacent' : 'fails'}`] });
   if (a === 'fire' || a === 'launch') {
-    const wi = +b.dataset.w; const tsel = $(`#cb-tg-${cs.id}-${wi}`); const t = tsel && K.shipById(c, tsel.value); if (!t) { toast('Choose a detected target'); return; }
+    const wi = +b.dataset.w; const tsel = $(`#cb-tg-${cs.id}-${wi}`, b.closest('.b-ph, .b-dk') || document); const t = tsel && K.shipById(c, tsel.value); if (!t) { toast('Choose a detected target'); return; }
     const p = K.weaponProblem(c, cs, wi, t); if (p) { toast(p); return; }
     return a === 'fire' ? attackDialog(c, cs, wi, t, rerender) : launchDialog(c, cs, wi, t, rerender);
   }
   if (a === 'pd') { const s = c.salvoes.find(x => x.id === b.dataset.salvo); if (s) pdDialog(c, s, rerender); return; }
   if (a === 'salvoatk') { const s = c.salvoes.find(x => x.id === b.dataset.salvo); if (s) salvoAttackDialog(c, s, rerender); return; }
-  if (a === 'act' && cs) { const key = $(`#ac-${cs.id}-${b.dataset.duty}`)?.value; if (cs.surprised && c.round === 1) { toast('Surprised: no actions in round 1'); return; } return doAction(c, cs, b.dataset.duty, key, rerender, ctx); }
+  if (a === 'act' && cs) { const key = $(`#ac-${cs.id}-${b.dataset.duty}`, b.closest('.b-ph, .b-dk') || document)?.value; if (cs.surprised && c.round === 1) { toast('Surprised: no actions in round 1'); return; } return doAction(c, cs, b.dataset.duty, key, rerender, ctx); }
   if (a === 'end') return endDialog(c, rerender, ctx.addLedger);
   if (a === 'next') return nextStep(c, rerender);
 }

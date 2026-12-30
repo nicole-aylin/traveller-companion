@@ -10,10 +10,12 @@ import { nameBtn } from './names-ui.js';
 import * as WT from './worldtags.js';
 import * as WTU from './worldtags-ui.js';
 import { hexCR, hexId, selectHex } from './map.js';
+import * as SB from './sheet-ui.js';
 
 const fmt = W.fmt;
 let draftId = null;
 let sampleOK = null;
+const ui = { drawer: null };   // Option B (spec 27): the switch and steps menus, the Options, name and start drawers
 getSample().then(s => { sampleOK = !!s; });
 
 const STEPS = [
@@ -145,35 +147,84 @@ function fixTags(sys) {
 const recalcSocial = sys => { WS.recalcMain(sys); fixTags(sys); };
 const recalcSlot = (sys, s) => W.recalcSlot(sys, s);
 
+const starStr = s => s ? `${s.type || s.special || '?'}${s.sub ?? ''}${s.cls ? ' ' + s.cls : ''}` : '';
+function soFar(d) {
+  const sys = d.sys, st = sys.stars || [], c = sys.counts, hz = sys.groupInfo?.[0]?.hzco;
+  const kv = [['Primary', st[0] ? `${esc(starStr(st[0]))}${st[0].mass != null ? ` · ${esc(fmt(st[0].mass, 2))} ☉` : ''}` : ''],
+    ['Other stars', d.done.companions ? (st.length > 1 ? esc(st.slice(1).map(starStr).join(', ')) : 'none') : ''],
+    ['Habitable zone', hz != null ? `Orbit ${esc(fmt(hz, 2))} (HZCO)` : ''],
+    ['Gas giants', c ? c.gg ?? 0 : ''], ['Belts', c ? c.pb ?? 0 : ''], ['Terrestrial', c ? c.tp ?? 0 : ''],
+    ['Mainworld', sys.mw?.name ? esc(sys.mw.name) : ''], ['UWP', sys.social?.uwp ? `<span class="mono">${esc(sys.social.uwp)}</span>` : '']];
+  return `<dl class="b-kv">${kv.map(([k, v], i) => `<dt>${k}</dt><dd>${v === '' ? `<span class="b-sub">step ${[1, 2, 4, 3, 3, 3, 6, 8][i]}</span>` : v}</dd>`).join('')}</dl>`;
+}
+function draftRows(d) {
+  const drafts = store.all('drafts'), built = store.all('systems').filter(x => x.wbh);
+  return [['Drafts in progress', drafts.map(x => [`${esc(x.name || 'Unnamed')} · hex ${esc(x.hex)}`, `step ${x.step + 1} of ${STEPS.length}`, `data-open="${esc(x.id)}"`, { on: d && x.id === d.id }])],
+    ['Built with the wizard', built.map(x => [`${esc(x.name)} · ${esc(x.id)}`, esc(x.uwp || ''), `data-open="${esc(x.id)}"`])]];
+}
+function overlay(d) {
+  const o = ui.drawer; if (!o) return '';
+  if (o === 'menu:switch') { const g = draftRows(d); return SB.menu('Drafts and systems', [...g.flatMap(([t, r]) => r.length ? [t, ...r] : []), 'Draft', ['Start another system…', 'Pick a hex', 'data-drawer="start"'], ...(d ? [['Close this draft', 'It stays in Drafts in progress', 'data-act="close"'], ['Discard this draft…', 'A saved version of the system stays on the map', 'data-act="discard"', { danger: true }]] : [])]); }
+  if (o === 'menu:steps' && d) return SB.menu('Steps', STEPS.map((x, i) => [`${i + 1}. ${esc(x.title)}`, `${d.done[x.key] === true ? 'done' : d.done[x.key] === 'stale' ? 'to re-check' : i > 0 && !canReach(d, i) ? 'not reached yet' : 'not rolled'}${x.pages ? ' · ' + esc(x.pages) : ''}`, `data-go="${i}" ${i > 0 && !canReach(d, i) ? 'disabled' : ''}`, { on: i === d.step }]));
+  if (o === 'start') return SB.drawer('Start a system', `<div class="row wrap"><label>Hex<input id="wz-hex" value="${firstEmpty()}" inputmode="numeric" maxlength="4" class="short" pattern="[0-9]{4}"></label>${presetHTML(prefPreset(), 'wz-pref')}</div>
+    <button class="primary" data-act="start" style="width:100%;margin-top:10px">Start a system</button>
+    <p class="small muted">Or tap a hex on the map and choose Create with the WBH wizard. If the hex already has a world (for example, from imported sector data), the wizard keeps its UWP and builds the rest of the system around it.</p>`);
+  if (!d) { ui.drawer = null; return ''; }
+  if (o === 'name') return SB.drawer('System name', `<label>System name<span class="name-row"><input class="name-input" id="wz-name" value="${esc(d.name)}" placeholder="System name">${nameBtn('system', 'wz-name', { uwp: d.sys.social?.uwp || '', zone: d.sys.zone || '' })}</span></label>${mwNameHTML(d)}`);
+  if (o === 'options') return SB.drawer('Options', `${presetHTML(presetOf(d.opts))}
+    <p class="small muted">The preset sets the hybrid and realism options. Hybrid adds First In population, tech floors, secondary caps and world types; Hybrid + realism also uses a realistic star mix, a temperature-shifted habitable zone and realistic gas giants beyond the snow line. Roll a step again to apply a change.</p>
+    ${STEPS.filter(x => OPTS[x.key]).map(x => `<h3 class="b-lbl" style="margin:14px 0 4px">${STEPS.indexOf(x) + 1}. ${esc(x.title)}</h3>${optionsHTML(d, x.key, false)}`).join('')}
+    ${store.get('systems', d.hex)?.uwp ? `<h3 class="b-lbl" style="margin:14px 0 4px">6. Choose the mainworld</h3><label class="check"><input type="checkbox" id="wz-keep" ${d.opts.keepUWP ? 'checked' : ''}> Keep this hex's existing UWP (${esc(store.get('systems', d.hex).uwp)})</label>` : ''}
+    <details class="small" style="margin-top:14px"><summary>Optional rules and interpretations</summary>${INTERP}</details>`, { wide: true });
+  ui.drawer = null; return '';
+}
+const firstEmpty = () => { for (let c = 1; c <= 8; c++) for (let r = 1; r <= 10; r++) { const h = hexId(c, r); if (!store.get('systems', h)) return h; } return '0101'; };
+
 export function render(root) {
   const d = draftId && store.get('drafts', draftId);
-  if (!d) { renderInto(root, startView()); return; }
-  const cur = STEPS[d.step];
-  renderInto(root, `
-  <div class="wiz">
-    <div class="wiz-head card">
-      <div class="row between wrap"><div><div class="small muted">Creating the system in hex ${esc(d.hex)}</div>
-        <div class="name-row"><input class="name-input" id="wz-name" value="${esc(d.name)}" placeholder="System name" aria-label="System name">${nameBtn('system', 'wz-name', { uwp: d.sys.social?.uwp || '', zone: d.sys.zone || '' })}</div></div>
-        <div class="row tight"><button class="ghost" data-act="close">Close</button><button class="ghost danger" data-act="discard">Discard draft</button></div></div>
-      <ol class="stepper">${STEPS.map((s, i) => `<li><button data-go="${i}" class="${i === d.step ? 'on' : ''} ${d.done[s.key] === true ? 'done' : d.done[s.key] === 'stale' ? 'stale' : ''}" ${i > 0 && !canReach(d, i) ? 'disabled' : ''}><span>${i + 1}</span>${esc(s.title)}</button></li>`).join('')}</ol>
-    </div>
-    <section class="card wiz-step">
-      <h2>${d.step + 1}. ${esc(cur.title)} ${cur.pages ? `<span class="pages">${esc(cur.pages)}</span>` : ''}</h2>
-      <p>${esc(cur.intro)}</p>
-      ${d.done[cur.key] === 'stale' ? '<p class="warn">An earlier step changed since this one was rolled. Roll it again, or keep these results if they still fit.</p>' : ''}
-      ${optionsHTML(d, cur.key)}
-      ${cur.key === 'candidates' && store.get('systems', d.hex)?.uwp ? `<label class="check"><input type="checkbox" id="wz-keep" ${d.opts.keepUWP ? 'checked' : ''}> Keep this hex's existing UWP (${esc(store.get('systems', d.hex).uwp)})</label>` : ''}
-      ${cur.key !== 'review' ? `<div class="row wrap"><button class="primary big" data-act="roll">${d.done[cur.key] ? 'Roll this step again' : 'Roll this step'}</button>${!allDone(d) ? '<button class="ghost" data-act="rollall">Roll all remaining steps</button>' : ''}</div>` : ''}
-      ${d.logs[cur.key]?.length ? logHTML(d.logs[cur.key]) : ''}
-      <div class="results">${d.done[cur.key] || cur.key === 'review' ? results(d, cur.key) : ''}</div>
-      ${(cur.key === 'candidates' && d.done[cur.key]) || cur.key === 'review' ? mwNameHTML(d) : ''}
-      ${sampleOK !== false && (d.done[cur.key] || cur.key === 'review') ? `<div class="claude-box">
-        <div class="row wrap"><button data-act="ask">${cur.key === 'review' ? 'Ask Claude to describe this system' : 'Ask Claude about this step'}</button><input id="wz-q" placeholder="Optional question, e.g. is this habitable for humans?" aria-label="Question for Claude"></div>
-        <div id="wz-claude" class="claude-out" aria-live="polite">${d.claude[cur.key] ? claudeHTML(d.claude[cur.key]) : ''}</div></div>` : ''}
-      <div class="row between wiz-nav"><button class="ghost" data-go="${d.step - 1}" ${d.step === 0 ? 'disabled' : ''}>Back</button>
-        ${cur.key === 'review' ? `<button class="primary big" data-act="save" ${!d.sys.social ? 'disabled' : ''}>Save system to the map</button>` : `<button class="primary" data-go="${d.step + 1}" ${!d.done[cur.key] ? 'disabled' : ''}>Next: ${esc(STEPS[d.step + 1].title)}</button>`}</div>
-    </section>
-  </div>`);
+  if (!d) { renderInto(root, startView() + overlay(null)); return; }
+  const cur = STEPS[d.step], last = cur.key === 'review';
+  const pr = PRESETS[presetOf(d.opts)]?.label || 'Custom options';
+  const bar = `<div class="b-wzbar" aria-hidden="true">${STEPS.map((x, i) => `<span class="${i === d.step ? 'on' : d.done[x.key] === true ? 'done' : d.done[x.key] === 'stale' ? 'stale' : ''}"></span>`).join('')}</div>`;
+  const title = d.name ? `${d.name} · hex ${d.hex}` : `Draft · hex ${d.hex}`;
+  const rollBtn = !last ? `<button data-act="roll" class="${d.done[cur.key] ? '' : 'primary'}">${d.done[cur.key] ? 'Re-roll<span class="b-dk"> this step</span>' : 'Roll this step'}</button>` : '';
+  const nextBtn = last ? `<button class="primary" data-act="save" ${!d.sys.social ? 'disabled' : ''}>Save system to the map</button>`
+    : `<button class="${d.done[cur.key] ? 'primary' : ''}" data-go="${d.step + 1}" ${!d.done[cur.key] ? 'disabled' : ''}>Next: ${esc(STEPS[d.step + 1].title.toLowerCase())} ›</button>`;
+  const step = `<section class="b-blk b-wzstep">
+    <div class="b-bh"><div><span class="b-lbl">Step ${d.step + 1} of ${STEPS.length}${cur.pages ? ` · ${esc(cur.pages.replace(/-/g, '–'))}` : ''}</span><h2 class="b-title">${esc(cur.title)}</h2></div>
+      <button class="b-pen word b-ph" data-drawer="menu:steps">Steps ▾</button><div class="b-dk b-wzbtns"><button data-go="${d.step - 1}" ${d.step === 0 ? 'disabled' : ''}>‹ Back</button>${rollBtn}${nextBtn}</div></div>
+    <div class="b-ph">${bar}</div>
+    <p class="b-sub" style="margin:0">${esc(cur.intro)}</p>
+    ${d.done[cur.key] === 'stale' ? '<p class="warn" style="margin:0">An earlier step changed since this one was rolled. Roll it again, or keep these results if they still fit.</p>' : ''}
+    ${!d.done[cur.key] && !last ? `<p class="b-sub" style="margin:0">Not rolled yet.${OPTS[cur.key] ? ' This step has options: <button class="b-pen word" data-drawer="options">Options</button>' : ''}</p>` : ''}
+    <div class="results">${d.done[cur.key] || last ? results(d, cur.key) : ''}</div>
+    ${d.logs[cur.key]?.length ? logHTML(d.logs[cur.key]) : ''}
+    ${(cur.key === 'candidates' && d.done[cur.key]) || last ? mwNameHTML(d) : ''}
+    ${sampleOK !== false && (d.done[cur.key] || last) ? `<div class="claude-box">
+      <div class="row wrap"><button data-act="ask">${last ? 'Ask Claude to describe this system' : 'Ask Claude about this step'}</button><input id="wz-q" placeholder="Optional question, e.g. is this habitable for humans?" aria-label="Question for Claude"></div>
+      <div id="wz-claude" class="claude-out" aria-live="polite">${d.claude[cur.key] ? claudeHTML(d.claude[cur.key]) : ''}</div></div>` : ''}
+    <p class="b-sub b-dk" style="font-size:12px;margin:0">Each table above can be changed in place. Changing a step marks the later steps to re-check.</p>
+  </section>`;
+  const rail = `<section class="b-blk b-wzrail" style="padding:0;gap:0">${STEPS.map((x, i) => { const ok = d.done[x.key] === true, st = d.done[x.key] === 'stale';
+    return `<button class="b-lr${i === d.step ? ' on' : ''}" data-go="${i}" ${i > 0 && !canReach(d, i) ? 'disabled' : ''}><span><b>${i + 1}</b>${esc(x.title)}</span><span class="${ok ? 'pos' : st ? 'warn' : ''}">${i === d.step ? '●' : ok ? '✓' : st ? '!' : ''}</span></button>`; }).join('')}</section>`;
+  const g = draftRows(d);
+  const side = `${SB.blk('System so far', soFar(d))}
+    ${g.map(([t, r]) => `<section class="b-blk" style="gap:0"><div class="b-bh b-cuph"><h3 class="b-lbl">${t}</h3><span class="b-sub">${r.length}</span></div>${r.map(([a, b2, at, o]) => `<button class="b-lr${o?.on ? ' on' : ''}" ${at}><span>${a}</span><span class="b-sub">${b2} ›</span></button>`).join('') || '<p class="b-sub" style="margin:6px 0 0">None yet.</p>'}</section>`).join('')}
+    ${SB.blk('Start another', `<button data-drawer="start">Start a system…</button><p class="b-sub" style="font-size:12px;margin:0">Or tap a hex on the map and choose Create with the wizard.</p>`)}`;
+  renderInto(root, `<div class="b-sheet b-wiz">
+    <div class="b-ph">${SB.switcher(title, { tools: '<button class="b-sq" data-drawer="options">Options</button>' })}
+      <div class="b-sub" style="margin-top:6px">Preset: ${esc(pr)} · every roll shows its page · <button class="b-pen word" data-drawer="name">Name</button></div></div>
+    <div class="b-dk b-sub">World Builder's Handbook wizard · rolls every stage, shows each roll with its page, lets you change any result</div>
+    <div class="b-wzcols">
+      <div class="b-dk b-wzleft">${SB.blk('Draft', `<div class="b-bh"><b class="b-title" style="font-size:20px">${esc(d.name || `Hex ${d.hex}`)}</b>${SB.pen('name', 'Edit the system name')}</div>
+        <div class="b-sub">${d.name ? `Hex ${esc(d.hex)} · ` : ''}${esc(pr)} · <button class="b-pen word" data-drawer="options">Options</button></div>
+        <div class="b-sub"><button class="b-pen word" data-drawer="menu:switch">Switch draft ▾</button></div>`)}
+        ${rail}${!allDone(d) ? '<button data-act="rollall">Roll all remaining steps</button>' : ''}</div>
+      <div class="b-wzmid">${step}
+        <div class="b-ph b-wzbtns">${d.step > 0 ? `<button data-go="${d.step - 1}" aria-label="Back">‹</button>` : ''}${rollBtn}${nextBtn}</div>
+        <div class="b-ph b-sub" style="text-align:center">${!allDone(d) ? '<button class="b-pen word" data-act="rollall">Roll all remaining steps</button> · ' : ''}<button class="b-pen word" data-drawer="menu:switch">Drafts and built systems</button></div></div>
+      <div class="b-dk b-wzright">${side}</div>
+    </div></div>${overlay(d)}`);
 }
 const OPTS = {
   primary: [['starMix', 'Primary star mix', [['wbh', 'WBH table (p.15)'], ['real', 'Realistic mix: 70% red dwarfs (realism)']]], ['bdPrimaries', 'Brown dwarf primaries in the realistic mix (weight 250)'], ['unusual', 'Use the Unusual column for Special results (more exotic stars, p.15)'], ['variance', 'Vary mass and diameter by up to 20% (p.19)'], ['peculiar', 'Peculiar primary (black hole, pulsar, nebula and so on, p.16)', [['detail', 'Use it as rolled'], ['reroll', 'Roll again'], ['resolve', 'Resolve with 1D: neutron star or black hole']]]],
@@ -188,9 +239,9 @@ const OPTS = {
 function presetHTML(cur, id = 'wz-preset') {
   return `<label>Preset<select id="${id}">${Object.entries(PRESETS).map(([k, p]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}${cur === 'custom' ? '<option value="custom" selected>Custom</option>' : ''}</select></label>`;
 }
-function optionsHTML(d, key) {
+function optionsHTML(d, key, preset = true) {
   const o = OPTS[key]; if (!o) return '';
-  return `<div class="row wrap opts">${key === 'primary' ? presetHTML(presetOf(d.opts)) : ''}${o.map(([k, label, choices]) => choices
+  return `<div class="row wrap opts">${preset && key === 'primary' ? presetHTML(presetOf(d.opts)) : ''}${o.map(([k, label, choices]) => choices
     ? `<label>${esc(label)}<select id="wz-opt-${k}">${choices.map(([v, t]) => `<option value="${v}" ${d.opts[k] === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
     : `<label class="check"><input type="checkbox" id="wz-opt-${k}" ${d.opts[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</div>`;
 }
@@ -205,6 +256,18 @@ function logHTML(lines) {
 const canReach = (d, i) => STEPS.slice(0, i).every(s => d.done[s.key]);
 const allDone = d => STEPS.slice(0, -1).every(s => d.done[s.key] === true);
 
+const INTERP = `<p>The wizard follows the World Builder's Handbook for every world and moon, including the Special Circumstances chapter. Optional rules can be switched on or off at the step they affect. Where the book leaves a value open, the wizard makes one of these choices and marks it "interpretation" in the log:</p><ul>
+      <li>Gas giants use Size F for the tidal lock Size DM.</li>
+      <li>Extremely dense corrosive and insidious atmospheres (10+ bar), and Gas atmospheres G (100+) and H (1,000+), are rolled on a log scale up to 1,000 or 10,000 bar.</li>
+      <li>Unusual (F) atmospheres other than the dense types take their pressure from a random exotic density.</li>
+      <li>Runaway greenhouse worlds and very hot subtypes have their greenhouse factor raised until they reach the stated temperature; magma surfaces are at least 1,500 K.</li>
+      <li>A dead companion star's progenitor is made heavy enough to have died within the system's age.</li>
+      <li>Life away from the habitable zone: one system-wide roll, and a natural 12 picks one body at random.</li>
+      <li>Belt bulk uses 1D+2, following the book's worked examples.</li>
+      <li>Secondary worlds answer to the mainworld unless it is balkanised; then each is independent on 1D 4+.</li>
+      <li>Bodies smaller than Size 2 have no atmosphere.</li>
+    </ul>`;
+
 function startView() {
   const drafts = store.all('drafts');
   const systems = store.all('systems');
@@ -215,18 +278,7 @@ function startView() {
     <div class="row wrap"><label>Hex<input id="wz-hex" value="${firstEmpty}" inputmode="numeric" maxlength="4" class="short" pattern="[0-9]{4}"></label>${presetHTML(prefPreset(), 'wz-pref')}<button class="primary big" data-act="start">Start a system</button></div>
     <p class="small muted">The preset sets the hybrid and realism options for new systems. Hybrid adds First In population, tech floors, secondary caps and world types; Hybrid + realism also uses a realistic star mix, a temperature-shifted habitable zone and realistic gas giants beyond the snow line. Each option can be changed at its step.</p>
     <p class="small muted">Tip: on the Map tab, tap a hex and choose "Create with the WBH wizard". If the hex already has a world (for example, from imported sector data), the wizard keeps its UWP and builds the rest of the system around it.</p>
-    <details class="small"><summary>Optional rules and interpretations</summary>
-      <p>The wizard follows the World Builder's Handbook for every world and moon, including the Special Circumstances chapter. Optional rules can be switched on or off at the step they affect. Where the book leaves a value open, the wizard makes one of these choices and marks it "interpretation" in the log:</p><ul>
-      <li>Gas giants use Size F for the tidal lock Size DM.</li>
-      <li>Extremely dense corrosive and insidious atmospheres (10+ bar), and Gas atmospheres G (100+) and H (1,000+), are rolled on a log scale up to 1,000 or 10,000 bar.</li>
-      <li>Unusual (F) atmospheres other than the dense types take their pressure from a random exotic density.</li>
-      <li>Runaway greenhouse worlds and very hot subtypes have their greenhouse factor raised until they reach the stated temperature; magma surfaces are at least 1,500 K.</li>
-      <li>A dead companion star's progenitor is made heavy enough to have died within the system's age.</li>
-      <li>Life away from the habitable zone: one system-wide roll, and a natural 12 picks one body at random.</li>
-      <li>Belt bulk uses 1D+2, following the book's worked examples.</li>
-      <li>Secondary worlds answer to the mainworld unless it is balkanised; then each is independent on 1D 4+.</li>
-      <li>Bodies smaller than Size 2 have no atmosphere.</li>
-    </ul></details>
+    <details class="small"><summary>Optional rules and interpretations</summary>${INTERP}</details>
   </section>
   ${drafts.length ? `<section class="card"><h3>Drafts in progress</h3><ul class="near">${drafts.map(x => `<li><button class="link" data-open="${esc(x.id)}">${esc(x.name || 'Unnamed')} <span class="muted">hex ${esc(x.hex)} · step ${x.step + 1} of ${STEPS.length}</span></button></li>`).join('')}</ul></section>` : ''}
   ${systems.filter(s => s.wbh).length ? `<section class="card"><h3>Systems built with the wizard</h3><ul class="near">${systems.filter(s => s.wbh).map(x => `<li><button class="link" data-open="${esc(x.id)}">${esc(x.name)} <span class="muted">${esc(x.id)} · ${esc(x.uwp)}</span></button></li>`).join('')}</ul></section>` : ''}`;
@@ -422,7 +474,9 @@ export function bind(root, rerender, go) {
   const draft = () => draftId && store.get('drafts', draftId);
   const persist = (d, delay = 400) => store.put('drafts', d, delay);
   root.addEventListener('click', async e => {
+    if (SB.drawerClick(e, ui, rerender)) return;
     const b = e.target.closest('button'); if (!b) return;
+    if (b.closest('.b-menu') || b.dataset.act === 'start' || b.dataset.open) ui.drawer = null;
     const d = draft();
     if (b.dataset.open) { openFor(b.dataset.open); rerender(); return; }
     if (b.dataset.act === 'start') {
@@ -434,9 +488,9 @@ export function bind(root, rerender, go) {
     if (!d) return;
     if (b.dataset.go != null) { const i = +b.dataset.go; if (i >= 0 && i < STEPS.length && canReach(d, i)) { d.step = i; persist(d); rerender(); window.scrollTo({ top: 0 }); } return; }
     const act = b.dataset.act;
-    if (act === 'close') { draftId = null; rerender(); }
+    if (act === 'close') { draftId = null; ui.drawer = null; rerender(); }
     if (act === 'mwname') { const mb = W.mainworldBody(d.sys); const name = (d.name || '').trim(); if (mb && name) { (mb.m || mb.w).name = name; if (d.sys.mw) d.sys.mw.name = name; persist(d, 0); rerender(); toast(`The mainworld is now ${name}`); } }
-    if (act === 'discard') { if (await confirmBox('Discard this draft? Any saved version of the system stays on the map.', 'Discard')) { store.del('drafts', d.id); draftId = null; rerender(); } }
+    if (act === 'discard') { if (await confirmBox('Discard this draft? Any saved version of the system stays on the map.', 'Discard')) { store.del('drafts', d.id); draftId = null; } rerender(); }
     if (b.dataset.wzt) { const n = WTU.apply(d.sys.worldTags, b.dataset.wzt, b.dataset.tb, draftFacts(d.sys), null, d.name || d.hex); if (n) { d.sys.worldTags = n; persist(d, 0); rerender(); } return; }
     if (act === 'roll') { runStep(d, STEPS[d.step].key); persist(d, 0); rerender(); }
     if (act === 'rollall') {
