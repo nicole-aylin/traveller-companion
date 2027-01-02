@@ -1,6 +1,6 @@
 # 27. Layout B: play sheets, edit on tap
 
-**Status: in progress (2026-12-30), on branch `layout-b`.** Crew, Ship, Map, Trade and Oracle are rebuilt. The other pages use the shared B styles but keep their old layouts until each one is rebuilt.
+**Status: built (2026-12-31), merged into `main` and live 2027-01-03.** Every page and dialog in the design boards has its B layout.
 
 The design boards are in the canvas artifact "Option B · every page" and "Option B · the remaining screens". The "Where every field goes" tables there list where each field moved to.
 
